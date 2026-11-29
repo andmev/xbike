@@ -19,7 +19,7 @@ Every compiler and tool runs in a Linux container started with [Apple Container]
 |---|---|
 | `firmware/scripts/test.sh` | core unit tests with ASan + UBSan and the coverage gate (95 % lines, 90 % branches) |
 | `firmware/scripts/dev.sh --no-ncs pytest tools/fw/tests -q` | tests of the Python tools |
-| `firmware/scripts/build.sh ble_only [debug\|release]` | builds one configuration and variant (default `release`), checks the UF2, prints flash/RAM use, writes `firmware/out/ble_only-<variant>.uf2` (and `.dts`) |
+| `firmware/scripts/build.sh ble_only [debug\|release\|bench]` | builds one configuration and variant (default `release`), checks the UF2, prints flash/RAM use, writes `firmware/out/ble_only-<variant>.uf2` (and `.dts`) |
 | `firmware/scripts/test_zephyr.sh [suite]` | Zephyr-level tests (L2): every ztest suite in `app/tests/` built for `native_sim/native/64` and run in the container |
 | `firmware/scripts/flash.sh firmware/out/ble_only-release.uf2` | re-checks the UF2 and copies it to the board (double-press RESET first) |
 | `firmware/scripts/dev.sh` | a shell inside the container, in the west workspace |
@@ -37,6 +37,7 @@ A build is a configuration plus a variant, merged over the common `app/prj.conf`
 | `app/prj.conf` | C++17, UF2 output, DT code partition, `CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768` (event times are kernel ticks) |
 | `app/ble_only.conf` | `CONFIG_XBIKE_MATTER=n`: reed, BLE, battery, sleep (the fallback product). `full.conf` comes with Matter |
 | `app/release.conf` | the battery build: no USB stack, no console, no logging, no asserts |
+| `app/bench.conf` | `debug` plus `CONFIG_XBIKE_BENCH_FAKE_REED=y`: a scripted fake reed (`src/adapters/reed_fake.cpp`) for a board with nothing wired to the reed pin. Repeats 20 s idle, 60 s at 60 rpm, 60 s at 90 rpm, 15 s stop, 120 s at 80 rpm, 30 s idle (310 revolutions per 305 s). Phase changes are logged. Impossible in release (Kconfig dependency on `CONFIG_XBIKE_DEBUG_BUILD` plus a CMake check). Not for a bike. `ble_only` never sends CPS (the core allows it only in `full`), so power is not exercised. |
 | `app/debug.conf` | USB CDC console and log (`CONFIG_XBIKE_LOG_LEVEL_DBG`), asserts, thread analyzer every 60 s; not for the battery (USB CDC alone costs about 140 uA) |
 
 Application options live in `app/Kconfig.xbike` (also used by the tests): `CONFIG_XBIKE_MATTER`,

@@ -37,11 +37,30 @@ if(NOT XBIKE_FW_VERSION)
 endif()
 string(REGEX REPLACE "^v" "" XBIKE_FW_VERSION "${XBIKE_FW_VERSION}")
 message(STATUS "xbike firmware version: ${XBIKE_FW_VERSION}")
-set_property(SOURCE src/adapters/ble_cycling_zephyr.cpp APPEND PROPERTY
+set_property(SOURCE src/adapters/ble_cycling_zephyr.cpp src/main.cpp APPEND PROPERTY
   COMPILE_DEFINITIONS "XBIKE_FW_VERSION=\"${XBIKE_FW_VERSION}\"")
 target_sources(app PRIVATE src/adapters/led_gpio.cpp)
 target_sources(app PRIVATE src/adapters/power_nrf.cpp src/adapters/power_hw_nrf.cpp)
-target_sources(app PRIVATE src/adapters/reed_gpio.cpp)
+# reed (FW2.2): the GPIO adapter; the bench variant swaps in the scripted fake. A release image must
+# never contain the fake. Kconfig alone only DROPS a CONFIG_XBIKE_BENCH_FAKE_REED=y that lacks its
+# dependency CONFIG_XBIKE_DEBUG_BUILD (a warning, the build goes on without the fake), so this check
+# turns an attempt into an error: it reads every Kconfig input Zephyr merged (conf files, -D
+# CONFIG_... options).
+if(NOT CONFIG_XBIKE_DEBUG_BUILD)
+  foreach(xbike_conf ${merge_config_files})
+    file(STRINGS ${xbike_conf} xbike_fake_hit REGEX "^CONFIG_XBIKE_BENCH_FAKE_REED=y")
+    if(xbike_fake_hit)
+      message(FATAL_ERROR "CONFIG_XBIKE_BENCH_FAKE_REED=y in ${xbike_conf}, but this is not a debug-class "
+                          "build (CONFIG_XBIKE_DEBUG_BUILD=n): the fake reed is for the bench variant "
+                          "only, never for a release image")
+    endif()
+  endforeach()
+endif()
+if(CONFIG_XBIKE_BENCH_FAKE_REED)
+  target_sources(app PRIVATE src/adapters/reed_fake.cpp)
+else()
+  target_sources(app PRIVATE src/adapters/reed_gpio.cpp)
+endif()
 # store (FW2.7): settings on NVS (store_null.cpp remains as the stub for builds without flash).
 target_sources(app PRIVATE src/adapters/store_settings.cpp src/adapters/store/store_codec.cpp
   src/adapters/store/diag_snapshot.cpp)

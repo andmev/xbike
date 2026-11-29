@@ -8,8 +8,11 @@
 //                                       System OFF, the radio never starts
 //   6. watchdog, adapters (radio last)  watchdog.start(), power/reed/ble[/home].init()
 //   7. the app thread                   AppThread::start(): from now on it alone owns AppCore
+#include <zephyr/bluetooth/addr.h>
+#include <zephyr/bluetooth/bluetooth.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/printk.h>
 
 #include <xbike/app_core.h>
 
@@ -29,6 +32,59 @@ LOG_MODULE_DECLARE(xbike_app, CONFIG_XBIKE_LOG_LEVEL);
 using namespace xbike;
 using namespace xbike::app;
 
+namespace {
+
+// The boot facts that matter when the first boot messages were dropped (the host opens the USB
+// console late). Filled during main(); logged as ONE block 5 s after boot and then every 60 s in
+// debug-class builds (debug and bench), so it is always in the part of the log the host sees.
+struct BootSummary {
+	ResetReason reason = ResetReason::Unknown;
+	std::uint32_t previous_uptime_s = 0;
+	std::uint8_t short_resets = 0;
+	bool fault_valid = false;
+	std::uint32_t fault_pc = 0, fault_lr = 0, fault_reason = 0;
+	std::uint8_t store_flags = 0;
+	std::uint8_t restored_level = 0;
+	BootPower power;
+	char address[BT_ADDR_LE_STR_LEN] = "unknown";
+};
+BootSummary g_boot;
+
+const char *reset_name(ResetReason r)
+{
+	switch (r) {
+	case ResetReason::PowerOn: return "power-on";
+	case ResetReason::Pin: return "pin";
+	case ResetReason::Software: return "software";
+	case ResetReason::Watchdog: return "watchdog";
+	case ResetReason::Fault: return "fault";
+	case ResetReason::WakeUp: return "wake-up";
+	case ResetReason::Unknown: break;
+	}
+	return "unknown";
+}
+
+void log_boot_summary(k_work *work)
+{
+	char crash[44] = "none";
+	if (g_boot.fault_valid) {
+		snprintk(crash, sizeof(crash), "pc 0x%08x lr 0x%08x kind %u", g_boot.fault_pc, g_boot.fault_lr,
+			 g_boot.fault_reason);
+	}
+	LOG_INF("boot summary: fw %s, reset %s, prev uptime %u s, short resets %u, crash %s, store flags "
+		"0x%02x, level %u, battery %u mV usb %d charging %d, ble %s, up %u s",
+		XBIKE_FW_VERSION, reset_name(g_boot.reason), g_boot.previous_uptime_s, g_boot.short_resets,
+		crash, g_boot.store_flags, g_boot.restored_level, g_boot.power.battery_mv,
+		g_boot.power.usb_present, g_boot.power.charging, g_boot.address,
+		static_cast<unsigned>(k_uptime_get() / 1000));
+	if (IS_ENABLED(CONFIG_XBIKE_DEBUG_BUILD)) {
+		k_work_reschedule(k_work_delayable_from_work(work), K_SECONDS(60));
+	}
+}
+K_WORK_DELAYABLE_DEFINE(g_summary_work, log_boot_summary);
+
+} // namespace
+
 int main(void)
 {
 	// ---- 1. HOOK (FW2.5): P0.14 output LOW. Nothing may run before this line. -------------
@@ -38,13 +94,24 @@ int main(void)
 	// ---- 2. HOOK (FW2.8): reset reason and retained uptime of the previous boot. ----------
 	Watchdog &watchdog = watchdog_adapter();
 	const ResetInfo reset = watchdog.reset_info();
+	g_boot.reason = reset.reason;
+	g_boot.previous_uptime_s = reset.previous_uptime_s;
+	g_boot.short_resets = watchdog.consecutive_short_resets();
+	g_boot.fault_valid = reset.fault_valid;
+	g_boot.fault_pc = reset.fault_pc;
+	g_boot.fault_lr = reset.fault_lr;
+	g_boot.fault_reason = reset.fault_reason;
+	LOG_INF("boot: reset %s, previous uptime %u s", reset_name(reset.reason), reset.previous_uptime_s);
 
 	// ---- 3. HOOK (FW2.5): battery measured BEFORE any radio starts (5.6). -----------------
 	const BootPower boot_power = power.measure_boot();
+	g_boot.power = boot_power;
 
 	// ---- 4. Persisted state (FW2.7). Defaults on any error (S4). --------------------------
 	Store &store = store_adapter();
 	const StoredState stored = store.load();
+	g_boot.store_flags = stored.flags;
+	g_boot.restored_level = stored.level;
 	if (stored.flags != 0) {  // S4: defaults were used; there is no journal record type for it yet
 		LOG_WRN("store: load flags 0x%02x (defaults used)", stored.flags);
 	}
@@ -86,6 +153,17 @@ int main(void)
 
 	// ---- 7. The app thread. main() returns; its thread ends. -----------------------------
 	app.start();
-	LOG_INF("xbike: running, %s", IS_ENABLED(CONFIG_XBIKE_MATTER) ? "full" : "ble_only");
+	bt_addr_le_t ids[CONFIG_BT_ID_MAX];
+	size_t id_count = ARRAY_SIZE(ids);
+	bt_id_get(ids, &id_count);
+	if (id_count > 0) {
+		bt_addr_le_to_str(&ids[0], g_boot.address, sizeof(g_boot.address));
+	}
+	LOG_INF("xbike: running, %s, reset %s, previous uptime %u s",
+		IS_ENABLED(CONFIG_XBIKE_MATTER) ? "full" : "ble_only", reset_name(reset.reason),
+		reset.previous_uptime_s);
+	if (IS_ENABLED(CONFIG_XBIKE_DEBUG_BUILD)) {
+		k_work_schedule(&g_summary_work, K_SECONDS(5));
+	}
 	return 0;
 }
