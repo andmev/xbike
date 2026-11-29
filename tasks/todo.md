@@ -372,6 +372,7 @@ otherwise; plan §5); the heart rate goes to the journal. No Heart Rate service 
 **Dependencies:** FW3.11, FW3.13 · **Size:** S · **Risk:** R13
 
 #### FW3.15 🤖 Reed input without the console
+**Status:** done 2026-11-29 (host and simulator tests; the board check is in FW5.3).
 **What:** the device provides the reed pull-up itself: internal pull-up on D0; when the line stays closed (magnet
 resting on the reed) for more than a few seconds, the pull-up is switched off and the line is sampled briefly once
 per second until it opens. Core logic for the switching decision, adapter for the pin.
