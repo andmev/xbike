@@ -22,6 +22,8 @@ Every compiler and tool runs in a Linux container started with [Apple Container]
 | `firmware/scripts/build.sh ble_only [debug\|release\|bench]` | builds one configuration and variant (default `release`), checks the UF2, prints flash/RAM use, writes `firmware/out/ble_only-<variant>.uf2` (and `.dts`) |
 | `firmware/scripts/test_zephyr.sh [suite]` | Zephyr-level tests (L2): every ztest suite in `app/tests/` built for `native_sim/native/64` and run in the container |
 | `firmware/scripts/flash.sh firmware/out/ble_only-release.uf2` | re-checks the UF2 and copies it to the board; see "Flashing" below for the automatic bootloader entry and `--wait` |
+| `firmware/scripts/perf_host.sh [--json /repo/firmware/out/x.json]` | host performance baseline: render cost per golden view, display traffic and partial-update potential, wake-ups per state ([`docs/perf-ledger.md`](../docs/perf-ledger.md)) |
+| `firmware/scripts/dev.sh --no-ncs python3 firmware/scripts/size_by_module.py <zephyr.elf>` | flash and RAM by area and by our module, largest symbols, surprises (reads `zephyr.map` next to the ELF) |
 | `firmware/scripts/dev.sh` | a shell inside the container, in the west workspace |
 
 Screen golden images (`core/test/data/screens/*.pbm`): after an intended change of the look, rewrite them with `firmware/scripts/dev.sh --no-ncs env XBIKE_UPDATE_GOLDEN=1 sh /repo/firmware/scripts/test_core.sh`,
@@ -41,7 +43,7 @@ A build is a configuration plus a variant, merged over the common `app/prj.conf`
 | `app/ble_only.conf` | `CONFIG_XBIKE_MATTER=n`: reed, BLE, battery, sleep. The current product line (the display and buttons arrive with stage FW3). A `full.conf` with Matter would belong to the optional, parked Apple Home track |
 | `app/release.conf` | the battery build: no USB stack, no console, no logging, no asserts |
 | `app/bench.conf` | `debug` plus `CONFIG_XBIKE_BENCH_FAKE_REED=y`: a scripted fake reed (`src/adapters/reed_fake.cpp`) for a board with nothing wired to the reed pin. Repeats 20 s idle, 60 s at 60 rpm, 60 s at 90 rpm, 15 s stop, 120 s at 80 rpm, 30 s idle (310 revolutions per 305 s). Phase changes are logged. Impossible in release (Kconfig dependency on `CONFIG_XBIKE_DEBUG_BUILD` plus a CMake check). Not for a bike. `ble_only` does not send CPS yet (power on the Watch comes with stage FW3), so power is not exercised. |
-| `app/debug.conf` | USB CDC console and log (`CONFIG_XBIKE_LOG_LEVEL_DBG`), asserts, thread analyzer every 60 s; not for the battery (USB CDC alone costs about 140 uA) |
+| `app/debug.conf` | USB CDC console and log (`CONFIG_XBIKE_LOG_LEVEL_DBG`), asserts, thread analyzer every 60 s, `perf:` counters every 60 s (`CONFIG_XBIKE_PERF_STATS`, parsed by `tools/fw/parse_perf.py`; also in bench, never in release); not for the battery (USB CDC alone costs about 140 uA) |
 
 Application options live in `app/Kconfig.xbike` (also used by the tests): `CONFIG_XBIKE_MATTER`,
 `CONFIG_XBIKE_PULSES_PER_REV` (default 1), `CONFIG_XBIKE_REED_PULLUP` (default y: the device's own pull-up, switched off while the magnet rests on the reed;
