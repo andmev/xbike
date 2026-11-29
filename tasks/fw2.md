@@ -32,10 +32,10 @@ Open decisions (owner):
 Bench checks waiting for the board: see the "unverified" lists in the FW2.2, FW2.3 and FW2.5 commit messages and
 `tools/hil/README.md`.
 
-Follow-ups in the core (small, not started):
-- A journal record type for "settings were reset/corrupt" so `StoredState.flags` can be journaled (S4).
-- A `Boot` field or journal record for the crash fingerprint (PC, LR, reason) so it shows up in diagnostics.
-- Persist `journal_suppressed`.
+Follow-ups in the core (all done):
+- DONE: journal record SettingsProblem (14) for `StoredState.flags`.
+- DONE: crash fingerprint as CrashPc (15), CrashLr (16), CrashFaultHigh (17).
+- DONE: JournalSuppressed (18) written when a new budget window opens (no extra flash writes beyond that one record).
 
 CI note: on the new public repository `push` events do not start the `firmware` workflow (cause unknown);
 runs are started with `gh workflow run firmware.yml --ref develop`.

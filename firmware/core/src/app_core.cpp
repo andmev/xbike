@@ -137,6 +137,14 @@ void AppCore::on_boot(const Boot& b, std::uint64_t now, CommandQueue& out) {
 
   log(JournalType::Boot, static_cast<std::uint8_t>(b.reset_reason), b.battery_mv, now, out);
   if (b.reset_reason == ResetReason::Watchdog) log(JournalType::WatchdogReset, 0, 0, now, out);
+  if (b.fault_valid) {
+    JournalArgs a[kCrashFingerprintRecords];
+    pack_crash_fingerprint(CrashFingerprint{b.fault_pc, b.fault_lr, b.fault_reason}, a);
+    log(JournalType::CrashPc, a[0].arg8, a[0].arg16, now, out);
+    log(JournalType::CrashLr, a[1].arg8, a[1].arg16, now, out);
+    log(JournalType::CrashFaultHigh, a[2].arg8, a[2].arg16, now, out);
+  }
+  if (b.store_flags != 0) log(JournalType::SettingsProblem, b.store_flags, 0, now, out);
   if (safe_mode_) log(JournalType::SafeModeEntered, static_cast<std::uint8_t>(crash_.count()), 0, now, out);
 
   const std::uint8_t restored = valid_level(b.restored_level) ? b.restored_level : std::uint8_t{0};
@@ -437,8 +445,14 @@ void AppCore::service_flash(std::uint64_t now, CommandQueue& out) {
 void AppCore::log(JournalType type, std::uint8_t arg8, std::uint16_t arg16, std::uint64_t now, CommandQueue& out) {
   journal_.append(type, arg8, arg16, now);
   // DECISION: records made while flash writes are forbidden stay in RAM only (not retried).
-  if (battery_.flash_writes_allowed() && budget_.allow(now)) {
-    out.push(Command::of(JournalPersist{journal_.at(journal_.size() - 1)}));
+  if (!battery_.flash_writes_allowed() || !budget_.allow(now)) return;
+  out.push(Command::of(JournalPersist{journal_.at(journal_.size() - 1)}));
+  // A new budget window: first say how many records the previous one kept out of flash. This costs
+  // one write per window that had suppressed records, and only then.
+  if (budget_.window_started() && budget_.suppressed() != 0) {
+    const std::uint32_t n = budget_.take_suppressed();
+    journal_.append(JournalType::JournalSuppressed, 0, static_cast<std::uint16_t>(n > 0xFFFF ? 0xFFFF : n), now);
+    if (budget_.allow(now)) out.push(Command::of(JournalPersist{journal_.at(journal_.size() - 1)}));
   }
 }
 

@@ -112,8 +112,8 @@ int main(void)
 	const StoredState stored = store.load();
 	g_boot.store_flags = stored.flags;
 	g_boot.restored_level = stored.level;
-	if (stored.flags != 0) {  // S4: defaults were used; there is no journal record type for it yet
-		LOG_WRN("store: load flags 0x%02x (defaults used)", stored.flags);
+	if (stored.flags != 0) {  // S4: defaults were used; the core journals it
+		LOG_WRN("store: load flags 0x%02x (defaults used; journaled as SettingsProblem)", stored.flags);
 	}
 
 	// ---- 5. Boot event, handled on this thread: the app thread does not exist yet. --------

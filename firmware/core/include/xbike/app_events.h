@@ -85,6 +85,12 @@ struct Boot {
   std::uint32_t crash_uptimes[CrashLoop::kResets];
   std::uint8_t crash_count;
   std::uint32_t journal_suppressed;  // persisted JournalBudget suppressed counter
+  std::uint8_t store_flags;          // StoredState.flags: 1 corrupt, 2 schema mismatch, 4 mount failed
+  // Crash fingerprint of the previous boot (pc, lr, Zephyr K_ERR_* reason); read only when fault_valid.
+  bool fault_valid;
+  std::uint32_t fault_pc;
+  std::uint32_t fault_lr;
+  std::uint32_t fault_reason;
   // Persisted journal bytes (Journal::serialize format). Only read during handle(Boot).
   const std::uint8_t* journal_bytes;
   std::size_t journal_len;

@@ -827,17 +827,20 @@ TEST_CASE("app_core: the journal is restored at boot and persisted within budget
   b.journal_suppressed = 7;
   Sim s;
   s.boot(b);
-  CHECK(s.core.journal().size() == 3);
+  CHECK(s.core.journal().size() == 4);
   CHECK(s.core.journal().at(0).type == static_cast<std::uint8_t>(JournalType::LevelSet));
   CHECK(s.core.journal().at(2).type == static_cast<std::uint8_t>(JournalType::Boot));
-  CHECK(s.core.journal_budget().suppressed() == 7);
+  // The restored counter is written out as a record when the first window opens, then reset.
+  CHECK(s.core.journal().at(3).type == static_cast<std::uint8_t>(JournalType::JournalSuppressed));
+  CHECK(s.core.journal().at(3).arg16 == 7);
+  CHECK(s.core.journal_budget().suppressed() == 0);
   const Logged* jp = s.first(CommandType::JournalPersist);
   REQUIRE(jp != nullptr);
   CHECK(jp->c.journal_persist.record.type == static_cast<std::uint8_t>(JournalType::Boot));
   // Many records in a day: at most 50 persisted (S9), all kept in RAM.
   for (int i = 0; i < 60; ++i) s.send(ThreadState{i % 2 == 0 ? ThreadLink::Detached : ThreadLink::Attached});
   CHECK(s.count(CommandType::JournalPersist) == JournalBudget::kMaxPerWindow);
-  CHECK(s.core.journal_budget().suppressed() > 7);
+  CHECK(s.core.journal_budget().suppressed() > 0);
 }
 
 TEST_CASE("app_core: missed ticks - a pulse long after the timeout ends the old ride first") {
@@ -945,4 +948,103 @@ TEST_CASE("app_core: CommandQueue capacity and overflow counter") {
   q.clear();
   CHECK(q.size() == 0);
   CHECK(q.overflows() == 1);
+}
+
+TEST_CASE("app_core: stored settings problems are journaled once, with the flags") {
+  Sim s;
+  Boot b = default_boot();
+  b.store_flags = 0x05;  // corrupt | mount failed
+  s.boot(b);
+  REQUIRE(s.journal_count(JournalType::SettingsProblem) == 1);
+  std::size_t i = 0;
+  while (s.core.journal().at(i).type != static_cast<std::uint8_t>(JournalType::SettingsProblem)) ++i;
+  CHECK(s.core.journal().at(i).arg8 == 0x05);
+  bool persisted = false;
+  for (const Logged& l : s.log) {
+    if (l.c.type == CommandType::JournalPersist &&
+        l.c.journal_persist.record.type == static_cast<std::uint8_t>(JournalType::SettingsProblem)) {
+      persisted = true;
+    }
+  }
+  CHECK(persisted);
+}
+
+TEST_CASE("app_core: clean settings add no journal record") {
+  Sim s;
+  s.boot();
+  CHECK(s.journal_count(JournalType::SettingsProblem) == 0);
+  CHECK(s.journal_count(JournalType::CrashPc) == 0);
+}
+
+TEST_CASE("app_core: a valid crash fingerprint becomes three journal records") {
+  Sim s;
+  Boot b = default_boot();
+  b.reset_reason = ResetReason::Fault;
+  b.fault_valid = true;
+  b.fault_pc = 0xFFFFFFFFu;
+  b.fault_lr = 0;
+  b.fault_reason = 4;
+  s.boot(b);
+  CHECK(s.journal_count(JournalType::CrashPc) == 1);
+  CHECK(s.journal_count(JournalType::CrashLr) == 1);
+  CHECK(s.journal_count(JournalType::CrashFaultHigh) == 1);
+  JournalArgs a[3] = {};
+  std::size_t k = 0;
+  for (std::size_t i = 0; i < s.core.journal().size() && k < 3; ++i) {
+    const JournalRecord r = s.core.journal().at(i);
+    if (r.type >= static_cast<std::uint8_t>(JournalType::CrashPc) &&
+        r.type <= static_cast<std::uint8_t>(JournalType::CrashFaultHigh)) {
+      CHECK(r.type == static_cast<std::uint8_t>(JournalType::CrashPc) + k);
+      a[k++] = JournalArgs{r.arg8, r.arg16};
+    }
+  }
+  REQUIRE(k == 3);
+  const CrashFingerprint f = unpack_crash_fingerprint(a);
+  CHECK(f.pc == 0xFFFFFFFFu);
+  CHECK(f.lr == 0);
+  CHECK(f.reason == 4);
+  // The crash-loop logic is unchanged by the fingerprint.
+  CHECK(s.last(CommandType::PersistCrashLoop)->c.persist_crash_loop.count == 1);
+  CHECK_FALSE(s.core.safe_mode());
+}
+
+TEST_CASE("app_core: no fingerprint records when the fingerprint is not valid") {
+  Sim s;
+  Boot b = default_boot();
+  b.reset_reason = ResetReason::Fault;
+  b.fault_pc = 0x1234;  // ignored without fault_valid
+  s.boot(b);
+  CHECK(s.journal_count(JournalType::CrashPc) == 0);
+}
+
+TEST_CASE("app_core: the records suppressed by the daily budget are written when the next window starts") {
+  Sim s;
+  s.boot();
+  const std::uint64_t day = 86400ull * kSec;
+  for (int i = 0; i < 60; ++i) s.send(ThreadState{i % 2 == 0 ? ThreadLink::Detached : ThreadLink::Attached});
+  CHECK(s.count(CommandType::JournalPersist) == JournalBudget::kMaxPerWindow);
+  CHECK(s.journal_count(JournalType::JournalSuppressed) == 0);
+  const std::size_t persisted_before = s.count(CommandType::JournalPersist);
+  const std::size_t suppressed = s.core.journal_budget().suppressed();
+  REQUIRE(suppressed > 0);
+  s.now += day;
+  s.send(ThreadState{ThreadLink::Detached});
+  REQUIRE(s.journal_count(JournalType::JournalSuppressed) == 1);
+  // The summary record and the record that opened the window are both persisted: two writes.
+  CHECK(s.count(CommandType::JournalPersist) == persisted_before + 2);
+  std::size_t i = 0;
+  while (s.core.journal().at(i).type != static_cast<std::uint8_t>(JournalType::JournalSuppressed)) ++i;
+  CHECK(s.core.journal().at(i).arg16 == suppressed);
+  CHECK(s.core.journal_budget().suppressed() == 0);
+}
+
+TEST_CASE("app_core: a restored suppressed counter is reported in the first window") {
+  Sim s;
+  Boot b = default_boot();
+  b.journal_suppressed = 70000;  // saturates at 65535 in the record
+  s.boot(b);
+  REQUIRE(s.journal_count(JournalType::JournalSuppressed) == 1);
+  std::size_t i = 0;
+  while (s.core.journal().at(i).type != static_cast<std::uint8_t>(JournalType::JournalSuppressed)) ++i;
+  CHECK(s.core.journal().at(i).arg16 == 0xFFFF);
 }

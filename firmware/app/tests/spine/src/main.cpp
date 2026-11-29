@@ -169,11 +169,39 @@ ZTEST(spine, test_boot_and_100_edges_from_isr)
 	const std::uint32_t lost_before = event_queue().lost();
 	const auto seen_before = static_cast<std::size_t>(atomic_get(&g_seen_count));
 
-	Event boot = Event::of(now_ticks(), make_boot(ResetInfo{ResetReason::PowerOn, 0},
-						      BootPower{3900, false, false}, StoredState{}));
+	// A boot after a fault with corrupt stored settings: both show up in the journal (end to end
+	// through make_boot), and they are persisted as ordinary journal records.
+	StoredState stored{};
+	stored.flags = kStoreCorrupt | kStoreMountFailed;
+	Event boot = Event::of(now_ticks(),
+			       make_boot(ResetInfo{ResetReason::Fault, 5, true, 0x00012345u, 0xFFFFFFF9u, 4},
+					 BootPower{3900, false, false}, stored));
 	zassert_true(event_queue().post(boot));
 	k_sleep(K_MSEC(10));
 	zassert_equal(g_core.state(), DeviceState::Idle);
+	{
+		const Journal &j = g_core.journal();
+		JournalArgs args[kCrashFingerprintRecords] = {};
+		std::size_t crash_seen = 0;
+		std::uint8_t settings_flags = 0;
+		for (std::size_t i = 0; i < j.size(); ++i) {
+			const JournalRecord r = j.at(i);
+			if (r.type == static_cast<std::uint8_t>(JournalType::SettingsProblem)) {
+				settings_flags = r.arg8;
+			} else if (r.type >= static_cast<std::uint8_t>(JournalType::CrashPc) &&
+				   r.type <= static_cast<std::uint8_t>(JournalType::CrashFaultHigh)) {
+				args[r.type - static_cast<std::uint8_t>(JournalType::CrashPc)] =
+					JournalArgs{r.arg8, r.arg16};
+				++crash_seen;
+			}
+		}
+		zassert_equal(settings_flags, kStoreCorrupt | kStoreMountFailed);
+		zassert_equal(crash_seen, 3u);
+		const CrashFingerprint f = unpack_crash_fingerprint(args);
+		zassert_equal(f.pc, 0x00012345u);
+		zassert_equal(f.lr, 0xFFFFFFF9u);
+		zassert_equal(f.reason, 4u);
+	}
 	zassert_equal(commands(CommandType::SetBatteryLevel), 1);
 	zassert_equal(commands(CommandType::Led), 1);  // BootFlash
 

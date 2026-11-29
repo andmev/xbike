@@ -76,7 +76,41 @@ this characteristic after each event, so a read never sees a half-updated journa
   source), 4 TrustStateChanged (arg8 state, arg16 reason), 5 CoastEstimate (arg8 level, arg16 packed estimate),
   6 BatteryState (arg8 state, arg16 mV), 7 LowBatteryShutdown (arg16 mV), 8 FlashWriteDeferred,
   9 PulseQueueOverflow (arg16 count), 10 ThreadState, 11 MatterState, 12 PowerClampHigh (arg16 cadence),
-  13 WatchdogReset. Show any other type as "unknown", never fail on it.
+  13 WatchdogReset, 14 SettingsProblem, 15 CrashPc, 16 CrashLr, 17 CrashFaultHigh, 18 JournalSuppressed (all
+  described below). Show any other type as "unknown", never fail on it: an old tool must still decode a journal
+  written by newer firmware.
+
+### Settings problem (type 14)
+
+Written right after Boot when the stored settings could not be used as they are and defaults were taken instead.
+`arg8` is a bit set: 1 = a stored value failed its length, CRC or range check (only that value is reset), 2 = the
+stored data has another schema version (every xbike value ignored), 4 = settings could not be mounted (the bridge
+runs without persistence). `arg16` = 0. A normal boot writes no such record.
+
+### Crash fingerprint (types 15, 16, 17)
+
+When the previous boot ended in a fatal error and left a fingerprint (program counter, link register, Zephyr
+`K_ERR_*` reason), the boot writes three consecutive records right after Boot (and WatchdogReset, if any). The
+72 bits do not fit one record (24 payload bits each), so:
+
+| Order | Type | arg8 | arg16 |
+|---|---|---|---|
+| 1 | 15 CrashPc | pc bits 16-23 | pc bits 0-15 |
+| 2 | 16 CrashLr | lr bits 16-23 | lr bits 0-15 |
+| 3 | 17 CrashFaultHigh | reason (saturates at 255) | pc bits 24-31 in the low byte, lr bits 24-31 in the high byte |
+
+Decode: `pc = (arg16_3 & 0xFF) << 24 | arg8_1 << 16 | arg16_1`; `lr = (arg16_3 >> 8) << 24 | arg8_2 << 16 | arg16_2`;
+`reason = arg8_3`. Match the three by type; if the ring overwrote part of a triple, show what is left. Look the
+`pc` up in the `.map` or ELF of the exact firmware build (`arm-none-eabi-addr2line -e zephyr.elf <pc>`). The
+crash-loop counter (safe mode after five quick abnormal resets) is independent of these records.
+
+### Suppressed records (type 18)
+
+At most 50 records per 24 hours are written to flash (wear guard); the rest stay in the RAM ring only and are
+counted. When the next 24-hour window opens, the first persisted record is followed by one JournalSuppressed record:
+`arg16` = how many records the previous window kept out of flash (saturates at 65535), `arg8` = 0. The counter is
+then reset. This costs one extra flash record only in a window that follows a window with suppressed records. The
+count of a window that ends in a reboot is lost (the window and the counter restart at every boot).
 
 ## Reading it from a Mac
 

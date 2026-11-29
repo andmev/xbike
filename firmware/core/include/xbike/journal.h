@@ -32,9 +32,14 @@ enum class JournalType : std::uint8_t {
   MatterState = 11,
   PowerClampHigh = 12,     // arg16 = cadence
   WatchdogReset = 13,
+  SettingsProblem = 14,    // arg8 = StoreFlags: 1 corrupt value, 2 other schema version, 4 mount failed
+  CrashPc = 15,            // crash fingerprint 1 of 3: arg8 = pc bits 16-23, arg16 = pc bits 0-15
+  CrashLr = 16,            // crash fingerprint 2 of 3: arg8 = lr bits 16-23, arg16 = lr bits 0-15
+  CrashFaultHigh = 17,     // crash fingerprint 3 of 3: arg8 = fault reason, arg16 = pc[31:24] | lr[31:24] << 8
+  JournalSuppressed = 18,  // arg16 = records the daily budget kept out of flash in the previous window
 };
 
-constexpr std::uint8_t kJournalLastKnownType = 13;
+constexpr std::uint8_t kJournalLastKnownType = 18;
 constexpr std::size_t kJournalCapacity = 64;
 constexpr std::size_t kJournalRecordSize = 8;
 constexpr std::size_t kJournalHeaderSize = 4;
@@ -60,6 +65,24 @@ std::uint16_t pack_coast_estimate(std::uint8_t level, std::uint8_t kind, std::ui
 std::uint8_t coast_estimate_level(std::uint16_t packed);
 std::uint8_t coast_estimate_kind(std::uint16_t packed);
 std::uint8_t coast_estimate_intervals(std::uint16_t packed);
+
+// Crash fingerprint (docs/diagnostics.md). 72 bits (pc 32, lr 32, reason 8) do not fit one record
+// (24 payload bits), so three consecutive records carry them: CrashPc, CrashLr, CrashFaultHigh in
+// that order. A reader matches them by type and order; if the ring overwrote part of a triple it
+// shows what is left.
+struct JournalArgs {
+  std::uint8_t arg8;
+  std::uint16_t arg16;
+};
+struct CrashFingerprint {
+  std::uint32_t pc;
+  std::uint32_t lr;
+  std::uint32_t reason;  // Zephyr K_ERR_* value; saturates at 255 when packed
+};
+constexpr std::size_t kCrashFingerprintRecords = 3;
+// out[0] goes with CrashPc, out[1] with CrashLr, out[2] with CrashFaultHigh.
+void pack_crash_fingerprint(const CrashFingerprint& f, JournalArgs out[kCrashFingerprintRecords]);
+CrashFingerprint unpack_crash_fingerprint(const JournalArgs in[kCrashFingerprintRecords]);
 
 class Journal {
  public:
@@ -101,6 +124,9 @@ class JournalBudget {
 
   // True if one more record may be persisted now. Otherwise counts it as suppressed.
   bool allow(std::uint64_t now_ticks);
+  // True if the last allow() call that returned true opened a new window (the first one ever, or
+  // the first after the previous window ended).
+  bool window_started() const { return window_started_; }
   std::uint32_t used() const { return used_; }
   std::uint32_t suppressed() const { return suppressed_; }
   void set_suppressed(std::uint32_t n) { suppressed_ = n; }  // restoring a persisted counter
@@ -108,6 +134,7 @@ class JournalBudget {
 
  private:
   bool started_ = false;
+  bool window_started_ = false;
   std::uint64_t window_start_ = 0;
   std::uint32_t used_ = 0;
   std::uint32_t suppressed_ = 0;

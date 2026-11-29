@@ -34,6 +34,23 @@ JournalRecord decode_record(const std::uint8_t in[kJournalRecordSize]) {
   return JournalRecord{get32(in), in[4], in[5], get16(in + 6)};
 }
 
+void pack_crash_fingerprint(const CrashFingerprint& f, JournalArgs out[kCrashFingerprintRecords]) {
+  out[0] = JournalArgs{static_cast<std::uint8_t>((f.pc >> 16) & 0xFF), static_cast<std::uint16_t>(f.pc & 0xFFFF)};
+  out[1] = JournalArgs{static_cast<std::uint8_t>((f.lr >> 16) & 0xFF), static_cast<std::uint16_t>(f.lr & 0xFFFF)};
+  out[2] = JournalArgs{static_cast<std::uint8_t>(f.reason > 255 ? 255 : f.reason),
+                       static_cast<std::uint16_t>(((f.pc >> 24) & 0xFF) | (((f.lr >> 24) & 0xFF) << 8))};
+}
+
+CrashFingerprint unpack_crash_fingerprint(const JournalArgs in[kCrashFingerprintRecords]) {
+  CrashFingerprint f;
+  f.pc = (static_cast<std::uint32_t>(in[2].arg16 & 0xFF) << 24) | (static_cast<std::uint32_t>(in[0].arg8) << 16) |
+         in[0].arg16;
+  f.lr = (static_cast<std::uint32_t>(in[2].arg16 >> 8) << 24) | (static_cast<std::uint32_t>(in[1].arg8) << 16) |
+         in[1].arg16;
+  f.reason = in[2].arg8;
+  return f;
+}
+
 std::uint16_t pack_coast_estimate(std::uint8_t level, std::uint8_t kind, std::uint8_t intervals) {
   const unsigned k = kind > 15 ? 15u : kind;
   const unsigned n = intervals > 15 ? 15u : intervals;
@@ -102,10 +119,12 @@ bool Journal::deserialize(const std::uint8_t* in, std::size_t len) {
 }
 
 bool JournalBudget::allow(std::uint64_t now_ticks) {
+  window_started_ = false;
   if (!started_ || elapsed_ticks(now_ticks, window_start_) >= kWindowTicks) {
     started_ = true;
     window_start_ = now_ticks;
     used_ = 0;
+    window_started_ = true;  // a fresh window always has room for this record
   }
   if (used_ < kMaxPerWindow) {
     ++used_;

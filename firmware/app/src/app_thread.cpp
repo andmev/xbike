@@ -26,6 +26,11 @@ Boot make_boot(const ResetInfo &reset, const BootPower &power, const StoredState
 	}
 	b.crash_count = stored.crash_count;
 	b.journal_suppressed = stored.journal_suppressed;
+	b.store_flags = stored.flags;
+	b.fault_valid = reset.fault_valid;
+	b.fault_pc = reset.fault_pc;
+	b.fault_lr = reset.fault_lr;
+	b.fault_reason = reset.fault_reason;
 	b.journal_bytes = stored.journal_bytes;
 	b.journal_len = stored.journal_len;
 	b.pulses_per_rev = CONFIG_XBIKE_PULSES_PER_REV;

@@ -33,9 +33,15 @@ TEST_CASE("journal: type values are fixed forever") {
   CHECK(static_cast<int>(JournalType::PowerClampHigh) == 12);
   CHECK(static_cast<int>(JournalType::WatchdogReset) == 13);
   CHECK(journal_type_known(1));
+  CHECK(static_cast<int>(JournalType::SettingsProblem) == 14);
+  CHECK(static_cast<int>(JournalType::CrashPc) == 15);
+  CHECK(static_cast<int>(JournalType::CrashLr) == 16);
+  CHECK(static_cast<int>(JournalType::CrashFaultHigh) == 17);
+  CHECK(static_cast<int>(JournalType::JournalSuppressed) == 18);
   CHECK(journal_type_known(13));
+  CHECK(journal_type_known(18));
   CHECK_FALSE(journal_type_known(0));
-  CHECK_FALSE(journal_type_known(14));
+  CHECK_FALSE(journal_type_known(19));
   CHECK_FALSE(journal_type_known(255));
 }
 
@@ -413,4 +419,53 @@ TEST_CASE("crash_loop: huge uptimes clear the streak without overflow") {
   for (int i = 0; i < 4; ++i) c.record_abnormal_reset(0xFFFFFFFFu);
   CHECK(c.count() == 0);
   CHECK_FALSE(c.should_enter_safe_mode());
+}
+
+TEST_CASE("crash fingerprint: round trip, including all zeros and all ones") {
+  const std::uint32_t reasons[] = {0u, 3u, 255u};
+  const std::uint32_t values[] = {0u, 1u, 0x00012345u, 0x20001000u, 0xFFFFFFFFu, 0xFFFFFFF9u, 0x80000000u};
+  for (std::uint32_t pc : values) {
+    for (std::uint32_t lr : values) {
+      for (std::uint32_t reason : reasons) {
+        JournalArgs a[kCrashFingerprintRecords];
+        pack_crash_fingerprint(CrashFingerprint{pc, lr, reason}, a);
+        const CrashFingerprint d = unpack_crash_fingerprint(a);
+        CHECK(d.pc == pc);
+        CHECK(d.lr == lr);
+        CHECK(d.reason == reason);
+      }
+    }
+  }
+}
+
+TEST_CASE("crash fingerprint: documented layout") {
+  JournalArgs a[3];
+  pack_crash_fingerprint(CrashFingerprint{0xAABBCCDDu, 0x11223344u, 5}, a);
+  // CrashPc: pc bits 0-23. CrashLr: lr bits 0-23. CrashFaultHigh: arg8 reason, arg16 pc[31:24] | lr[31:24] << 8.
+  CHECK(a[0].arg8 == 0xBB);
+  CHECK(a[0].arg16 == 0xCCDD);
+  CHECK(a[1].arg8 == 0x22);
+  CHECK(a[1].arg16 == 0x3344);
+  CHECK(a[2].arg8 == 5);
+  CHECK(a[2].arg16 == 0x11AA);
+}
+
+TEST_CASE("crash fingerprint: a reason above 255 saturates") {
+  JournalArgs a[3];
+  pack_crash_fingerprint(CrashFingerprint{1, 2, 0xFFFFFFFFu}, a);
+  CHECK(unpack_crash_fingerprint(a).reason == 255);
+}
+
+TEST_CASE("journal_budget: a new window reports whether it just started") {
+  const std::uint64_t day = 86400ull * kSec;
+  JournalBudget b;
+  CHECK(b.allow(0));
+  CHECK(b.window_started());
+  CHECK(b.allow(1));
+  CHECK_FALSE(b.window_started());
+  for (int i = 0; i < 48; ++i) (void)b.allow(2);
+  CHECK_FALSE(b.allow(3));
+  CHECK_FALSE(b.window_started());
+  CHECK(b.allow(day));
+  CHECK(b.window_started());
 }
