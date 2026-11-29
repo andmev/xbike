@@ -650,19 +650,21 @@ TEST_CASE("app_core: CPS policies while watts are not allowed (X3 alternatives)"
   CHECK_MESSAGE(k.cadence_never_blocked(), k.diag());
 }
 
-TEST_CASE("app_core: the ble_only build never sends Home commands or CPS") {
+TEST_CASE("app_core: the product build (no Matter) never sends Home commands, but sends power") {
   Sim s;
   Boot b = default_boot();
   b.matter_enabled = false;
   b.restored_level = 8;
   s.boot(b);
   CHECK_FALSE(s.core.matter_enabled());
-  s.home(1000);
+  s.home(1000);  // Home events are not the product's: ignored, the level stays 8
   s.send(HomeModeWritten{kHomeModeOff});
+  CHECK(s.core.trust().level() == 8);
   start_ride(s);
+  const std::uint64_t t = s.now;
   s.pedal(80, 60);
   CHECK(s.home_commands() == 0);
-  CHECK(s.count(CommandType::NotifyCps) == 0);
+  CHECK(all_within(s.watts_between(t + 1, s.now), 57, 61));  // a trusted level is all power needs
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
 
@@ -678,7 +680,8 @@ TEST_CASE("app_core: Matter init failure falls back to ble_only behaviour (M12)"
   start_ride(s);
   s.pedal(80, 30);
   CHECK(s.home_commands(m) == 0);
-  CHECK(s.count(CommandType::NotifyCps, m) == 0);
+  CHECK(s.core.trust().level() == 8);  // the Home write was ignored
+  CHECK(s.count(CommandType::NotifyCps, m) >= 29);  // power does not depend on Matter
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
 

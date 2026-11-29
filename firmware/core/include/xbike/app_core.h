@@ -60,7 +60,8 @@ class AppCore {
   DeviceState state() const { return state_; }
   bool safe_mode() const { return safe_mode_; }
   bool matter_enabled() const { return matter_enabled_; }
-  // Home commands and CPS are possible at all (full build, not safe mode, Matter not failed).
+  // The optional Home path runs (full build, not safe mode, Matter not failed). Power does not
+  // depend on it: CPS goes out whenever the level is trusted and the device is not in safe mode.
   bool home_available() const { return matter_enabled_ && !safe_mode_ && !matter_failed_; }
 
   const LevelTrust& trust() const { return trust_; }

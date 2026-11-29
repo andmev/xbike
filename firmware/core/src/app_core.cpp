@@ -232,7 +232,7 @@ void AppCore::notify(std::uint64_t now, CommandQueue& out) {
   } else {
     clamp_logged_ = false;
   }
-  if (!home_available()) return;  // ble_only, safe mode, Matter failed: never CPS
+  if (safe_mode_) return;  // 5.7: cadence only
   const bool cps = any_subscriber(true);
   if (trust_.watts_allowed()) {
     const std::uint16_t watts = power_watts(trust_.level(), rpm);
