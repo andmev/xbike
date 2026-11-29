@@ -63,9 +63,10 @@ struct ButtonConfig {
 // The events that fell due in one call, oldest first.
 // DECISION: a list per call rather than one event per call, because one call can cover several
 // deadlines (a late poll, or an edge arriving after a timer). Repeats are not caught up: a late
-// poll gives at most one Repeat and the next one is a period after that poll. With that, at most
-// three events can fall due between two calls (Press, Repeat and a chord event cannot all happen
-// to one hold), so four slots never overflow.
+// poll gives at most one Repeat and the next one is a period after that poll. With the default
+// timings at most three events fall due between two calls (Press, then BothHeld2s and BothHeld10s
+// when the second button went down after the window). Unusual configurations (zero windows) can
+// make more fall due at once: those beyond four are dropped and counted (Buttons::dropped_events).
 struct ButtonEvents {
   static constexpr std::size_t kCapacity = 4;
   std::array<ButtonEvent, kCapacity> items{};
@@ -78,12 +79,23 @@ struct ButtonEvents {
 
 class Buttons {
  public:
-  explicit Buttons(const ButtonConfig& config = ButtonConfig()) : cfg_(config) {}
+  // The repeat period is at least one tick, so no configuration can make a poll loop forever.
+  explicit Buttons(const ButtonConfig& config = ButtonConfig());
 
-  // A raw edge of one button. Both buttons start released: a button held at boot is noticed only
-  // by its first edge, a release, which is a no-op (U15, U16).
+  // The adapter's obligation at boot (U15, U16): read both pins once and call start_held() for
+  // each button found pressed, before reporting any edge. Such a button stays silent (no press,
+  // no repeat, no chord, so no bootloader loop after a reset) until it has been released.
+  // Without the call both buttons start released; a held one is then noticed only by its first
+  // edge, a release, which is a no-op.
+  void start_held(ButtonId id);
+
+  // A raw edge of one button.
   ButtonEvents on_edge(ButtonId id, bool pressed, std::uint64_t ticks);
   ButtonEvents poll(std::uint64_t now_ticks);
+
+  // Events that fell due when a call's list was already full (see ButtonEvents). Stays 0 with the
+  // default configuration.
+  std::uint32_t dropped_events() const { return dropped_; }
 
   // Ticks from `now_ticks` until poll() could emit or change state (0 if already due), or
   // kNoDeadline. The caller arms one timer with it.
@@ -120,12 +132,14 @@ class Buttons {
   void on_stable_release(std::size_t index, std::uint64_t at, ButtonEvents& out);
   void on_phase_timer(std::size_t index, std::uint64_t at, std::uint64_t to, ButtonEvents& out);
   void on_chord_timer(std::uint64_t at, ButtonEvents& out);
+  void emit(ButtonEvents& out, ButtonEventKind kind, ButtonId id, std::uint64_t at);
 
   ButtonConfig cfg_;
   std::array<Key, 2> keys_{};
   std::uint64_t now_ = 0;
   std::uint64_t chord_since_ = 0;
   ChordStage chord_stage_ = ChordStage::Done;
+  std::uint32_t dropped_ = 0;
 };
 
 }  // namespace xbike

@@ -9,12 +9,19 @@ constexpr std::size_t other(std::size_t index) { return 1 - index; }
 constexpr ButtonId id_of(std::size_t index) { return index == 0 ? ButtonId::Up : ButtonId::Down; }
 constexpr std::size_t index_of(ButtonId id) { return id == ButtonId::Up ? 0 : 1; }
 
-void push(ButtonEvents& out, ButtonEventKind kind, ButtonId id, std::uint64_t at) {
-  // The capacity covers every case (see ButtonEvents); the check only keeps a broken caller safe.
-  if (out.count < ButtonEvents::kCapacity) out.items[out.count++] = ButtonEvent{kind, id, at};
+}  // namespace
+
+Buttons::Buttons(const ButtonConfig& config) : cfg_(config) {
+  cfg_.repeat_period_ticks = std::max<std::uint64_t>(cfg_.repeat_period_ticks, 1);
 }
 
-}  // namespace
+void Buttons::emit(ButtonEvents& out, ButtonEventKind kind, ButtonId id, std::uint64_t at) {
+  if (out.count == ButtonEvents::kCapacity) {
+    ++dropped_;
+    return;
+  }
+  out.items[out.count++] = ButtonEvent{kind, id, at};
+}
 
 ButtonEvents Buttons::on_edge(ButtonId id, bool pressed, std::uint64_t ticks) {
   ButtonEvents out;
@@ -26,6 +33,14 @@ ButtonEvents Buttons::on_edge(ButtonId id, bool pressed, std::uint64_t ticks) {
     key.raw_since = t;
   }
   return out;
+}
+
+void Buttons::start_held(ButtonId id) {
+  Key& key = keys_[index_of(id)];
+  key.raw = true;
+  key.stable = true;
+  key.raw_since = now_;
+  key.phase = Phase::Silent;
 }
 
 ButtonEvents Buttons::poll(std::uint64_t now_ticks) {
@@ -41,7 +56,7 @@ std::uint64_t Buttons::ticks_until_deadline(std::uint64_t now_ticks) const {
 }
 
 std::uint64_t Buttons::debounce_due(const Key& key) const {
-  return key.raw != key.stable ? key.raw_since + cfg_.debounce_ticks : kNoDeadline;
+  return key.raw != key.stable ? add_sat(key.raw_since, cfg_.debounce_ticks) : kNoDeadline;
 }
 
 std::uint64_t Buttons::phase_due(const Key& key) const {
@@ -49,8 +64,10 @@ std::uint64_t Buttons::phase_due(const Key& key) const {
 }
 
 std::uint64_t Buttons::chord_due() const {
-  if (chord_stage_ == ChordStage::WaitInfo) return chord_since_ + cfg_.both_info_ticks;
-  if (chord_stage_ == ChordStage::WaitBootloader) return chord_since_ + cfg_.both_bootloader_ticks;
+  if (chord_stage_ == ChordStage::WaitInfo) return add_sat(chord_since_, cfg_.both_info_ticks);
+  if (chord_stage_ == ChordStage::WaitBootloader) {
+    return add_sat(chord_since_, cfg_.both_bootloader_ticks);
+  }
   return kNoDeadline;
 }
 
@@ -104,15 +121,15 @@ void Buttons::on_stable_press(std::size_t index, std::uint64_t at) {
     return;
   }
   key.phase = Phase::Pending;
-  key.timer_at = at + cfg_.chord_window_ticks;
+  key.timer_at = add_sat(at, cfg_.chord_window_ticks);
 }
 
 void Buttons::on_stable_release(std::size_t index, std::uint64_t at, ButtonEvents& out) {
   Key& key = keys_[index];
   if (key.phase == Phase::Pending) {
-    push(out, ButtonEventKind::Press, id_of(index), at);  // a tap shorter than the window
+    emit(out, ButtonEventKind::Press, id_of(index), at);  // a tap shorter than the window
   } else if (key.phase == Phase::Chord) {
-    push(out, ButtonEventKind::BothReleased, id_of(index), at);
+    emit(out, ButtonEventKind::BothReleased, id_of(index), at);
     keys_[other(index)].phase = Phase::Silent;
     chord_stage_ = ChordStage::Done;
   }
@@ -123,26 +140,26 @@ void Buttons::on_phase_timer(std::size_t index, std::uint64_t at, std::uint64_t 
                              ButtonEvents& out) {
   Key& key = keys_[index];
   if (key.phase == Phase::Pending) {
-    push(out, ButtonEventKind::Press, id_of(index), at);
+    emit(out, ButtonEventKind::Press, id_of(index), at);
     key.phase = Phase::Holding;
-    key.timer_at = key.pressed_at + cfg_.repeat_delay_ticks;
+    key.timer_at = add_sat(key.pressed_at, cfg_.repeat_delay_ticks);
     return;
   }
   if (at - key.pressed_at >= cfg_.max_hold_ticks) {
     key.phase = Phase::Silent;  // stuck (U14): silent until released
     return;
   }
-  push(out, ButtonEventKind::Repeat, id_of(index), at);
-  key.timer_at = at + cfg_.repeat_period_ticks;
-  if (key.timer_at <= to) key.timer_at = to + cfg_.repeat_period_ticks;  // no catch-up burst
+  emit(out, ButtonEventKind::Repeat, id_of(index), at);
+  key.timer_at = add_sat(at, cfg_.repeat_period_ticks);
+  if (key.timer_at <= to) key.timer_at = add_sat(to, cfg_.repeat_period_ticks);  // no catch-up
 }
 
 void Buttons::on_chord_timer(std::uint64_t at, ButtonEvents& out) {
   if (chord_stage_ == ChordStage::WaitInfo) {
-    push(out, ButtonEventKind::BothHeld2s, ButtonId::Up, at);
+    emit(out, ButtonEventKind::BothHeld2s, ButtonId::Up, at);
     chord_stage_ = ChordStage::WaitBootloader;
   } else {
-    push(out, ButtonEventKind::BothHeld10s, ButtonId::Up, at);
+    emit(out, ButtonEventKind::BothHeld10s, ButtonId::Up, at);
     chord_stage_ = ChordStage::Done;
   }
 }

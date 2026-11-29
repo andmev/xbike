@@ -22,6 +22,9 @@ constexpr ButtonId kDown = ButtonId::Down;
 
 // Drives Buttons the way the app does: edges as they come, and a poll at every deadline.
 struct Rig {
+  Rig() = default;
+  explicit Rig(const ButtonConfig& cfg) : b(cfg) {}
+
   Buttons b;
   std::uint64_t now = 0;
   std::vector<ButtonEvent> log;
@@ -446,10 +449,109 @@ TEST_CASE("button: an hour of random edges keeps every invariant") {
   CHECK(r.count(ButtonEventKind::BothHeld10s) <= r.count(ButtonEventKind::BothHeld2s));
   CHECK(r.count(ButtonEventKind::BothHeld2s) <= r.count(ButtonEventKind::BothReleased));
   CHECK(r.b.ticks_until_deadline(r.now) == kNoDeadline);
+  CHECK(r.b.dropped_events() == 0);
 }
 
 TEST_CASE("button: a poll at the end of time returns (nothing pending is never due)") {
   Buttons b;
   CHECK(b.poll(UINT64_MAX).empty());
   CHECK(b.ticks_until_deadline(UINT64_MAX) == kNoDeadline);
+}
+
+TEST_CASE("button: U15 start_held: a button held at boot is silent until released, then works") {
+  Rig r;
+  r.b.start_held(kUp);
+  r.edge(kUp, true, kBase);  // an adapter that also reports the boot level as an edge
+  r.run_until(kBase + sec(3600));
+  CHECK(r.log.empty());
+  r.edge(kUp, false, r.now + 1);
+  r.run_until(r.now + sec(1));
+  CHECK(r.log.empty());
+  r.edge(kUp, true, r.now);
+  r.edge(kUp, false, r.now + ms(100));
+  r.run_until(r.now + sec(1));
+  REQUIRE(r.log.size() == 1);
+  CHECK(r.log[0].kind == ButtonEventKind::Press);
+  CHECK(r.log[0].id == kUp);
+}
+
+TEST_CASE("button: U16 start_held on both: no gesture, never BothHeld10s, nothing on release") {
+  Rig r;
+  r.b.start_held(kUp);
+  r.b.start_held(kDown);
+  r.edge(kUp, true, kBase);
+  r.edge(kDown, true, kBase);
+  r.run_until(kBase + sec(60));
+  r.edge(kUp, false, kBase + sec(60));
+  r.run_until(kBase + sec(70));
+  r.edge(kDown, false, kBase + sec(70));
+  r.run_until(kBase + sec(80));
+  CHECK(r.log.empty());
+}
+
+TEST_CASE("button: a button held at boot does not form a chord with the other") {
+  Rig r;
+  r.b.start_held(kUp);
+  r.edge(kUp, true, kBase);
+  r.edge(kDown, true, kBase + sec(1));
+  r.edge(kDown, false, kBase + sec(1) + ms(100));
+  r.run_until(kBase + sec(5));
+  REQUIRE(r.log.size() == 1);
+  CHECK(r.log[0].kind == ButtonEventKind::Press);
+  CHECK(r.log[0].id == kDown);
+}
+
+TEST_CASE("button: U14 the max hold is exact: a repeat due on the limit is not emitted") {
+  ButtonConfig cfg;
+  cfg.repeat_delay_ticks = 8192;
+  cfg.repeat_period_ticks = 8192;
+  cfg.max_hold_ticks = 10 * 8192;  // the repeat grid lands on the limit
+  Rig r(cfg);
+  r.edge(kUp, true, kBase);
+  const std::uint64_t pressed = kBase + kDebounce;
+  r.run_until(pressed + cfg.max_hold_ticks + sec(1));
+  CHECK(r.count(ButtonEventKind::Repeat) == 9);
+  REQUIRE(!r.log.empty());
+  CHECK(r.log.back().at == pressed + 9 * 8192);
+}
+
+TEST_CASE("button: a backward edge is applied at the newest time seen") {
+  Buttons b;
+  const std::uint64_t t = kBase + sec(10);
+  b.on_edge(kUp, true, t);
+  CHECK(b.poll(t + ms(100)).empty());                // pressed, inside the chord window
+  CHECK(b.on_edge(kUp, false, t - sec(5)).empty());  // a stale timestamp: taken as t + 100 ms
+  CHECK(b.poll(t + ms(100) + kDebounce - 1).empty());
+  ButtonEvents e = b.poll(t + ms(100) + kDebounce);
+  REQUIRE(e.count == 1);
+  CHECK(is(e.items[0], ButtonEventKind::Press, kUp, t + ms(100) + kDebounce));
+}
+
+TEST_CASE("button: near 2^64 deadlines saturate instead of wrapping to an early tick") {
+  Buttons b;
+  const std::uint64_t end = UINT64_MAX;
+  b.on_edge(kUp, true, end - 5000);
+  CHECK(b.poll(end - 4000).empty());  // confirmed; its chord window would end past the end of time
+  CHECK(b.poll(end).empty());         // and this returns
+  CHECK(b.ticks_until_deadline(end) == kNoDeadline);
+}
+
+TEST_CASE("button: a zero configuration cannot hang (periods are at least one tick)") {
+  ButtonConfig zero;
+  zero.debounce_ticks = 0;
+  zero.chord_window_ticks = 0;
+  zero.repeat_delay_ticks = 0;
+  zero.repeat_period_ticks = 0;
+  zero.both_info_ticks = 0;
+  zero.both_bootloader_ticks = 0;
+  zero.max_hold_ticks = sec(1);
+  Rig r(zero);
+  r.edge(kUp, true, kBase);
+  r.run_until(kBase + 100);
+  CHECK(r.count(ButtonEventKind::Press) == 1);
+  CHECK(r.count(ButtonEventKind::Repeat) == 101);  // one per tick, from the press tick on
+  r.edge(kDown, true, kBase + 200);
+  r.run_until(kBase + sec(2));
+  CHECK(r.count(ButtonEventKind::BothHeld10s) == 1);
+  CHECK(r.b.dropped_events() == 0);
 }
