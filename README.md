@@ -10,8 +10,9 @@ power in every Indoor Cycle workout. No iPhone app, no cloud, no account.
 [![firmware](https://github.com/andmev/xbike/actions/workflows/firmware.yml/badge.svg)](https://github.com/andmev/xbike/actions/workflows/firmware.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> **Status: work in progress.** The logic core is finished and tested; the board adapters are being written.
-> There is no flashable release yet. See [the roadmap](#roadmap).
+> **Status: work in progress.** The firmware runs on the board and an Apple Watch shows cadence from it on the
+> bench (simulated pedalling). It has not been tested on the bike yet, and there is no release yet.
+> See [the roadmap](#roadmap).
 
 ## How it works
 

@@ -275,6 +275,8 @@ Every task: a module in `core/src`, a header in `core/include/xbike`, tests in `
 **Dependencies:** FW2.1, FW1.3 · **Size:** M
 
 #### FW2.4 🧑🤖 Experiment X3 with the Watch
+> 2026-11-29: first result on the bench build — the Watch lists "Xbike" under Health Devices and an Indoor Cycle
+> workout shows cadence. The detailed observations below are still open.
 - [ ] Recorded: whether a device with two services is visible; where cadence comes from; what the Watch shows when watts stop arriving
       (three policies in turn); starting a workout before the first revolution; whether the Watch keeps the connection outside a workout.
 - [ ] The "watts unknown" policy is chosen and recorded in the architecture (5.2).

@@ -198,9 +198,13 @@ Device name: with the name only in the scan response, Apple Watch listed the bri
 plain "Accessory" and the Mac scan reported an empty name. With the name in the advertising packet itself, both
 show "Xbike" (confirmed on the Watch and from the Mac).
 
+Apple Watch: after connecting "Xbike" under Health Devices, an Indoor Cycle workout shows cadence from the
+bridge (bench build, scripted pulses). Not yet recorded: the exact values per phase, what the Watch shows
+during a stop, and how long the connection is kept outside a workout (experiment X3).
+
 Battery readings in these runs are not meaningful: **no battery was connected**. With USB power and no cell the
 charger output floats, which explains the two different boot readings (3758 mV and 4156 mV) with "charging 0".
 The battery measurement still has to be checked against a multimeter once a cell is soldered on.
 
-Not yet observed on hardware: the real reed input, an Apple Watch connection, sleep current, the battery
+Not yet observed on hardware: the real reed input, sleep current, the battery
 reading compared with a multimeter, storage surviving a power cycle, the watchdog.
