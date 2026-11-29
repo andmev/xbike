@@ -145,3 +145,26 @@
 	};
 };
 /* --- watchdog adapter end --- */
+
+/* --- buttons adapter begin --- */
+/* UP = D1 = P0.03, DOWN = D2 = P0.28 (docs/build-guide.md). Each button connects the pin to GND:
+ * active low, internal pull-up, pressed = LOW. D3 = P0.29 is reserved and NOT configured.
+ * A pressed button draws about 3 V / 13 kOhm = 230 uA through the pull-up, only while held. */
+/ {
+	xbike_buttons: xbike-buttons {
+		compatible = "xbike,buttons";
+		up-gpios = <&gpio0 3 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		down-gpios = <&gpio0 28 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+	};
+};
+
+/* Both pins use the SENSE/PORT-event path, like the reed. `sense-edge-mask` is ONE property of
+ * &gpio0 and this block is the last in the file, so its value is the final one: it must hold
+ * every sensed pin, the reed's bit included. Bit 2 = P0.02 reed (0x00000004), bit 3 = P0.03 UP
+ * (0x00000008), bit 28 = P0.28 DOWN (0x10000000); together 0x1000000c. If a pin is added to one
+ * block, add it here too. src/adapters/buttons_gpio.cpp static_asserts that bits 2, 3 and 28 are
+ * all set in the final mask, so a block that forgets one fails the build. */
+&gpio0 {
+	sense-edge-mask = <0x1000000c>;
+};
+/* --- buttons adapter end --- */

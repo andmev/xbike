@@ -1,0 +1,16 @@
+# Xbike buttons (adapter src/adapters/buttons_gpio.cpp, docs/firmware-architecture.md 5.4).
+description: Xbike UP and DOWN buttons
+
+compatible: "xbike,buttons"
+
+properties:
+  up-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      The UP ("+") button. Use GPIO_ACTIVE_LOW | GPIO_PULL_UP: the button connects the pin to GND,
+      so the logical level is "pressed" and the internal pull-up holds the line high otherwise.
+  down-gpios:
+    type: phandle-array
+    required: true
+    description: The DOWN ("-") button, same wiring and flags as up-gpios.
