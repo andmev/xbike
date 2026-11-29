@@ -302,5 +302,24 @@ device only listened on `O` and `E` (probe listen mode, radio silent).
   the module did not advertise at all. With the console powering the board, pulse widths vary at random between 0.1
   and 10 ms (likely slow rising edges with only the console's pull-up), so widths carry no information; the pulse
   spacing varies between 100 and 111 ms.
+- Caveat: the last recording that evening ran on the other session's bench build (pulse probe driving `E` high),
+  not on the listen build, so the console and the device both drove `E` high during it.
 - Next step if the grip pulse is pursued: put the console's LCD glass back so its pulse reading can be compared with a
   simultaneous recording of `O` — that comparison is the missing key to the encoding.
+
+## Firmware with display and button support on the board, nothing soldered yet (2026-11-29, evening)
+
+Bench build from develop 781c888 (core UI, buttons adapter, display adapter, pulse probe), flashed from the Mac
+with `firmware/scripts/flash.sh` and **no button press**: the 1200 baud touch put the board into the UF2
+bootloader, the drive appeared, the file was copied and the board restarted by itself.
+
+- Boot log: `buttons: up pin 3, down pin 28, both edges, internal pull-ups`; the display driver reports
+  `Failed to initialize device`, and the adapter logs once `display: not found (-5), running without it`.
+  Everything else runs: the absent display does not disturb the rest (corner case D1).
+- Reset reason is reported as `software` after a flash through the touch, as expected.
+- From the Mac (`XbikeCheck`): found as "Xbike"; subscribed with the battery characteristic present; one Battery
+  Level record at connect; 31 cadence notifications in 30 s at exactly 60 rpm.
+- **No Cycling Power notifications**, which is correct here: no level is stored and no button has been pressed
+  (corner case P1). The battery value itself means nothing yet: no cell is connected.
+
+Not yet observed: the display showing anything, a button press, power on the Watch.
