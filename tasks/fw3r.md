@@ -1,0 +1,21 @@
+# FW3R status: hardening, efficiency and Apple-first polish before first light
+
+Owner's request (2026-11-30): a reference-quality firmware for flashing tomorrow; nothing may let the rider down;
+maximum test coverage; efficient use of the processor, with a deep focus on the display; as "Apple-first" as the
+platform legitimately allows. Rules for this stage: measure before optimizing (`docs/perf-ledger.md` records every
+attempt, kept or reverted); every package is independently reviewed with mutation runs before merge; cadence must
+never be blocked.
+
+Integration branch: `claude/plan-knob`, pushed to `develop`. Subagent work comes in by normal merge (all branches
+descend from the clean public history). At most three packages at a time; one board, used only by the integrator.
+
+| Package | What | Needs board | Status |
+|---|---|---|---|
+| R1 | Research: what Apple Watch / iPhone really offer a Bluetooth cycling accessory; Apple's accessory design guidelines; what is and is not legitimate (no imitation of Apple's proprietary pairing) | no | running |
+| R2 | Baseline measurements: flash/RAM by module, render cost, bus bytes per frame, wake-ups per state (simulator), and on the board: thread stacks, render time, CPU load | yes | queued |
+| R3 | Test hardening: mutation campaign tool over the core, fuzz targets (codecs, coast, journal, UI), static analysis in CI, stricter warnings | no | running |
+| R4 | Display efficiency: partial updates (only changed regions), identical-frame skip, bounded bus time; measured before/after | no (bench check later) | queued |
+| R5 | Screens in an Apple-like visual language (rounded digits, calm layout, connection banner and boot mark), golden images | no | queued after R1, R4 |
+| R6 | Power and CPU configuration audit for the nRF52840 (regulators, clocks, unused peripherals, Bluetooth connection parameters, compiler settings), each change measured | partly | queued after R2 |
+| R7 | Bluetooth compliance with Apple's guidelines and richer standard services where the Watch uses them | no | queued after R1 |
+| R8 | Release candidate: version, checked UF2s, tomorrow's bench checklist | yes | last |

@@ -280,6 +280,17 @@ and ignored.
 - [x] Release and debug builds pass the UF2 check; flash and RAM growth reported.
 **Verification:** `firmware/scripts/test_zephyr.sh`, both builds · **Dependencies:** FW3.4 · **Size:** M
 
+#### FW3R 🤖 Hardening, efficiency and Apple-first polish (added 2026-11-30)
+**What:** before first light, make the firmware reference quality: measured efficiency (display first), deeper
+tests (mutation campaign, fuzzing, static analysis), Apple guideline compliance and an Apple-like look on the
+device's own screen. Packages and their status: [`fw3r.md`](fw3r.md).
+**Acceptance:**
+- [ ] Every optimization has before/after numbers in `docs/perf-ledger.md`; neutral or worse changes were reverted.
+- [ ] Mutation campaign over the core: every surviving mutant is either killed by a new test or listed as equivalent.
+- [ ] Fuzz targets and static analysis run in CI without findings.
+- [ ] Each package independently reviewed; all suites, all builds and CI green; a release-candidate UF2 exists.
+**Dependencies:** FW3.1–FW3.6 · **Size:** several S/M packages
+
 #### FW3.7 🧑 Solder the display and the two buttons
 **What:** per `docs/build-guide.md`: display to 3V3, GND, D4 (SDA), D5 (SCL); button UP between D1 and GND; button
 DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
