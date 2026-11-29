@@ -1,0 +1,12 @@
+/*
+ * The flash layout of the target for the store tests: the storage partition is 32 kB (like
+ * boards/xiao_ble.overlay), erase block 4 kB (already the native_sim default) and the write block is
+ * the nRF52840's 4 bytes (the simulator default is 1), so NVS lays out its entries as on the chip.
+ */
+&flash0 {
+	write-block-size = <4>;
+};
+
+&storage_partition {
+	reg = <0x000fc000 0x00008000>;
+};

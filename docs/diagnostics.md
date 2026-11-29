@@ -42,12 +42,12 @@ not know. A new field is only ever appended with a new version number.
 | Offset | Type | Field | Meaning |
 |---|---|---|---|
 | 0 | u8 | layout version | `1` |
-| 1 | u8 | reset reason | why this boot started: 0 power-on, 1 RESET pin, 2 software, 3 watchdog, 4 fault, 5 wake from System OFF, 6 unknown; **255 = not available** (until the watchdog/store packages provide it) |
+| 1 | u8 | reset reason | why this boot started: 0 power-on, 1 RESET pin, 2 software, 3 watchdog, 4 fault, 5 wake from System OFF, 6 unknown; **255 = not available** (only before the firmware has started its providers) |
 | 2 | u16 | reserved | 0 |
 | 4 | u32 | uptime | seconds since this boot |
 | 8 | u32 | events lost | events dropped because the app thread's queue was full (architecture 3.3) |
-| 12 | u32 | command overflows | core commands dropped because one event produced too many (0 until provided) |
-| 16 | u32 | journal dropped | journal records overwritten in the RAM ring (0 until provided) |
+| 12 | u32 | command overflows | core commands dropped because one event produced too many |
+| 16 | u32 | journal dropped | journal records overwritten in the RAM ring |
 | 20 | u32 | notifications skipped | measurement notifications not sent (`-ENOTCONN`, `-ENOMEM`, other); harmless because the counters inside are cumulative (B1) |
 | 24 | u32 | advertising start failures | failed `bt_le_adv_start` calls; each is retried after 1 s (B4) |
 | 28 | u32 | notifications sent | measurement notifications handed to the stack |
@@ -64,8 +64,10 @@ build had uncommitted changes. It is fixed when the build is configured (`-DXBIK
 
 ## Journal (`d74d0004-...`)
 
-The bytes of `Journal::serialize()` (firmware/core/include/xbike/journal.h). Zero bytes means "no journal
-available" (until the store package connects it).
+The bytes of `Journal::serialize()` (firmware/core/include/xbike/journal.h): the core's journal as of the last event
+the bridge handled. After a reboot it starts with the records the store kept in flash (at most 50 per day are
+persisted, the newest 57 to 64 survive a reboot), then the records of this boot. The bridge publishes a copy for
+this characteristic after each event, so a read never sees a half-updated journal.
 
 - Header, 4 bytes: format version (`1`), record count, dropped count (saturates at 255), reserved.
 - Then `count` records of 8 bytes, oldest first: u32 uptime seconds, u8 type, u8 arg8, u16 arg16 (little-endian).
