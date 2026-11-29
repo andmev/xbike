@@ -296,3 +296,11 @@ device only listened on `O` and `E` (probe listen mode, radio silent).
   now.
 - Decision pending with the owner: park the grip heart rate (the Watch records heart rate in Health anyway) or
   continue the research with longer recordings against the Watch's own heart-rate samples.
+- Owner's note: the stock console's own display showed a more or less normal grip pulse; the 158–160 bpm at rest came
+  from the FitShow module's FTMS data. So the console's MCU decodes `O` in a way not understood yet. An attempt to
+  read the console's computed heart rate through the FitShow module failed: with the black `O` wire to the module cut,
+  the module did not advertise at all. With the console powering the board, pulse widths vary at random between 0.1
+  and 10 ms (likely slow rising edges with only the console's pull-up), so widths carry no information; the pulse
+  spacing varies between 100 and 111 ms.
+- Next step if the grip pulse is pursued: put the console's LCD glass back so its pulse reading can be compared with a
+  simultaneous recording of `O` — that comparison is the missing key to the encoding.
