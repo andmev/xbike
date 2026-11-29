@@ -1,17 +1,20 @@
 #!/bin/sh
 # INSIDE the container: build one configuration + variant, check the UF2, print flash/RAM use, copy
 # results to firmware/out/<config>-<variant>.{uf2,dts}.
-# Usage: build_inner.sh <ble_only|full> [debug|release] [extra west build args]   (variant: release)
+# Usage: build_inner.sh <ble_only|full> [debug|release|bench] [extra west build args]   (variant: release)
 set -eu
-CFG="${1:?usage: build_inner.sh <ble_only|full> [debug|release] [west args]}"; shift
+CFG="${1:?usage: build_inner.sh <ble_only|full> [debug|release|bench] [west args]}"; shift
 VARIANT=release
-case "${1:-}" in debug|release) VARIANT="$1"; shift ;; esac
+case "${1:-}" in debug|release|bench) VARIANT="$1"; shift ;; esac
 [ -f "/ncs/xbike/app/$CFG.conf" ] || { echo "unknown configuration: $CFG" >&2; exit 1; }
 NAME="$CFG-$VARIANT"
+# bench = debug + bench.conf (a scripted fake reed; see app/bench.conf).
+CONFS="$CFG.conf;$VARIANT.conf"
+[ "$VARIANT" = bench ] && CONFS="$CFG.conf;debug.conf;bench.conf"
 cd /ncs
 # XBIKE_FW_VERSION (environment) sets the version the firmware reports (read by app/CMakeLists.txt);
 # the release workflow passes the tag.
-west build -b xiao_ble -d "build/$NAME" --sysbuild xbike/app "$@" -- -DEXTRA_CONF_FILE="$CFG.conf;$VARIANT.conf"
+west build -b xiao_ble -d "build/$NAME" --sysbuild xbike/app "$@" -- -DEXTRA_CONF_FILE="$CONFS"
 OUT="build/$NAME/app/zephyr"
 python3 /repo/tools/fw/check_uf2.py "$OUT/zephyr.uf2"
 python3 /ncs/xbike/scripts/size_report.py "$OUT/zephyr.elf" "$NAME"

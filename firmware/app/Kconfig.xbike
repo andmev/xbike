@@ -26,6 +26,23 @@ config XBIKE_REED_PULLUP
 	  Cost: while the magnet rests on the reed (line held low) the internal pull-up draws about 230 uA.
 	  For battery use prefer n with the external 1 MOhm resistor from the build guide (about 3 uA).
 
+config XBIKE_DEBUG_BUILD
+	bool "Debug-class build (set by debug.conf, and so by the bench variant)"
+	default n
+	help
+	  Marks the builds that may carry bench-only code and the periodic boot summary. Never set in
+	  release.conf. CONFIG_XBIKE_BENCH_FAKE_REED depends on it.
+
+config XBIKE_BENCH_FAKE_REED
+	bool "Bench: scripted fake reed instead of the GPIO reed (never in a release image)"
+	depends on XBIKE_DEBUG_BUILD
+	default n
+	help
+	  y: reed_fake.cpp replaces reed_gpio.cpp and posts a fixed repeating pedalling script (20 s
+	  idle, 60 s at 60 rpm, 60 s at 90 rpm, 15 s stop, 120 s at 80 rpm, 30 s idle). Set only by
+	  bench.conf. CMakeLists.txt stops the configuration if it is y without XBIKE_DEBUG_BUILD, so a
+	  release image can never contain the fake.
+
 config XBIKE_EVENT_QUEUE_DEPTH
 	int "Event queue depth (events)"
 	default 32
