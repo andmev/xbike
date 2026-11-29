@@ -12,7 +12,8 @@ cd /ncs
 FAILED=""
 for dir in xbike/app/tests/*/; do
   suite="$(basename "$dir")"
-  [ -f "$dir/CMakeLists.txt" ] || continue
+  # A Zephyr suite has a testcase.yaml; tests/host/ is plain host CMake (test_app_host.sh).
+  [ -f "$dir/CMakeLists.txt" ] && [ -f "$dir/testcase.yaml" ] || continue
   [ $# -gt 0 ] && [ "$1" != "$suite" ] && continue
   echo "=== $suite ($BOARD)"
   west build --no-sysbuild -b "$BOARD" -d "build/tests/$suite" "$dir"

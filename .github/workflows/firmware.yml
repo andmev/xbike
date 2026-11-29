@@ -23,6 +23,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends clang llvm cmake ninja-build python3
       - name: Build, test, coverage gate
         run: sh firmware/scripts/test_core.sh
+      - name: Adapter logic host tests (Zephyr-free parts of firmware/app)
+        run: sh firmware/scripts/test_app_host.sh --inner
 
   tools:
     name: python tools (UF2 checker, generators)

@@ -82,6 +82,60 @@ time per line in ticks of 1/32768 s, relative to the start, strictly increasing.
 - [ ] If it says `BENCH ERROR`: the message names the missing piece. If it says `FAIL`: the first FAIL line says
       which check failed and by how much; keep the log file from `tools/hil/runs/`.
 
+## Manual Bluetooth check after flashing the bridge
+
+No generator needed: this checks the bridge's Bluetooth side (firmware/app/src/adapters/ble_cycling_zephyr.cpp)
+on its own, by hand, in about two minutes. Run it after every flash of a new bridge firmware.
+
+1. Flash the bridge (`firmware/scripts/flash.sh`, the `ble_only-release` or `ble_only-debug` UF2) and build the
+   listener once: `tools/hil/build.sh`.
+2. The bridge advertises only while ACTIVE. Turn the crank (or close the reed contact) **twice within 10 s**, then
+   right away, from the repository root:
+
+   ```
+   open -W -n --stdout /tmp/xbike.log --stderr /tmp/xbike.log tools/hil/build/XbikeCheck.app --args --duration 30 --name Xbike; cat /tmp/xbike.log
+   ```
+
+3. Keep pedalling slowly for part of the 30 s, then stop.
+
+Expected output, one JSON object per line (values in `<>` vary):
+
+```
+{"event":"scanning","t":<t>}
+{"event":"found","id":"<uuid>","name":"Xbike","rssi":<dBm>,"t":<t>}
+{"event":"connected","t":<t>}
+{"event":"device_info","field":"manufacturer","hex":"7862696b65","t":<t>,"value":"xbike"}
+{"event":"device_info","field":"model","hex":"...","t":<t>,"value":"XIAO nRF52840 bridge"}
+{"event":"device_info","field":"firmware","hex":"...","t":<t>,"value":"<version, e.g. 0.3.0>"}
+{"event":"subscribed","battery":true,"t":<t>}
+{"cadence_rpm":null,"char":"2A5B","evt":<n>,"hex":"02<revs><evt>","revs":<n>,"t":<t>}
+{"cadence_rpm":<rpm>,"char":"2A5B",...}                  one line per second
+{"battery":<percent>,"char":"2A19","hex":"<xx>","t":<t>}  when the level changes
+{"event":"finished","t":<t>}
+```
+
+PASS when:
+
+- `found` names `Xbike` within a few seconds of pedalling (fast advertising, 20 ms) and `device_info` shows
+  manufacturer `xbike`, model `XIAO nRF52840 bridge`, a firmware version, and no `serial` line.
+- `subscribed` appears (the bridge accepts CSC and CPS subscriptions without asking for pairing: no pairing dialog
+  on the Mac), and `2A5B` lines arrive once per second; `revs` grows by the revolutions you made. After you stop, the
+  lines keep coming once per second with unchanged `revs` and `evt` (`cadence_rpm` null): that is how a receiver
+  sees 0 rpm.
+- `2A63` (power) lines appear only in builds that send power; `ble_only` does not by default (architecture 5.2).
+
+Further checks, one at a time:
+
+- **Advertising comes back (B3):** run the command a second time right after the first one finished (the Mac
+  disconnected): `found` must appear within about 1 s of `scanning`.
+- **Fixed address (B7):** note the `id` from `found`, reflash the same firmware (or another version), pedal, run
+  again: the `id` is the same on the same Mac. (macOS shows a per-Mac identifier, not the address itself; a changed
+  address shows as a new `id`.)
+- **Two centrals (B2/B11):** keep `XbikeCheck` connected (`--duration 120`) and connect a second device, for
+  example LightBlue on an iPhone: both receive notifications.
+- **Diagnostics:** read the Diagnostics service with LightBlue as described in `docs/diagnostics.md`; the Status
+  value starts with `01` and its "notifications sent" counter grows while a listener is subscribed.
+
 ## Status of this bench
 
 Written and unit-tested without boards: the generator builds to a checked UF2, the parser/schedule and the

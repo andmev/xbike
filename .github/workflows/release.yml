@@ -37,7 +37,8 @@ jobs:
         run: |
           for cfg in ble_only full; do
             [ -f "firmware/app/$cfg.conf" ] || continue
-            docker run --rm -v "$RUNNER_TEMP/ncs:/ncs" -v "$PWD/firmware:/ncs/xbike" -v "$PWD:/repo" xbike-fw \
+            docker run --rm -e XBIKE_FW_VERSION="${{ steps.v.outputs.version }}" \
+              -v "$RUNNER_TEMP/ncs:/ncs" -v "$PWD/firmware:/ncs/xbike" -v "$PWD:/repo" xbike-fw \
               sh /ncs/xbike/scripts/build_inner.sh "$cfg" release
           done
       - name: Collect files and re-check them

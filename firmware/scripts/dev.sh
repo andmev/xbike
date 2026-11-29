@@ -14,12 +14,13 @@ container image inspect "$IMAGE" >/dev/null 2>&1 || container build -t "$IMAGE" 
 container volume inspect "$VOLUME" >/dev/null 2>&1 || container volume create "$VOLUME" >/dev/null
 REPO="$(cd "$FW/.." && pwd)"
 TTY=""; [ -t 0 ] && TTY="-it"
+ENVV=""; [ -n "${XBIKE_FW_VERSION:-}" ] && ENVV="-e XBIKE_FW_VERSION=$XBIKE_FW_VERSION"
 if [ "${1:-}" = "--no-ncs" ]; then
   shift; [ $# -eq 0 ] && set -- bash
-  exec container run --rm $TTY --cpus "${XBIKE_FW_CPUS:-2}" --memory "${XBIKE_FW_MEM:-2g}" \
+  exec container run --rm $TTY $ENVV --cpus "${XBIKE_FW_CPUS:-2}" --memory "${XBIKE_FW_MEM:-2g}" \
     -v "$REPO:/repo" -w /repo "$IMAGE" "$@"
 fi
 container volume inspect "$VOLUME" >/dev/null 2>&1 || container volume create "$VOLUME" >/dev/null
 [ $# -eq 0 ] && set -- bash
-exec container run --rm $TTY --cpus "${XBIKE_FW_CPUS:-6}" --memory "${XBIKE_FW_MEM:-8g}" \
+exec container run --rm $TTY $ENVV --cpus "${XBIKE_FW_CPUS:-6}" --memory "${XBIKE_FW_MEM:-8g}" \
   -v "$VOLUME:/ncs" -v "$FW:/ncs/xbike" -v "$REPO:/repo" -w /ncs/xbike "$IMAGE" "$@"

@@ -12,7 +12,33 @@ target_include_directories(app PRIVATE src)
 
 # Adapters: one line each, so the reed, BLE, battery, store and watchdog packages replace their
 # own null stub without touching each other's lines.
-target_sources(app PRIVATE src/adapters/ble_cycling_null.cpp)
+# ble_cycling (FW2.3): the Zephyr adapter, its GATT tables (C) and the Zephyr-free logic.
+target_sources(app PRIVATE
+  src/adapters/ble_cycling_zephyr.cpp
+  src/adapters/ble/gatt_tables.c
+  src/adapters/ble/ble_logic.cpp
+  src/adapters/ble/diagnostics.cpp
+)
+# Firmware version for Device Information 0x2A26 and Diagnostics (docs/releasing.md: from the
+# tag). -DXBIKE_FW_VERSION=<x> wins; otherwise `git describe`, else "0.0.0-dev" (e.g. a worktree
+# whose .git points outside the container). Read at configure time.
+if(NOT XBIKE_FW_VERSION AND DEFINED ENV{XBIKE_FW_VERSION} AND NOT "$ENV{XBIKE_FW_VERSION}" STREQUAL "")
+  set(XBIKE_FW_VERSION "$ENV{XBIKE_FW_VERSION}")
+endif()
+if(NOT XBIKE_FW_VERSION)
+  # safe.directory: in a container the checkout belongs to another user.
+  execute_process(COMMAND git -c safe.directory=* describe --tags --always --dirty
+    WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}
+    OUTPUT_VARIABLE XBIKE_FW_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
+    RESULT_VARIABLE xbike_git_rc ERROR_QUIET)
+  if(NOT xbike_git_rc EQUAL 0 OR NOT XBIKE_FW_VERSION)
+    set(XBIKE_FW_VERSION "0.0.0-dev")
+  endif()
+endif()
+string(REGEX REPLACE "^v" "" XBIKE_FW_VERSION "${XBIKE_FW_VERSION}")
+message(STATUS "xbike firmware version: ${XBIKE_FW_VERSION}")
+set_property(SOURCE src/adapters/ble_cycling_zephyr.cpp APPEND PROPERTY
+  COMPILE_DEFINITIONS "XBIKE_FW_VERSION=\"${XBIKE_FW_VERSION}\"")
 target_sources(app PRIVATE src/adapters/led_null.cpp)
 target_sources(app PRIVATE src/adapters/power_null.cpp)
 target_sources(app PRIVATE src/adapters/reed_gpio.cpp)

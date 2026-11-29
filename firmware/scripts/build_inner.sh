@@ -9,6 +9,8 @@ case "${1:-}" in debug|release) VARIANT="$1"; shift ;; esac
 [ -f "/ncs/xbike/app/$CFG.conf" ] || { echo "unknown configuration: $CFG" >&2; exit 1; }
 NAME="$CFG-$VARIANT"
 cd /ncs
+# XBIKE_FW_VERSION (environment) sets the version the firmware reports (read by app/CMakeLists.txt);
+# the release workflow passes the tag.
 west build -b xiao_ble -d "build/$NAME" --sysbuild xbike/app "$@" -- -DEXTRA_CONF_FILE="$CFG.conf;$VARIANT.conf"
 OUT="build/$NAME/app/zephyr"
 python3 /repo/tools/fw/check_uf2.py "$OUT/zephyr.uf2"
