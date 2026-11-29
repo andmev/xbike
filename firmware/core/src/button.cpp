@@ -62,7 +62,9 @@ std::uint64_t Buttons::next_due() const {
 
 void Buttons::advance(std::uint64_t to, ButtonEvents& out) {
   // One deadline at a time, oldest first; every handler moves its own deadline past `at`.
-  for (std::uint64_t at = next_due(); at <= to; at = next_due()) step(at, to, out);
+  for (std::uint64_t at = next_due(); at != kNoDeadline && at <= to; at = next_due()) {
+    step(at, to, out);
+  }
   now_ = to;
 }
 

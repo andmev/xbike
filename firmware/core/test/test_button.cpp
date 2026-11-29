@@ -447,3 +447,9 @@ TEST_CASE("button: an hour of random edges keeps every invariant") {
   CHECK(r.count(ButtonEventKind::BothHeld2s) <= r.count(ButtonEventKind::BothReleased));
   CHECK(r.b.ticks_until_deadline(r.now) == kNoDeadline);
 }
+
+TEST_CASE("button: a poll at the end of time returns (nothing pending is never due)") {
+  Buttons b;
+  CHECK(b.poll(UINT64_MAX).empty());
+  CHECK(b.ticks_until_deadline(UINT64_MAX) == kNoDeadline);
+}

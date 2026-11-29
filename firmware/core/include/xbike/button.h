@@ -5,7 +5,8 @@
 // `debounce_ticks` (on press and on release alike), so bounce bursts and short glitches vanish.
 // The gesture stage turns debounced presses and releases into events:
 //
-//   single press   Press(id) at the end of the chord window, or at the release if that comes first.
+//   single press   DECISION: Press(id) at the end of the chord window, or at the release if that
+//                  comes first (the architecture's "60 ms" row is superseded by the 150 ms window).
 //                  Felt latency: the debounce plus the chord window after the contact settles
 //                  (20 + 150 = 170 ms) for a held press; release + 20 ms for a quick tap.
 //   single hold    Repeat(id) at press + 0.6 s, then every 0.25 s; repeats stop for good once the
@@ -13,11 +14,12 @@
 //   both held      the second press within the chord window cancels both pending presses; a second
 //                  press after the window lets the first press stand (U10). Either way, while both
 //                  are held no Press or Repeat comes from either. BothHeld2s / BothHeld10s after
-//                  2 s / 10 s of both held; BothReleased when the first of the two is let go. The
-//                  other button stays silent until it too is released.
+//                  2 s / 10 s of both held. DECISION: BothReleased when the first of the two is let
+//                  go, so a countdown never outlives the gesture; the other button stays silent
+//                  until it too is released.
 //
-// Time is the caller's: every call carries ticks, and a timestamp older than the newest one seen is
-// treated as the newest (the edge's level is still taken, the pin is the truth). Nothing is ever
+// Time is the caller's: every call carries ticks. DECISION: a timestamp older than the newest one
+// seen is treated as the newest (the edge's level is still taken, the pin is the truth). Nothing is ever
 // emitted by the edge itself, only by time passing, so equal or backward timestamps never emit.
 #include <array>
 #include <cstddef>
