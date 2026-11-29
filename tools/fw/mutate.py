@@ -716,6 +716,13 @@ def main(argv: list[str] | None = None) -> int:
             s.configure()
             s.build_baseline(args.jobs)
         owner = candidate_files(suites)
+    # The sanitizer builds are made now too, from the same sources, so the re-check sees the same tree.
+    asan: dict[str, Suite] = {}
+    if not args.list and not args.no_sanitizer_recheck:
+        for s in suites:
+            asan[s.name] = Suite(s.name, args.out, args.opt, log, sanitize=True)
+            asan[s.name].configure()
+            asan[s.name].build_baseline(args.jobs)
     if args.files:
         owner = {f: s for f, s in owner.items() if any(f.endswith(x) for x in args.files)}
         if not owner:
@@ -753,14 +760,7 @@ def main(argv: list[str] | None = None) -> int:
         survivors = [k for k, r in enumerate(results) if r.status == "survived"]
         if survivors and not args.no_sanitizer_recheck:
             # Second pass: the survivors again with the sanitizers the real test build uses.
-            asan: dict[str, Suite] = {}
             by_id = {m.id: (s, m, text) for s, m, text in plan}
-            for k in survivors:
-                name = by_id[results[k].id][0].name
-                if name not in asan:
-                    asan[name] = Suite(name, args.out, args.opt, log, sanitize=True)
-                    asan[name].configure()
-                    asan[name].build_baseline(args.jobs)
             log(f"re-checking {len(survivors)} survivors with ASan + UBSan")
             with cf.ThreadPoolExecutor(args.jobs) as ex:
                 futs = {}
