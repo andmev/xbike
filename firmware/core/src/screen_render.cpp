@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <string_view>
+#include <tuple>
 
+#include "screen_draw.h"
 #include "screen_font.h"
 
 namespace xbike {
@@ -10,41 +12,6 @@ namespace xbike {
 namespace {
 
 // ---- Drawing primitives ---------------------------------------------------------------------------------------
-
-struct Rect {
-  int x, y, w, h;
-};
-
-// The framebuffer seen through the burn-in offset. `fill` is the only function that writes pixels and holds the
-// only bounds check, so everything above it may draw partly or wholly off the panel.
-class Canvas {
- public:
-  Canvas(Framebuffer& fb, int dx, int dy) : fb_(fb), dx_(dx), dy_(dy) {}
-
-  void fill(const Rect& r, bool lit) {
-    const int x0 = std::max(r.x + dx_, 0);
-    const int y0 = std::max(r.y + dy_, 0);
-    const int x1 = std::min(r.x + dx_ + r.w, kDisplayWidth);
-    const int y1 = std::min(r.y + dy_ + r.h, kDisplayHeight);
-    for (int y = y0; y < y1; ++y) {
-      for (int x = x0; x < x1; ++x) {
-        std::uint8_t& byte = fb_[static_cast<std::size_t>(y * kBytesPerRow + x / 8)];
-        const auto mask = static_cast<std::uint8_t>(0x80u >> (x % 8));
-        byte = static_cast<std::uint8_t>(lit ? (byte | mask) : (byte & ~mask));
-        ++writes_;
-      }
-    }
-  }
-
-  std::uint32_t writes() const { return writes_; }
-
- private:
-  static constexpr int kBytesPerRow = kDisplayWidth / 8;
-  Framebuffer& fb_;
-  int dx_;
-  int dy_;
-  std::uint32_t writes_ = 0;
-};
 
 // Every lit bit of `b` as a `scale` x `scale` block, top left at (x, y).
 void blit(Canvas& c, int x, int y, const font::Bitmap& b, int scale, bool lit) {
@@ -75,7 +42,7 @@ void draw_text(Canvas& c, int x, int y, std::string_view s, int scale, bool lit 
   }
 }
 
-// A one-line text buffer for numbers mixed with words; silently cut at its capacity.
+// A one-line text buffer for numbers mixed with words; cut at its capacity (the Info lines fit, see below).
 class Line {
  public:
   Line& add(std::string_view s) {
@@ -98,13 +65,18 @@ class Line {
   }
   std::string_view view() const { return {buf_, len_}; }
 
+  static constexpr std::size_t kCapacity = 24;
+
  private:
   void push(char ch) {
-    if (len_ < sizeof(buf_)) buf_[len_++] = ch;
+    if (len_ < kCapacity) buf_[len_++] = ch;
   }
-  char buf_[24] = {};
+  char buf_[kCapacity] = {};
   std::size_t len_ = 0;
 };
+
+// The longest Info line is "FW " and a version that fills the whole field.
+static_assert(Line::kCapacity >= 3 + std::tuple_size<decltype(UiView::fw_version)>::value);
 
 // ---- Seven-segment numbers --------------------------------------------------------------------------------------
 
@@ -180,7 +152,6 @@ void draw_battery(Canvas& c, const BatteryIcon& icon, int percent) {
 
 // ---- Layout (pixels; the picture keeps one free column and row for the burn-in offset) ----------------------
 
-constexpr int kMaxShift = 1;
 constexpr int kDesignWidth = kDisplayWidth - kMaxShift;  // columns 0..126 hold the picture
 constexpr int kSmall = 1;                                // text scales
 constexpr int kLarge = 2;
@@ -200,17 +171,22 @@ constexpr int kLevelCaptionX = 3, kLevelCaptionY = 12;
 constexpr NumberField kLevelField{60, 21, 2, kBigDigits};
 constexpr NumberField kCadenceField{106, 21, 3, kMediumDigits};
 constexpr NumberField kPowerField{106, 43, 3, kMediumDigits};
+// "RPM" and "W" start 4 columns right of the numbers; "RPM" (17 columns) ends at x = 126, so with the offset
+// it ends exactly at the last column, 127.
 constexpr int kUnitX = 110;
 
 // Message screens: a line of large text at the top.
 constexpr int kMessageY = 2;
+// The two big digits centred: right edge = (width of the picture + width of the two cells) / 2.
 constexpr NumberField kCheckLevelField{(kDesignWidth + 2 * kBigDigits.width + kBigDigits.gap) / 2, 21, 2, kBigDigits};
 constexpr BatteryIcon kEmptyBattery{{8, 25, 50, 30}, 3, {0, 9, 5, 12}};
 constexpr NumberField kLowPercentField{108, 31, 3, kMediumDigits};
 constexpr int kPercentSignX = kLowPercentField.right + 3;
 
-// Info: four lines of small text; the countdown replaces the last one in large text.
+// Info: four lines of small text; the countdown replaces the last one in large text. "UPDATE IN 9" is 122
+// columns wide, so a countdown above 9 (not planned: it counts down from 5) is drawn as 9.
 constexpr int kInfoLineY[4] = {2, 14, 26, 38};
+constexpr unsigned kMaxCountdownShown = 9;
 
 // ---- Helpers on the view ---------------------------------------------------------------------------------------
 
@@ -294,7 +270,8 @@ void draw_info(Canvas& c, const UiView& v) {
   draw_text(c, 0, kInfoLineY[2], Line().add("RST ").add_decimal(v.reset_reason).view(), kSmall);
   if (v.bootloader_countdown_s > 0) {
     // DECISION: the countdown is large; the rider reads it while holding both buttons.
-    draw_text(c, 0, kInfoLineY[3], Line().add("UPDATE IN ").add_decimal(v.bootloader_countdown_s).view(), kLarge);
+    const unsigned seconds = std::min<unsigned>(v.bootloader_countdown_s, kMaxCountdownShown);
+    draw_text(c, 0, kInfoLineY[3], Line().add("UPDATE IN ").add_decimal(seconds).view(), kLarge);
   } else {
     draw_text(c, 0, kInfoLineY[3], Line().add("ADDR ").add_hex4(v.address_tail).view(), kSmall);
   }
@@ -302,9 +279,9 @@ void draw_info(Canvas& c, const UiView& v) {
 
 }  // namespace
 
-std::uint32_t render(const UiView& view, Framebuffer& fb) {
-  fb.fill(0);
-  Canvas c(fb, std::min<int>(view.shift_x, kMaxShift), std::min<int>(view.shift_y, kMaxShift));
+int clamped_shift(std::uint8_t shift) { return std::min<int>(shift, kMaxShift); }
+
+void draw_screen(const UiView& view, Canvas& c) {
   switch (view.screen) {
     case UiScreen::Ride: draw_ride(c, view); break;
     case UiScreen::LevelPrompt: draw_level_prompt(c, view); break;
@@ -314,7 +291,12 @@ std::uint32_t render(const UiView& view, Framebuffer& fb) {
     case UiScreen::Off:
     default: break;  // Off, or a value outside the enum: all dark
   }
-  return c.writes();
+}
+
+void render(const UiView& view, Framebuffer& fb) {
+  fb.fill(0);
+  Canvas c(fb, clamped_shift(view.shift_x), clamped_shift(view.shift_y));
+  draw_screen(view, c);
 }
 
 }  // namespace xbike

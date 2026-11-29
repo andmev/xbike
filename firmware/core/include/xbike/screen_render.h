@@ -9,8 +9,7 @@ namespace xbike {
 
 // Clears `fb`, then draws `view` moved by its burn-in offset (each offset clamped to 0..1). Values that cannot
 // be shown are drawn as "--" (a level outside 1..16, a number with too many digits) or clamped (a battery
-// percent above 100). Returns the number of pixel writes after the clear: the cost of the frame, which the
-// tests bound.
-std::uint32_t render(const UiView& view, Framebuffer& fb);
+// percent above 100). The cost of a frame is bounded; the tests measure it.
+void render(const UiView& view, Framebuffer& fb);
 
 }  // namespace xbike

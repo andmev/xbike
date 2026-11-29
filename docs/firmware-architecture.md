@@ -282,7 +282,7 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
 | `app_core` | ties everything together: `Event → [Command]`; CSC first on every Tick; CPS policy while power is not allowed (`Suppress` default, `ZeroWatts`, `CadenceOnly`); level persistence; battery schedule; journal; safe mode | the scenario tests of 8.2; "cadence is never blocked" in each; month-long time | implemented; button and display wiring planned FW3.4 |
 | `button` | raw `ButtonEdge`s → press, repeat while held, chord of both buttons held 2 s and 10 s; 20 ms debounce (a press is accepted on the leading edge after a stable release; a release only after 20 ms without edges); stuck-button detection | bounce bursts 0.1–5 ms → one press; a release glitch < 20 ms keeps the hold; repeat timing; chords suppress single events; equal or backward timestamps never crash or emit | **planned FW3.1** |
 | `ui_model` | the UI state machine of 3.4.1: screen, brightness, level edits, timeouts, pixel offset | table-driven: every input in every state; every timeout at the exact tick; no unreachable state | **planned FW3.2** |
-| `screen_render` | draws a `ui_model` state into the 128 × 64 one-bit framebuffer in the SSD1306 page layout: large level digits, cadence, power, battery and Bluetooth symbols, short messages; fonts as constant tables | golden images of every screen and the extremes; nothing drawn outside the buffer at any pixel offset; bounded operation count per frame | **planned FW3.3** |
+| `screen_render` | draws a `ui_model` state into the 128 × 64 one-bit framebuffer (row-major; the display adapter converts to the SSD1306 page layout): large level digits, cadence, power, battery and Bluetooth symbols, short messages; fonts as constant tables | golden images of every screen and the extremes; nothing drawn outside the buffer at any pixel offset; bounded operation count per frame | **planned FW3.3** |
 
 ## 5. Key decisions
 
@@ -375,8 +375,9 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   compatible string, init sequence and blanking behaviour in NCS v3.4.2 are read from the SDK sources in FW3.6].
 - Bus: `i2c1`, SDA P0.04 (D4), SCL P0.05 (D5), 400 kHz, no internal pull-ups. Nothing else is on this bus. (The Sense
   variant's IMU is on another bus and stays off [H].)
-- Frame format: one bit per pixel, 1024 bytes, in the controller's page layout (8 pages × 128 columns, each byte 8
-  vertical pixels). `screen_render` writes this layout directly, so the adapter copies without conversion. Always a
+- Frame format: the core framebuffer (`ui_view.h`) is one bit per pixel, 1024 bytes, row-major: 16 bytes per row,
+  most significant bit = leftmost pixel. The display adapter (FW3.6) converts it to the controller's page layout
+  (8 pages × 128 columns, each byte 8 vertical pixels) before writing. Always a
   full frame: no partial updates in the first version. Frames are produced on change: once per `Tick` on the ride
   screen and at once after a button event; the display thread writes only the newest.
 - Contrast: two levels, **full** (the panel maximum) and **dim** (the lowest value that stays readable in the room),

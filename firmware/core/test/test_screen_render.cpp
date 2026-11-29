@@ -2,7 +2,9 @@
 //
 // Golden images: every view in `golden_views()` is compared with test/data/screens/<name>.pbm (binary PBM, P4:
 // the framebuffer bytes as they are). After an intended change of the look, set XBIKE_UPDATE_GOLDEN=1 to rewrite
-// the references instead of comparing, then review them with tools/fw/pbm_to_png.py (docs/screens.png).
+// the references instead of comparing (the test then fails on purpose), review them with tools/fw/pbm_to_png.py
+// (docs/screens.png) and rerun without it. The variable is ignored when CI is set.
+// The cost of a frame is counted by drawing it once more on a Canvas that counts pixel writes.
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -12,6 +14,7 @@
 #include <vector>
 
 #include "third_party/doctest.h"
+#include "../src/screen_draw.h"
 #include "xbike/screen_render.h"
 
 using namespace xbike;
@@ -27,9 +30,27 @@ struct Frame {
   std::uint32_t writes = 0;
 };
 
+class CountingCanvas : public Canvas {
+ public:
+  using Canvas::Canvas;
+  std::uint32_t writes = 0;
+
+ protected:
+  void on_fill(int pixels) override { writes += static_cast<std::uint32_t>(pixels); }
+};
+
+// Pixel writes `render` makes for `v` after its clear.
+std::uint32_t cost(const UiView& v) {
+  Framebuffer scratch{};
+  CountingCanvas c(scratch, clamped_shift(v.shift_x), clamped_shift(v.shift_y));
+  draw_screen(v, c);
+  return c.writes;
+}
+
 Frame draw(const UiView& v) {
   Frame f;
-  f.writes = render(v, f.fb);
+  render(v, f.fb);
+  f.writes = cost(v);
   return f;
 }
 
@@ -107,6 +128,8 @@ std::vector<Named> golden_views() {
       named("ride_safe_mode", ride(), [](UiView& v) { v.safe_mode = true; }),
       named("ride_battery_0", ride(), [](UiView& v) { v.battery_percent = 0; }),
       named("ride_battery_50", ride(), [](UiView& v) { v.battery_percent = 50; }),
+      named("ride_battery_5", ride(), [](UiView& v) { v.battery_percent = 5; }),    // 0.6 of 12 columns: 1
+      named("ride_battery_96", ride(), [](UiView& v) { v.battery_percent = 96; }),  // 11.52 of 12 columns: 12
       named("ride_battery_100", ride(), [](UiView& v) { v.battery_percent = 100; }),
       named("ride_battery_0_charging", ride(), [](UiView& v) { v.battery_percent = 0; v.charging = true; }),
       named("ride_battery_50_charging", ride(), [](UiView& v) { v.battery_percent = 50; v.charging = true; }),
@@ -133,6 +156,8 @@ std::vector<Named> golden_views() {
       named("low_battery", ride(), [](UiView& v) { v.screen = UiScreen::LowBattery; v.battery_percent = 5; }),
       named("info", info(), same),
       named("info_countdown", info(), [](UiView& v) { v.bootloader_countdown_s = 5; }),
+      named("info_countdown_1", info(), [](UiView& v) { v.bootloader_countdown_s = 1; }),
+      named("info_countdown_9", info(), [](UiView& v) { v.bootloader_countdown_s = 9; }),
       named("off", ride(), [](UiView& v) { v.screen = UiScreen::Off; }),
   };
 }
@@ -191,7 +216,7 @@ struct Lcg {
 
 TEST_CASE("screen_render: every screen matches its golden image") {
   const char* env = std::getenv("XBIKE_UPDATE_GOLDEN");
-  const bool update = env != nullptr && std::strcmp(env, "1") == 0;
+  const bool update = env != nullptr && std::strcmp(env, "1") == 0 && std::getenv("CI") == nullptr;
   std::uint32_t worst = 0;
   for (const Named& n : golden_views()) {
     CAPTURE(n.name);
@@ -208,16 +233,17 @@ TEST_CASE("screen_render: every screen matches its golden image") {
     CHECK_MESSAGE(diff.empty(), diff);
   }
   MESSAGE("worst pixel writes over the golden views: " << worst);
+  if (update) FAIL_CHECK("golden images rewritten; review them and rerun without XBIKE_UPDATE_GOLDEN");
 }
 
 TEST_CASE("screen_render: Off is all dark and costs nothing") {
   UiView v = ride();
   v.screen = UiScreen::Off;
-  Frame f;
-  f.fb.fill(0xFF);  // the previous frame is cleared
-  f.writes = render(v, f.fb);
-  CHECK(lit_count(f.fb) == 0);
-  CHECK(f.writes == 0);
+  Framebuffer fb;
+  fb.fill(0xFF);  // the previous frame is cleared
+  render(v, fb);
+  CHECK(lit_count(fb) == 0);
+  CHECK(cost(v) == 0);
 }
 
 TEST_CASE("screen_render: the offset moves the whole picture by one pixel and never cuts it") {
@@ -332,6 +358,15 @@ TEST_CASE("screen_render: Info text handles a version without NUL and the countd
   std::memcpy(question.fw_version.data(), "???", 4);
   CHECK(draw(odd).fb == draw(question).fb);  // characters the font lacks are drawn as '?'
 
+  // "UPDATE IN 10" would not fit: anything above 9 is drawn as 9 (the golden images show 1, 5 and 9).
+  UiView nine = info();
+  nine.bootloader_countdown_s = 9;
+  for (int s : {10, 255}) {
+    UiView more = info();
+    more.bootloader_countdown_s = static_cast<std::uint8_t>(s);
+    CHECK(draw(more).fb == draw(nine).fb);
+  }
+
   UiView counting = info();
   counting.bootloader_countdown_s = 255;
   counting.battery_mv = 65535;
@@ -368,7 +403,8 @@ TEST_CASE("screen_render: thousands of garbage views stay inside the buffer and 
     v.reset_reason = rng.any<std::uint8_t>();
     v.address_tail = rng.any<std::uint16_t>();
     v.bootloader_countdown_s = rng.any<std::uint8_t>();
-    worst = std::max(worst, render(v, g.fb));
+    render(v, g.fb);
+    worst = std::max(worst, cost(v));
   }
   for (std::uint8_t b : g.before) CHECK(b == 0xA5);
   for (std::uint8_t b : g.after) CHECK(b == 0xA5);
