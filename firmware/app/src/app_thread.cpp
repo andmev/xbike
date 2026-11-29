@@ -2,7 +2,7 @@
 
 #include <zephyr/logging/log.h>
 
-#include <xbike/activity.h>  // kNoDeadline
+#include <xbike/ticks.h>  // kNoDeadline
 
 LOG_MODULE_REGISTER(xbike_app, CONFIG_XBIKE_LOG_LEVEL);
 
@@ -12,7 +12,8 @@ namespace {
 K_THREAD_STACK_DEFINE(app_stack, CONFIG_XBIKE_APP_STACK_SIZE);
 } // namespace
 
-Boot make_boot(const ResetInfo &reset, const BootPower &power, const StoredState &stored)
+Boot make_boot(const ResetInfo &reset, const BootPower &power, const StoredState &stored,
+	       const BootInfo &info)
 {
 	Boot b{};
 	b.reset_reason = reset.reason;
@@ -35,6 +36,10 @@ Boot make_boot(const ResetInfo &reset, const BootPower &power, const StoredState
 	b.journal_len = stored.journal_len;
 	b.pulses_per_rev = CONFIG_XBIKE_PULSES_PER_REV;
 	b.matter_enabled = IS_ENABLED(CONFIG_XBIKE_MATTER);
+	b.up_held = info.buttons.up_pressed;
+	b.down_held = info.buttons.down_pressed;
+	b.fw_version = info.fw_version;
+	b.address_tail = info.address_tail;
 	return b;
 }
 
@@ -51,11 +56,13 @@ void AppThread::init()
 	k_timer_user_data_set(&deadline_timer_, this);
 }
 
-// ISR context: both timers just post a Tick; the core works out which deadline it was.
+// ISR context: both timers just post a Tick, saying which timer it was (only the 1 Hz one owes
+// notifications); the core works out which deadline fell due.
 void AppThread::on_timer(k_timer *timer)
 {
 	auto *self = static_cast<AppThread *>(k_timer_user_data_get(timer));
-	self->events_.post_from_isr(Event::of(now_ticks(), Tick{}));
+	const TickKind kind = timer == &self->tick_timer_ ? TickKind::Periodic : TickKind::Deadline;
+	self->events_.post_from_isr(Event::of(now_ticks(), Tick{kind}));
 }
 
 void AppThread::start()
@@ -176,6 +183,22 @@ void AppThread::execute(const Command &c)
 			k_timer_start(&deadline_timer_,
 				      K_TICKS(static_cast<k_ticks_t>(c.arm_timer.delay_ticks)), K_NO_WAIT);
 		}
+		break;
+	case CommandType::DisplayFrame:
+		if (adapters_.display != nullptr) {
+			adapters_.display->write_frame(core_.framebuffer());
+		}
+		break;
+	case CommandType::DisplayPower:
+		if (adapters_.display != nullptr) {
+			adapters_.display->set_power(c.display_power.level);
+		}
+		break;
+	case CommandType::EnterBootloader:
+		if (adapters_.enter_bootloader != nullptr) {
+			adapters_.enter_bootloader();  // does not return
+		}
+		LOG_WRN("EnterBootloader: no bootloader adapter");
 		break;
 	}
 }

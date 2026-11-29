@@ -73,4 +73,11 @@ constexpr BtAddress static_address_from_device_id(const std::uint8_t *id, std::s
 	return to_static_random(a);
 }
 
+// The last two bytes of the address as it is printed ("C3:..:AB:CD" -> 0xABCD), for the
+// information screen: enough to tell two bridges apart.
+constexpr std::uint16_t address_tail(const BtAddress &a)
+{
+	return static_cast<std::uint16_t>((a[1] << 8) | a[0]);
+}
+
 } // namespace xbike::app::ble

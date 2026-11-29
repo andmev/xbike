@@ -40,6 +40,10 @@ message(STATUS "xbike firmware version: ${XBIKE_FW_VERSION}")
 set_property(SOURCE src/adapters/ble_cycling_zephyr.cpp src/main.cpp APPEND PROPERTY
   COMPILE_DEFINITIONS "XBIKE_FW_VERSION=\"${XBIKE_FW_VERSION}\"")
 target_sources(app PRIVATE src/adapters/led_gpio.cpp)
+# display (FW3.6) and buttons (FW3.5): null stubs until their packages replace them.
+target_sources(app PRIVATE src/adapters/display_null.cpp src/adapters/buttons_null.cpp)
+# The UF2 bootloader restart: EnterBootloader (both buttons 10 s, every build) and the USB touch.
+target_sources(app PRIVATE src/adapters/bootloader.cpp)
 target_sources(app PRIVATE src/adapters/power_nrf.cpp src/adapters/power_hw_nrf.cpp)
 # reed (FW2.2): the GPIO adapter; the bench variant swaps in the scripted fake. A release image must
 # never contain the fake. Kconfig alone only DROPS a CONFIG_XBIKE_BENCH_FAKE_REED=y that lacks its

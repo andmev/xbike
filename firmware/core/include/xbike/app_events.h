@@ -51,7 +51,7 @@ enum class TickKind : std::uint8_t {
   Deadline,  // the one-shot ArmTimer: a deadline of the core (battery, flash, buttons, display)
 };
 struct Tick {
-  TickKind kind = TickKind::Periodic;
+  TickKind kind;  // Tick{} is Periodic (no initializer: the payloads of the union stay trivial)
 };
 // A raw edge of one button, as the pin changed (no debouncing: the core does it, 3.4.1).
 struct ButtonEdge {

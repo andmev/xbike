@@ -22,7 +22,7 @@ namespace {
 
 // ---- recording adapters (called on the app thread) -------------------------------------------
 
-constexpr std::size_t kCommandKinds = static_cast<std::size_t>(CommandType::ArmTimer) + 1;
+constexpr std::size_t kCommandKinds = static_cast<std::size_t>(CommandType::EnterBootloader) + 1;
 atomic_t g_commands[kCommandKinds];
 atomic_t g_feeds;
 
@@ -80,7 +80,25 @@ class RecWatchdog final : public Watchdog {
 	void feed() override { atomic_inc(&g_feeds); }
 };
 
+class RecDisplay final : public Display {
+ public:
+	int init() override { return 0; }
+	void write_frame(const Framebuffer &frame) override
+	{
+		last = frame;  // copied during the call, as the real adapter must
+		record(CommandType::DisplayFrame);
+	}
+	void set_power(UiBrightness level) override
+	{
+		power = level;
+		record(CommandType::DisplayPower);
+	}
+	Framebuffer last{};
+	UiBrightness power = UiBrightness::Off;
+};
+
 RecBle g_ble;
+RecDisplay g_display;
 RecStore g_store;
 RecLeds g_leds;
 RecPower g_power;
@@ -117,6 +135,7 @@ void *spine_setup(void)
 	a.led = &g_leds;
 	a.power = &g_power;
 	a.watchdog = &g_watchdog;
+	a.display = &g_display;
 	static AppThread app(g_core, event_queue(), a);
 	app.init();
 	app.set_observer(observe);
@@ -248,6 +267,12 @@ ZTEST(spine, test_boot_and_100_edges_from_isr)
 	zassert_true(atomic_get(&g_feeds) >= static_cast<long>(seen_end - seen_before),
 		     "watchdog not fed after every event");
 	zassert_equal(g_app->command_overflows(), 0u);
+
+	// Pedalling woke the display (dimmed, 3.4.1): it was switched on and given the core's frame.
+	zassert_equal(g_display.power, UiBrightness::Dim);
+	zassert_true(commands(CommandType::DisplayFrame) >= 1);
+	zassert_true(g_display.last == g_core.framebuffer(), "the frame differs from the core's");
+	zassert_equal(commands(CommandType::EnterBootloader), 0);
 }
 
 // A deliberately tiny queue: producers never block, the overflow is counted, and what got in is

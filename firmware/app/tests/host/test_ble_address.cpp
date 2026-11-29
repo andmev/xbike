@@ -85,3 +85,10 @@ TEST_CASE("ble_address: the random part is never all 0 or all 1")
 	CHECK(is_static_random(addr_for(0)));
 	CHECK(is_static_random(addr_for(~0ULL)));
 }
+
+TEST_CASE("ble_address: the tail is the last two bytes as printed")
+{
+	// bt_addr_t is little-endian: val[5] is printed first, val[0] last ("C6:05:04:03:02:01").
+	CHECK(address_tail(BtAddress{0x01, 0x02, 0x03, 0x04, 0x05, 0xC6}) == 0x0201);
+	CHECK(address_tail(BtAddress{0xCD, 0xAB, 0, 0, 0, 0xC0}) == 0xABCD);
+}

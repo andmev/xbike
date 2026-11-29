@@ -12,6 +12,8 @@
 #include <xbike/app_events.h>
 
 #include "adapters/ble_cycling.h"
+#include "adapters/buttons.h"
+#include "adapters/display.h"
 #include "adapters/home.h"
 #include "adapters/led.h"
 #include "adapters/power.h"
@@ -22,6 +24,9 @@
 namespace xbike::app {
 
 // The command executors. `home` is used only when CONFIG_XBIKE_MATTER=y (may be null otherwise).
+// `display` and `enter_bootloader` may be null (a test without them): those commands are then
+// dropped, as an absent display would drop them (D1). main() sets enter_uf2_bootloader
+// (adapters/bootloader.h).
 struct Adapters {
 	BleCycling *ble = nullptr;
 	Store *store = nullptr;
@@ -29,10 +34,21 @@ struct Adapters {
 	Power *power = nullptr;
 	Watchdog *watchdog = nullptr;
 	Home *home = nullptr;
+	Display *display = nullptr;
+	void (*enter_bootloader)() = nullptr;
+};
+
+// The rest of what the Boot event carries: the buttons as read at boot (U15, U16) and the
+// information screen's fields.
+struct BootInfo {
+	ButtonsState buttons;
+	const char *fw_version = nullptr;  // must stay valid while the Boot event is handled
+	std::uint16_t address_tail = 0;    // last two bytes of the Bluetooth address
 };
 
 // Builds the Boot event payload from what main() gathered before any radio started.
-Boot make_boot(const ResetInfo &reset, const BootPower &power, const StoredState &stored);
+Boot make_boot(const ResetInfo &reset, const BootPower &power, const StoredState &stored,
+	       const BootInfo &info = BootInfo{});
 
 class AppThread {
  public:

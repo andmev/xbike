@@ -4,19 +4,25 @@
 //   2. reset reason, previous uptime    watchdog.reset_info()
 //   3. battery measured, radio off      power.measure_boot()
 //   4. persisted state                  store.load()
-//   5. Boot event, handled right here   AppThread::handle(Boot): < 3.30 V -> EnterLowBattery,
+//   5. Boot event, handled right here   buttons read once, display.init() (panel asleep), then
+//                                       AppThread::handle(Boot): < 3.30 V -> EnterLowBattery,
 //                                       System OFF, the radio never starts
-//   6. watchdog, adapters (radio last)  watchdog.start(), power/reed/ble[/home].init()
+//   6. watchdog, adapters (radio last)  watchdog.start(), power/reed/buttons/ble[/home].init()
 //   7. the app thread                   AppThread::start(): from now on it alone owns AppCore
 #include <zephyr/bluetooth/addr.h>
 #include <zephyr/bluetooth/bluetooth.h>
+#include <zephyr/drivers/hwinfo.h>
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/printk.h>
 
 #include <xbike/app_core.h>
 
+#include "adapters/ble/ble_address.h"
 #include "adapters/ble_cycling.h"
+#include "adapters/bootloader.h"
+#include "adapters/buttons.h"
+#include "adapters/display.h"
 #include "adapters/home.h"
 #include "adapters/led.h"
 #include "adapters/power.h"
@@ -83,6 +89,18 @@ void log_boot_summary(k_work *work)
 }
 K_WORK_DELAYABLE_DEFINE(g_summary_work, log_boot_summary);
 
+// The tail of the Bluetooth address the BLE adapter will create (ble/ble_address.h), for the
+// information screen; known before the radio starts. 0 when the chip gives no device ID.
+std::uint16_t address_tail()
+{
+	std::uint8_t id[16];
+	const ssize_t len = hwinfo_get_device_id(id, sizeof(id));
+	if (len <= 0) {
+		return 0;
+	}
+	return ble::address_tail(ble::static_address_from_device_id(id, static_cast<std::size_t>(len)));
+}
+
 } // namespace
 
 int main(void)
@@ -126,6 +144,9 @@ int main(void)
 	adapters.led = &led;
 	adapters.power = &power;
 	adapters.watchdog = &watchdog;
+	adapters.display = &display_adapter();
+	adapters.enter_bootloader = enter_uf2_bootloader;
+	adapters.display->init();  // the panel starts asleep; the core switches it on
 #if defined(CONFIG_XBIKE_MATTER)
 	adapters.home = &home_adapter();
 #endif
@@ -134,7 +155,12 @@ int main(void)
 	// ---- Diagnostics providers (FW2.7): reset reason, counters and the journal, as snapshots. ----
 	diag_snapshot_install(static_cast<std::uint8_t>(reset.reason));
 	app.set_post_handler(diag_snapshot_publish);
-	app.handle(Event::of(now_ticks(), make_boot(reset, boot_power, stored)));
+	ButtonInput &buttons = buttons_adapter();
+	BootInfo info;
+	info.buttons = buttons.initial_state();  // U15, U16: a held button stays silent
+	info.fw_version = XBIKE_FW_VERSION;
+	info.address_tail = address_tail();
+	app.handle(Event::of(now_ticks(), make_boot(reset, boot_power, stored, info)));
 	if (core.state() == DeviceState::LowBattery) {
 		// EnterLowBattery was executed and normally never returns. If it does, keep the radio
 		// off and do nothing else: this boot is over.
@@ -146,6 +172,7 @@ int main(void)
 	watchdog.start();
 	power.init(event_queue());
 	reed_adapter().init(event_queue());
+	buttons.init(event_queue());
 	adapters.ble->init(event_queue());
 #if defined(CONFIG_XBIKE_MATTER)
 	adapters.home->init(event_queue());  // Matter itself starts on the StartMatter command
