@@ -25,7 +25,6 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "xbike/activity.h"  // kNoDeadline
 #include "xbike/ticks.h"
 
 namespace xbike {

@@ -6,9 +6,6 @@
 
 namespace xbike {
 
-// Returned by ticks_until_deadline() when nothing is pending.
-constexpr std::uint64_t kNoDeadline = UINT64_MAX;
-
 enum class ActivityState : std::uint8_t { Idle, Active };
 
 // Edge-triggered result of a call: the caller issues commands exactly once per non-None value.

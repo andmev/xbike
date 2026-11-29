@@ -2,7 +2,6 @@
 // BLE advertising schedule per Apple's accessory guidelines (architecture 3.4, 5.2, edge case B5).
 #include <cstdint>
 
-#include "xbike/activity.h"  // kNoDeadline
 #include "xbike/ticks.h"
 
 namespace xbike {

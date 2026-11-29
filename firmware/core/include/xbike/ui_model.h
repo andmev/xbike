@@ -19,7 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "xbike/activity.h"     // ActivityEvent, kNoDeadline
+#include "xbike/activity.h"     // ActivityEvent
 #include "xbike/battery.h"      // BatteryState
 #include "xbike/button.h"       // ButtonEvent
 #include "xbike/level_trust.h"  // TrustState, kMinLevel, kMaxLevel

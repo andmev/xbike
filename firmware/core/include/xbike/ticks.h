@@ -8,6 +8,9 @@ constexpr std::uint32_t kTicksPerSecond = 32768;
 // Bluetooth event-time unit is 1/1024 s: 32 ticks each.
 constexpr std::uint32_t kTicksPerBtUnit = 32;
 
+// Returned by every ticks_until_deadline() when nothing is pending.
+inline constexpr std::uint64_t kNoDeadline = UINT64_MAX;
+
 // Floor(ticks / 32), truncated to 16 bits (wraps every 64 s).
 std::uint16_t ticks_to_bt_event_time(std::uint64_t ticks);
 
