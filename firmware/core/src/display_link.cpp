@@ -19,10 +19,11 @@ void DisplayLink::flush(const UiView& view, CommandQueue& out) {
   if (out.push(Command::of(DisplayFrame{}))) redraw_ = false;
 }
 
-void DisplayLink::power_off(CommandQueue& out) {
-  if (told_ == UiBrightness::Off) return;
-  out.push(Command::of(DisplayPower{UiBrightness::Off}));
-  told_ = UiBrightness::Off;  // System OFF follows: there is no later event to retry with
+bool DisplayLink::power_off(CommandQueue& out) {
+  if (told_ == UiBrightness::Off) return true;
+  if (!out.push(Command::of(DisplayPower{UiBrightness::Off}))) return false;
+  told_ = UiBrightness::Off;
+  return true;
 }
 
 }  // namespace xbike

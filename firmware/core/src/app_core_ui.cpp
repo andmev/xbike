@@ -2,7 +2,7 @@
 // -> Buttons -> UiModel -> level decisions, and the display.
 //
 // Every handled event ends in refresh_ui(): the model is walked to the event's time and given the
-// fresh status, then DisplayLink tells the display what changed (at most one frame per event).
+// fresh status; AppCore::handle then lets DisplayLink tell the display what changed (one frame at most).
 // Within an event, each UiResult is carried out before the next button event reaches the model,
 // and the model then hears the level actually in use (the set_status() contract of ui_model.h).
 #include <algorithm>
@@ -37,35 +37,38 @@ void AppCore::ui_step(const UiResult& r, std::uint64_t now, CommandQueue& out) {
     case UiCommand::None:
       break;
     case UiCommand::SetLevel:
-      rider_level(r.level, LevelSetOrigin::Button, now, out);
+      // DECISION: safe mode (5.7) shows the level but takes no edits: cadence only, nothing new
+      // is trusted or written while the firmware is crashing. The mirror heals at set_status().
+      if (!safe_mode_ && rider_level(r.level, LevelSetOrigin::Button, now, out).level_changed &&
+          home_available()) {
+        report_level(out);  // the optional track shows the same level
+      }
       break;
     case UiCommand::ConfirmLevel:
-      confirm_level(now, out);
+      if (!safe_mode_) confirm_level(now, out);
       break;
     case UiCommand::EnterBootloader:
-      // D14: the view is already dark; DisplayPower{Off} goes first, the journal record next,
-      // EnterBootloader last of all (request_bootloader).
-      display_.flush(ui_.view(), out);
-      log(JournalType::BootloaderRequested, 0, 0, now, out);
+      // D14: DisplayPower{Off} first, the journal record next, EnterBootloader last of all
+      // (request_bootloader, which switches the display off again if it has woken since).
+      // The retry Tick is armed first, while the queue has room: next_deadline() is now from here
+      // on, so a restart that does not fit this event's queue follows at once.
       bootloader_pending_ = true;
+      update_timer(out);
+      display_.power_off(out);
+      log(JournalType::BootloaderRequested, 0, 0, now, out);
       break;
   }
   display_.note(ui_.set_status(ui_status(), now));
 }
 
-// A level the rider chose (5.3): trusted at once (ASSUMED), used from the next notification (P4,
-// U21), stored 10 s after the last change and only while flash writes are allowed (E6).
-void AppCore::rider_level(std::uint8_t level, LevelSetOrigin origin, std::uint64_t now, CommandQueue& out) {
-  // DECISION: safe mode (5.7) shows the level but takes no edits: cadence only, nothing new is
-  // trusted or written while the firmware is crashing. The model's mirror heals at set_status().
-  if (safe_mode_) return;
+// A level the rider chose, with the buttons or (optional track) in Home (5.3): trusted at once
+// (ASSUMED), used from the next notification (P4, U21), stored 10 s after the last change and only
+// while flash writes are allowed (E6). The one path for every origin.
+TrustChange AppCore::rider_level(std::uint8_t level, LevelSetOrigin origin, std::uint64_t now, CommandQueue& out) {
   // P11, U22: the rider may have turned the knob, so a coast in progress no longer tells the level.
   coast_ = CoastDetector(coast_cfg_);
   const TrustChange c = trust_.on_level_set(level, LevelSource::Rider, now);
-  if (c.level_changed) {
-    schedule_level_persist(level, now + cfg_.level_persist_delay_ticks);
-    if (home_available()) report_level(out);  // the optional track shows the same level
-  }
+  if (c.level_changed) schedule_level_persist(level, now + cfg_.level_persist_delay_ticks);
   if (origin == LevelSetOrigin::Button) {
     // DECISION: button steps are journaled once, when the level settles (service_flash), not per
     // step: a held button makes 4 steps a second and would push older records out of the journal.
@@ -74,11 +77,13 @@ void AppCore::rider_level(std::uint8_t level, LevelSetOrigin origin, std::uint64
     log(JournalType::LevelSet, level, static_cast<std::uint16_t>(origin), now, out);
   }
   trust_changed(c, now, out);
+  return c;
 }
 
 // A press that closed LEVEL? or CHECK LEVEL: a rider decision for the level already set (5.3).
 void AppCore::confirm_level(std::uint64_t now, CommandQueue& out) {
-  if (safe_mode_) return;
+  // No level, nothing to confirm (the model selects level 1 instead; this guards the contract).
+  if (trust_.level() == 0) return;
   if (!trust_.watts_allowed()) {  // CONFLICT: the confirmation is what lets power resume (P12)
     rider_level(trust_.level(), LevelSetOrigin::Confirm, now, out);
     return;
@@ -93,12 +98,15 @@ void AppCore::confirm_level(std::uint64_t now, CommandQueue& out) {
 void AppCore::refresh_ui(std::uint64_t now, CommandQueue& out) {
   for (const ButtonEvent& ev : buttons_.poll(now)) ui_step(ui_.on_button(ev), now, out);
   display_.note(ui_.set_status(ui_status(), now));  // also walks the model's timers to `now`
-  display_.flush(ui_.view(), out);
 }
 
-void AppCore::request_bootloader(CommandQueue& out) {
-  if (!bootloader_pending_ || display_.told() != UiBrightness::Off) return;  // dark first (D14)
-  if (out.push(Command::of(EnterBootloader{}))) bootloader_pending_ = false;
+// D14: the display is dark before the restart, whatever the view says now. What does not fit the
+// queue is retried at once by the timer (next_deadline()).
+bool AppCore::request_bootloader(CommandQueue& out) {
+  if (!bootloader_pending_ || !display_.power_off(out)) return false;
+  if (!out.push(Command::of(EnterBootloader{}))) return false;
+  bootloader_pending_ = false;
+  return true;
 }
 
 UiStatus AppCore::ui_status() const {

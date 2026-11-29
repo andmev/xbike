@@ -20,14 +20,9 @@ void AppCore::on_setpoint(const HomeSetpointWritten& s, std::uint64_t now, Comma
   // Our own write-back echoing from Home (5.3, M11): not a rider decision, nothing to answer.
   if (s.source == LevelSource::Device) return;
   const SetpointResult r = level_from_setpoint(s.centi_degrees);
-  const TrustChange c = trust_.on_level_set(r.level, LevelSource::Home, now);
+  const TrustChange c = rider_level(r.level, LevelSetOrigin::Home, now, out);  // same path as a button
   if (r.write_back) out.push(Command::of(ReportHomeSetpoint{r.report_setpoint}));
-  if (c.level_changed) {
-    out.push(Command::of(ReportHomeLocalTemperature{local_temperature_for_level(r.level)}));
-    schedule_level_persist(r.level, now + cfg_.level_persist_delay_ticks);
-  }
-  log(JournalType::LevelSet, r.level, static_cast<std::uint16_t>(LevelSetOrigin::Home), now, out);
-  trust_changed(c, now, out);
+  if (c.level_changed) out.push(Command::of(ReportHomeLocalTemperature{local_temperature_for_level(r.level)}));
 }
 
 void AppCore::on_mode(const HomeModeWritten& m, CommandQueue& out) {
@@ -50,6 +45,7 @@ void AppCore::on_matter(const MatterState& m, std::uint64_t now, CommandQueue& o
     // 7.3 M7 + 5.3: after a Matter reset the state is NO_LEVEL. The stored level is erased at
     // once (no 10 s wait): the stack reboots right after a factory reset.
     trust_changed(trust_.on_boot(0), now, out);
+    level_journal_pending_ = false;  // the button level it would name is gone
     schedule_level_persist(0, now);
     service_flash(now, out);
   }

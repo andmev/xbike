@@ -552,7 +552,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | P8 | Implausibly high power for a long time | CONFLICT, CPS stops, CHECK LEVEL shown, cadence goes on | U |
 | P9 | NaN / overflow, going beyond `sint16` | clamped, never NaN | U |
 | P10 | A warm brake (10–14 % weaker) | not compensated; a known error | — |
-| P11 | The level is changed with a button during a coast-down | the coast result is discarded (the knob probably moved): a step or a confirmation restarts the coast detector | U |
+| P11 | The level is changed with a button during a coast-down | the coast result is discarded (the knob probably moved): a step, a confirmation or a level written in Home restarts the coast detector | U |
 | P12 | A strong rider at levels 15–16 legitimately above the cap for 30 s | CONFLICT and "CHECK LEVEL"; one press confirms the level and power resumes. The cap is 500 W since FW3.4 (350 W before) and is revisited with X7 data | U, X7 |
 
 ### 7.5 Battery and power supply

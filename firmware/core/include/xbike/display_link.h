@@ -23,7 +23,7 @@ class DisplayLink {
   void note(const UiResult& r) { redraw_ = redraw_ || r.view_changed; }
   void flush(const UiView& view, CommandQueue& out);
   // Puts the panel to sleep at once (before System OFF), whatever the view says.
-  void power_off(CommandQueue& out);
+  bool power_off(CommandQueue& out);  // true once the panel has been told Off
 
   const Framebuffer& framebuffer() const { return fb_; }
   UiBrightness told() const { return told_; }

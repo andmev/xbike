@@ -580,3 +580,185 @@ TEST_CASE("app_buttons: a contact glitch on both buttons held since boot starts 
   CHECK(s.journal_count(JournalType::BootloaderRequested) == 0);
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
+
+// ---- review follow-ups ------------------------------------------------------------------------
+
+TEST_CASE("app_buttons: bootloader under queue pressure: dark first, bounded retries, cadence first") {
+  for (std::size_t capacity : {std::size_t{1}, std::size_t{2}, std::size_t{3}}) {
+    CAPTURE(capacity);
+    Sim s(AppConfig{}, capacity);
+    s.boot(product_boot(8));
+    start_riding(s);
+    s.idle(20 * kSec);
+    const std::size_t m = s.mark();
+    const std::uint32_t wakes = s.deadline_ticks;
+    s.bounce(ButtonId::Up, true);
+    s.idle(30 * kMs);
+    s.bounce(ButtonId::Down, true);
+    s.idle(11 * kSec);
+    REQUIRE(s.bootloader);
+    // The command before EnterBootloader that touched the display switched it off.
+    const Logged* boot = s.first(CommandType::EnterBootloader, m);
+    REQUIRE(boot != nullptr);
+    const Logged* power = nullptr;
+    for (const Logged* l = boot; l > &s.log[m]; --l) {
+      if ((l - 1)->c.type == CommandType::DisplayPower) {
+        power = l - 1;
+        break;
+      }
+    }
+    REQUIRE(power != nullptr);
+    CHECK(power->c.display_power.level == UiBrightness::Off);
+    CHECK(s.display == UiBrightness::Off);
+    // The retry is a timer wake-up, not a spin: the 10 s hold costs a bounded number of them.
+    CHECK(s.deadline_ticks - wakes <= 30);
+    CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+  }
+}
+
+TEST_CASE("app_buttons: confirming a VERIFIED level at ride start keeps it VERIFIED (5.3)") {
+  AppConfig cfg;
+  cfg.trust.shadow_mode = false;
+  Sim s(cfg);
+  Boot b = product_boot(6);
+  b.pulses_per_rev = 4;
+  s.boot(b);
+  for (int i = 0; i < 2; ++i) {
+    s.pedal(80, 20);
+    const std::uint64_t t0 = s.last_pulse_ticks;
+    for (double ts : coast_pulses(6, 80, s.ppr)) s.pulse(t0 + static_cast<std::uint64_t>(std::llround(ts * kSec)), false);
+    s.idle(6 * kSec);
+  }
+  REQUIRE(s.core.trust().state() == TrustState::VERIFIED);
+  s.idle(11 * kMin);  // the ride ends
+  REQUIRE(s.core.state() == DeviceState::Idle);
+  start_riding(s);
+  REQUIRE(s.core.ui_view().screen == UiScreen::LevelPrompt);
+  s.press(ButtonId::Up);  // confirms 6
+  CHECK(s.core.ui_view().screen == UiScreen::Ride);
+  CHECK(s.core.trust().level() == 6);
+  CHECK(s.core.trust().state() == TrustState::VERIFIED);
+  CHECK(level_sets(s, LevelSetOrigin::Confirm) == 1);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
+
+TEST_CASE("app_buttons: the notification on which the cap trips carries no power (P8)") {
+  Sim s;
+  s.boot(product_boot(16));
+  start_riding(s, 130);
+  std::uint64_t before = 0;
+  while (s.core.trust().state() != TrustState::CONFLICT && s.now < 60 * kSec) {
+    before = s.now;
+    s.idle(kSec / 8);
+  }
+  REQUIRE(s.core.trust().state() == TrustState::CONFLICT);
+  CHECK_FALSE(s.watts_between(before - 2 * kSec, before + 1).empty());  // power until then
+  CHECK(s.watts_between(before + 1, s.now + 1).empty());                // not on the tripping tick
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
+
+TEST_CASE("app_buttons: a level from Home during a coast discards it too (P11, optional track)") {
+  auto agreements = [](bool home) {
+    Sim s;
+    Boot b = default_boot();  // matter_enabled
+    b.restored_level = 6;
+    b.pulses_per_rev = 4;
+    s.boot(b);
+    for (int i = 0; i < 2; ++i) {
+      s.pedal(80, 20);
+      const std::uint64_t t0 = s.last_pulse_ticks;
+      const std::vector<double> coast = coast_pulses(6, 80, s.ppr);
+      for (std::size_t k = 0; k < coast.size(); ++k) {
+        const std::uint64_t tp = t0 + static_cast<std::uint64_t>(std::llround(coast[k] * kSec));
+        s.pulse(tp, false);
+        if (home && k == 1) s.at(tp + 50 * kMs, HomeSetpointWritten{600, LevelSource::Home});
+      }
+      s.idle(6 * kSec);
+    }
+    CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+    return s.core.trust().agreements();
+  };
+  CHECK(agreements(false) == 2);
+  CHECK(agreements(true) == 0);
+}
+
+TEST_CASE("app_buttons: NO_LEVEL: a press on LEVEL? selects level 1, never a Confirm record") {
+  Sim s;
+  s.boot(product_boot(0));
+  start_riding(s);
+  s.press(ButtonId::Up);
+  CHECK(s.core.trust().level() == 1);
+  CHECK(level_sets(s, LevelSetOrigin::Confirm) == 0);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
+
+TEST_CASE("app_buttons: a Matter factory reset drops a pending button LevelSet record (optional track)") {
+  Sim s;
+  Boot b = default_boot();  // matter_enabled
+  b.restored_level = 8;
+  s.boot(b);
+  s.press(ButtonId::Up);  // wakes
+  s.press(ButtonId::Up);  // 9, journaled when it settles
+  s.send(MatterState{MatterPhase::FactoryReset});
+  s.idle(20 * kSec);
+  CHECK(s.core.trust().level() == 0);
+  CHECK(level_sets(s, LevelSetOrigin::Button) == 0);
+  CHECK(s.core.persisted_level() == 0);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
+
+TEST_CASE("app_buttons: the first pulse wakes the display at once; pulses then never redraw it") {
+  Sim s;
+  s.boot(product_boot(8));
+  const std::uint64_t t = 5 * kSec;
+  s.pulse(t, false);
+  REQUIRE(s.first(CommandType::DisplayPower) != nullptr);
+  CHECK(s.first(CommandType::DisplayPower)->t == t);
+  CHECK(s.first(CommandType::DisplayPower)->c.display_power.level == UiBrightness::Dim);
+  REQUIRE(s.first(CommandType::DisplayFrame) != nullptr);
+  CHECK(s.first(CommandType::DisplayFrame)->t == t);
+  CHECK(frame_is(s, s.core.ui_view()));
+  // Riding: at most one frame per Tick (the numbers refresh once a second), never one per pulse
+  // (here 2 pulses a second).
+  start_riding(s, 120);
+  s.idle(5 * kSec);
+  const std::uint32_t frames = s.frames;
+  s.idle(30 * kSec);
+  CHECK(s.frames - frames <= 31);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
+
+TEST_CASE("app_buttons: bootloader while idle with a small queue: the retry Tick comes at once") {
+  for (std::size_t capacity : {std::size_t{2}, std::size_t{3}}) {
+    CAPTURE(capacity);
+    Sim s(AppConfig{}, capacity);
+    s.boot(product_boot(8));
+    s.bounce(ButtonId::Up, true);
+    s.idle(30 * kMs);
+    s.bounce(ButtonId::Down, true);
+    s.idle(10 * kSec);
+    // Nothing else happens while the buttons stay held: only the core's own timer can finish it.
+    s.idle(100 * kMs);
+    CHECK(s.bootloader);
+    CHECK(s.display == UiBrightness::Off);
+    CHECK(s.deadline_ticks <= 20);
+  }
+}
+
+TEST_CASE("app_buttons: bootloader when the hold ends on a full 1 Hz Tick: dark first (D14)") {
+  // The 10 s fall due on the very Tick whose CSC fills a one-slot queue, so DisplayPower{Off} does
+  // not fit; the restart must wait for it rather than reset with the panel lit.
+  Sim s(AppConfig{}, 1);
+  s.boot(product_boot(8));
+  start_riding(s);
+  s.idle(20 * kSec);
+  REQUIRE(s.display != UiBrightness::Off);
+  const std::uint64_t t0 = s.next_tick + kSec;  // a future 1 Hz Tick
+  const std::uint64_t debounce = ButtonConfig{}.debounce_ticks;
+  s.at(t0 - debounce - 50 * kMs, ButtonEdge{ButtonId::Up, true});
+  s.at(t0 - debounce, ButtonEdge{ButtonId::Down, true});  // the chord starts exactly at t0
+  s.idle(t0 + 11 * kSec - s.now);
+  REQUIRE(s.bootloader);
+  CHECK(s.display == UiBrightness::Off);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}

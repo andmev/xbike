@@ -133,10 +133,10 @@ class AppCore {
   void ui_boot(const Boot& b);
   void on_button(const ButtonEdge& b, std::uint64_t now, CommandQueue& out);
   void ui_step(const UiResult& r, std::uint64_t now, CommandQueue& out);
-  void rider_level(std::uint8_t level, LevelSetOrigin origin, std::uint64_t now, CommandQueue& out);
+  TrustChange rider_level(std::uint8_t level, LevelSetOrigin origin, std::uint64_t now, CommandQueue& out);
   void confirm_level(std::uint64_t now, CommandQueue& out);
   void refresh_ui(std::uint64_t now, CommandQueue& out);
-  void request_bootloader(CommandQueue& out);
+  bool request_bootloader(CommandQueue& out);
   UiStatus ui_status() const;
   std::uint64_t ui_deadline() const;
 

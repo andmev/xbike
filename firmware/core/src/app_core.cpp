@@ -59,9 +59,12 @@ void AppCore::handle(const Event& e, CommandQueue& out) {
     dispatch(e, now, out);
   }
   if (state_ == DeviceState::LowBattery) return;  // shut down while handling this event
-  refresh_ui(now, out);  // after the event's own commands: CSC stays first
+  // After the event's own commands, so CSC stays first. The timer before the display: a queue too
+  // small for both keeps the wake-ups (the display catches up with a later event).
+  refresh_ui(now, out);
+  if (request_bootloader(out)) return;  // last of all: the chip resets, no timer needed
   update_timer(out);
-  request_bootloader(out);  // last of all: the chip resets
+  display_.flush(ui_.view(), out);  // during a restart request_bootloader() darkens it again
 }
 
 void AppCore::dispatch(const Event& e, std::uint64_t now, CommandQueue& out) {
@@ -217,7 +220,6 @@ void AppCore::apply_adv(const AdvUpdate& u, CommandQueue& out) {
 // ---- tick -----------------------------------------------------------------------------------
 
 void AppCore::on_tick(const Tick& t, std::uint64_t now, CommandQueue& out) {
-  if (t.kind == TickKind::Deadline) armed_deadline_ = kNoDeadline;  // the one-shot has fired
   if (activity_.poll(now) == ActivityEvent::BecameIdle) became_idle(now, out);
   // Only the 1 Hz Tick notifies: a deadline Tick (buttons, display) in between must not add one.
   if (state_ == DeviceState::Active && t.kind == TickKind::Periodic) {
@@ -439,6 +441,9 @@ void AppCore::log(JournalType type, std::uint8_t arg8, std::uint16_t arg16, std:
 // ---- timer ----------------------------------------------------------------------------------
 
 std::uint64_t AppCore::next_deadline() const {
+  // A restart that did not fit the command queue is retried with the very next Tick (the queue is
+  // empty then: a deadline Tick has no commands of its own before it).
+  if (bootloader_pending_) return now_;
   std::uint64_t d = ui_deadline();
   if (state_ != DeviceState::Idle) return d;  // ACTIVE: the 1 Hz Tick serves battery and flash
   if (battery_due_ < d) d = battery_due_;
