@@ -238,6 +238,15 @@ def compare(notifs: Sequence[dict], ticks: Sequence[int], segments: Sequence[Seg
     return rep
 
 
+def battery_levels(events: Sequence[dict]) -> List[int]:
+    """Every battery percentage in an xbike_check log: the value read at connect time and the notifications.
+
+    A log can say {"event":"subscribed","battery":false} (the subscription was not active yet when the
+    event was written) and still hold battery values; the values are what counts.
+    """
+    return _battery(events)
+
+
 def _battery(notifs: Sequence[dict]) -> List[int]:
     out = []
     for n in notifs:
