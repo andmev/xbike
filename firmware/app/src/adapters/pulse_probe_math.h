@@ -68,7 +68,15 @@ struct Summary {
 
 class PhaseAccumulator {
 public:
-	void reset() { *this = PhaseAccumulator(); }
+	// Clears in place. Not `*this = PhaseAccumulator()`: that builds a 2 kB temporary on the caller's stack,
+	// which overflowed the system work queue's 2 kB stack on the board and reset it at every phase end.
+	void reset()
+	{
+		rises_ = falls_ = 0;
+		last_rise_ = last_fall_ = 0;
+		have_rise_ = have_fall_ = false;
+		n_high_ = n_low_ = n_rise_dt_ = n_fall_dt_ = 0;
+	}
 
 	// One edge: time in ms (any epoch, wrap-safe through unsigned subtraction) and the new level.
 	// Returns the interval since the previous edge of the same kind, or -1 if there is none.
