@@ -206,10 +206,10 @@ display and buttons are real. Corner-case IDs (U…, D…) refer to the architec
 **What:** turns raw button edges (pressed/released with a timestamp) into events: press, long press, repeat while
 held, both-buttons-held. Debounce 20 ms. Pure, test-first.
 **Acceptance:**
-- [ ] Bounce bursts of 0.1–5 ms give exactly one press; a release shorter than the debounce time does not end a hold.
-- [ ] Hold: first repeat after 0.6 s, then 4 per second; both held 2 s and 10 s give their own events and suppress
+- [x] Bounce bursts of 0.1–5 ms give exactly one press; a release shorter than the debounce time does not end a hold.
+- [x] Hold: first repeat after 0.6 s, then 4 per second; both held 2 s and 10 s give their own events and suppress
       single-button events for that hold.
-- [ ] Equal or backward timestamps never crash or emit; coverage of the module ≥ 95 % lines.
+- [x] Equal or backward timestamps never crash or emit; coverage of the module ≥ 95 % lines.
 **Verification:** `firmware/scripts/test.sh` · **Dependencies:** none · **Size:** S · **Files:** `core/include/xbike/button.h`, `core/src/button.cpp`, `core/test/test_button.cpp`
 
 #### FW3.2 🤖 Core: `ui_model`
@@ -217,22 +217,23 @@ held, both-buttons-held. Debounce 20 ms. Pure, test-first.
 information, low battery, check level), brightness (full, dim, off), level editing, timeouts, pixel-shift offset.
 Inputs: button events, activity start/stop, ticks, battery state, connection state, trust state.
 **Acceptance:**
-- [ ] Level editing: +1 / −1 clamped to 1…16; with the display off the first press only wakes (Q11 default).
-- [ ] Timeouts: full → dim after 30 s; off 60 s after pedalling stops; "LEVEL?" prompt for 15 s at ride start or
+- [x] Level editing: +1 / −1 clamped to 1…16; with the display off the first press only wakes (Q11 default).
+- [x] Timeouts: full → dim after 30 s; off 60 s after pedalling stops; "LEVEL?" prompt for 15 s at ride start or
       until a press; pixel shift once per minute; every boundary tested at the exact tick.
-- [ ] Every input in every state has a defined result (table-driven test); no state can be left unreachable.
+- [x] Every input in every state has a defined result (table-driven test); no state can be left unreachable.
 **Verification:** `firmware/scripts/test.sh` · **Dependencies:** FW3.1 · **Size:** M · **Files:** `core/include/xbike/ui_model.h`, `core/src/ui_model.cpp`, `core/test/test_ui_model.cpp`
 
 #### FW3.3 🤖 Core: `screen_render`
 **What:** draws a `ui_model` state into a 128×64 one-bit framebuffer: large level digits, cadence, power, battery
 and Bluetooth symbols, short messages. Built-in fonts as constant tables. No Zephyr.
 **Acceptance:**
-- [ ] Golden-image tests: each screen and the extremes (level 1 and 16, cadence 0 and 199, power 0 and 999, battery
+- [x] Golden-image tests: each screen and the extremes (level 1 and 16, cadence 0 and 199, power 0 and 999, battery
       0 / 50 / 100 %, connected or not) match stored reference images; a script writes the images as PNG/PBM files
       so a person can look at them.
-- [ ] Nothing is ever drawn outside the buffer, including with the pixel-shift offset (sanitizers on); rendering one
+- [x] Nothing is ever drawn outside the buffer, including with the pixel-shift offset (sanitizers on); rendering one
       frame takes a bounded, measured number of operations.
 - [ ] The reference images are reviewed by the owner (the look of the screens is a product decision).
+      Sent to the owner on 2026-11-29 (`docs/screens.png`); awaiting an answer.
 **Verification:** `firmware/scripts/test.sh`; images under `firmware/core/test/data/screens/` · **Dependencies:** FW3.2 · **Size:** M
 
 #### FW3.4 🤖 Core: the level comes from the buttons
