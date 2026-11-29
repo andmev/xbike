@@ -4,7 +4,11 @@
 // watchdog/reset_logic.h (tested on the host and on native_sim); this file only wires it to the
 // chip.
 //
-// Hardware facts this relies on (sources in docs/firmware-architecture.md, section 5.7 notes):
+// Hardware facts this relies on. Sources: nRF52840 Product Specification, chapter WDT
+// (docs.nordicsemi.com/bundle/ps_nrf52840/page/wdt.html); NCS 3.4.2 modules/hal/nordic/nrfx
+// (nrf_wdt.h, nrfx_wdt.c) and zephyr/drivers/watchdog/wdt_nrfx.c; Adafruit nRF52 bootloader
+// src/main.c (github.com/adafruit/Adafruit_nRF52_Bootloader); Nordic DevZone 85191 for the soft
+// reset behaviour (not verified on a board):
 //  - nRF52840 has no WDT STOP task (NRF_WDT_HAS_STOP is 0 in nrfx); once started the watchdog
 //    runs until a reset, and CONFIG/CRV/RREN are locked. wdt_nrfx.c: disable() returns -EPERM.
 //  - The WDT keeps running through a soft reset (SREQ) and a CPU lockup; a watchdog reset, a pin
@@ -13,8 +17,10 @@
 //    reset_info() reloads it at once if it is running.
 //  - CONFIG.SLEEP is left at its default (run while the CPU sleeps); only CONFIG.HALT is paused
 //    (WDT_OPT_PAUSE_HALTED_BY_DBG), so a debugger halt does not trigger a reset.
-//  - The Adafruit UF2 bootloader reserves RAM word 0x20007F7C for its double-reset marker and
-//    writes it on every pin reset. The retained record therefore lives in its own region at the
+//  - The Adafruit bootloader's main.c never touches the WDT, and does not clear RESETREAS (the
+//    application must, which reset_info() does). Entering UF2 mode after a double RESET is a pin
+//    reset, which resets the WDT, so a slow UF2 copy is not cut short by it. The bootloader keeps
+//    its double-reset marker in RAM at 0x20007F7C and writes it on every pin reset. The retained record therefore lives in its own region at the
 //    top of RAM (boards/xiao_ble.overlay, "watchdog adapter" block), far from it.
 #include "watchdog.h"
 
