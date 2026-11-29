@@ -19,6 +19,7 @@
 #include "adapters/power.h"
 #include "adapters/reed.h"
 #include "adapters/store.h"
+#include "adapters/store/diag_snapshot.h"
 #include "adapters/watchdog.h"
 #include "app_thread.h"
 #include "event_queue.h"
@@ -44,6 +45,9 @@ int main(void)
 	// ---- 4. Persisted state (FW2.7). Defaults on any error (S4). --------------------------
 	Store &store = store_adapter();
 	const StoredState stored = store.load();
+	if (stored.flags != 0) {  // S4: defaults were used; there is no journal record type for it yet
+		LOG_WRN("store: load flags 0x%02x (defaults used)", stored.flags);
+	}
 
 	// ---- 5. Boot event, handled on this thread: the app thread does not exist yet. --------
 	Leds &led = led_adapter();
@@ -60,6 +64,9 @@ int main(void)
 #endif
 	static AppThread app(core, event_queue(), adapters);
 	app.init();
+	// ---- Diagnostics providers (FW2.7): reset reason, counters and the journal, as snapshots. ----
+	diag_snapshot_install(static_cast<std::uint8_t>(reset.reason));
+	app.set_post_handler(diag_snapshot_publish);
 	app.handle(Event::of(now_ticks(), make_boot(reset, boot_power, stored)));
 	if (core.state() == DeviceState::LowBattery) {
 		// EnterLowBattery was executed and normally never returns. If it does, keep the radio

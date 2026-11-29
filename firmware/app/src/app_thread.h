@@ -51,6 +51,12 @@ class AppThread {
 
 	// Test hook: called on the app thread with each event before AppCore sees it.
 	void set_observer(Observer observer) { observer_ = observer; }
+	// --- store/diagnostics wiring (FW2.7) ---
+	// Called on the thread that handled the event, after its commands were executed. The diagnostics
+	// snapshot uses it to publish the journal and the command-overflow count.
+	using PostHandler = void (*)(const AppCore &core, std::uint32_t command_overflows);
+	void set_post_handler(PostHandler handler) { post_handler_ = handler; }
+	// --- end store/diagnostics wiring ---
 	std::uint32_t command_overflows() const { return out_.overflows(); }
 	k_tid_t tid() { return &thread_; }
 
@@ -64,6 +70,7 @@ class AppThread {
 	Adapters adapters_;
 	CommandQueue out_;
 	Observer observer_ = nullptr;
+	PostHandler post_handler_ = nullptr;  // FW2.7
 	k_timer tick_timer_;      // ArmTick: 1 Hz Tick
 	k_timer deadline_timer_;  // ArmTimer: one Tick after a delay
 	bool tick_on_ = false;

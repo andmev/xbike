@@ -88,6 +88,9 @@ void AppThread::handle(const Event &e)
 		execute(out_[i]);
 	}
 	out_.clear();
+	if (post_handler_ != nullptr) {  // FW2.7: diagnostics snapshot
+		post_handler_(core_, out_.overflows());
+	}
 }
 
 void AppThread::execute(const Command &c)
