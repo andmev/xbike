@@ -17,6 +17,14 @@
 
 namespace xbike::app {
 
+// StoredState::flags: what load() found. Informational, never an error for the boot (S4): the caller
+// logs it (and journals it once the core has a record type for it).
+enum StoreFlags : std::uint8_t {
+	kStoreCorrupt = 1u << 0,         // a value failed its length, CRC or range check: defaults used for it
+	kStoreSchemaMismatch = 1u << 1,  // another schema version: every xbike value ignored (S6)
+	kStoreMountFailed = 1u << 2,     // settings could not start: running without persistence
+};
+
 // What the Boot event needs from flash. Defaults = a first boot.
 struct StoredState {
 	std::uint8_t level = 0;  // 0 = none stored
@@ -26,6 +34,7 @@ struct StoredState {
 	// Journal::serialize bytes. Must stay valid until the Boot event has been handled.
 	const std::uint8_t *journal_bytes = nullptr;
 	std::size_t journal_len = 0;
+	std::uint8_t flags = 0;  // StoreFlags
 };
 
 class Store {
@@ -41,7 +50,7 @@ class Store {
 	~Store() = default;
 };
 
-// The implementation linked into this build (null stub until FW2.7).
+// The implementation linked into this build: store_settings.cpp (target) or store_null.cpp.
 Store &store_adapter();
 
 } // namespace xbike::app

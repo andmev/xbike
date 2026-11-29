@@ -42,7 +42,9 @@ set_property(SOURCE src/adapters/ble_cycling_zephyr.cpp APPEND PROPERTY
 target_sources(app PRIVATE src/adapters/led_gpio.cpp)
 target_sources(app PRIVATE src/adapters/power_nrf.cpp src/adapters/power_hw_nrf.cpp)
 target_sources(app PRIVATE src/adapters/reed_gpio.cpp)
-target_sources(app PRIVATE src/adapters/store_null.cpp)
+# store (FW2.7): settings on NVS (store_null.cpp remains as the stub for builds without flash).
+target_sources(app PRIVATE src/adapters/store_settings.cpp src/adapters/store/store_codec.cpp
+  src/adapters/store/diag_snapshot.cpp)
 target_sources(app PRIVATE src/adapters/watchdog_null.cpp)
 if(CONFIG_XBIKE_MATTER)
   target_sources(app PRIVATE src/adapters/home_null.cpp)
