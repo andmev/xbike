@@ -1,0 +1,3 @@
+# Xbike bridge application Kconfig: our options, then Zephyr's.
+rsource "Kconfig.xbike"
+source "Kconfig.zephyr"

@@ -1,0 +1,72 @@
+name: release
+
+# Runs when a version tag is pushed. Builds the firmware from the tagged commit in the same container CI uses,
+# checks every UF2 against the bootloader-safe flash map, and publishes a GitHub release.
+# See docs/releasing.md.
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version from the tag
+        id: v
+        run: |
+          echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          case "$GITHUB_REF_NAME" in *-*) echo "prerelease=true" ;; *) echo "prerelease=false" ;; esac >> "$GITHUB_OUTPUT"
+      - name: Core tests must pass on the tagged commit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm cmake ninja-build python3
+          sh firmware/scripts/test_core.sh
+      - name: Build the firmware container image
+        run: docker build -t xbike-fw -f firmware/container/Containerfile firmware/container
+      - name: Fetch the pinned SDK
+        run: |
+          mkdir -p "$RUNNER_TEMP/ncs"
+          docker run --rm -v "$RUNNER_TEMP/ncs:/ncs" -v "$PWD/firmware:/ncs/xbike" -v "$PWD:/repo" xbike-fw sh /ncs/xbike/scripts/ws_init.sh
+      - name: Build release firmware (UF2 check included)
+        run: |
+          for cfg in ble_only full; do
+            [ -f "firmware/app/$cfg.conf" ] || continue
+            docker run --rm -v "$RUNNER_TEMP/ncs:/ncs" -v "$PWD/firmware:/ncs/xbike" -v "$PWD:/repo" xbike-fw \
+              sh /ncs/xbike/scripts/build_inner.sh "$cfg" release
+          done
+      - name: Collect files and re-check them
+        run: |
+          mkdir dist
+          for f in firmware/out/*-release.uf2; do
+            cfg=$(basename "$f" -release.uf2)
+            python3 tools/fw/check_uf2.py "$f"
+            cp "$f" "dist/xbike-${{ steps.v.outputs.version }}-$cfg.uf2"
+          done
+          (cd dist && sha256sum *.uf2 > SHA256SUMS && cat SHA256SUMS)
+      - name: Release notes from the changelog
+        run: |
+          python3 - "${{ steps.v.outputs.version }}" > notes.md <<'PY'
+          import re, sys
+          version = sys.argv[1]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(r"^## \[" + re.escape(version) + r"\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.S | re.M)
+          body = m.group(1).strip() if m else "See CHANGELOG.md."
+          print(body)
+          print()
+          print("Install: download the `.uf2`, press RESET twice on the board, copy the file onto the drive that appears.")
+          print("Every file here passed the bootloader-safety check. Verify downloads with `shasum -a 256 -c SHA256SUMS`.")
+          PY
+          cat notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=""
+          [ "${{ steps.v.outputs.prerelease }}" = "true" ] && flags="--prerelease"
+          gh release create "${{ steps.v.outputs.tag }}" dist/* --title "${{ steps.v.outputs.tag }}" --notes-file notes.md $flags

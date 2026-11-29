@@ -1,0 +1,10 @@
+xbike
+Copyright 2026 the xbike contributors
+
+This product includes software developed by third parties:
+
+- doctest (firmware/core/test/third_party/doctest.h), Copyright (c) 2016-2023 Viktor Kirilov, MIT License.
+  Used for host unit tests only; not part of the firmware image.
+
+The firmware is built against the nRF Connect SDK and Zephyr RTOS, which are fetched at build time and are
+not redistributed in this repository. Their licenses apply to the resulting firmware binaries.

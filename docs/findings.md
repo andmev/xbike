@@ -1,0 +1,126 @@
+# Research on the inSPORTline Xbike Max (2026-11-26)
+
+All findings come from measurements made from a Mac (tools in `tools/mac/`) and from the bike's manual.
+The plan built on these facts: [`tasks/plan.md`](../tasks/plan.md).
+
+## Bike and console
+- Console: 2×AAA, no mains power, no USB. At the back there are SENSOR (reed switch near the flywheel) and PULSE (handlebar sensors) sockets.
+- It turns on with a button or a motion sensor and turns off after 4 minutes of inactivity (English manual, p. 11).
+- Resistance: magnetic brake, 16 levels, **manual** knob; it is not measured anywhere. Flywheel 3 kg, max user weight 125 kg.
+- Console cables: red "sensor cable" (items 31/36) and black "pulse cable" (items 30/35), joined by plugs in the console bracket.
+- Red plug: 2 pins, pitch ≈ 2.5 mm, wire-to-wire with a latch, probably **JST-SM 2-pin**.
+  Reed switch: open — OL, closed — ~2.6 Ω.
+- The 24-month warranty does not cover "design changes" → we connect only through a removable adapter.
+
+## Bluetooth module
+- A separate FitShow FS-BLE-V3X board (firmware LowCode.2A18, software V2.0.9Gbeta), 4 wires to the console: T, R (UART), −, +.
+- Advertising: name "Xbike MAX", services `0x1826` (FTMS) + `FFF0`; FTMS service data `01 20 00` = Indoor Bike.
+- Services: FTMS `1826`, `FFF0` (FitShow), `FEE0`, `FFE0`, `15F1E600-…`, Device Info, Battery (level of the console's AAA cells), `F000FFC0` (TI OAD, firmware update, **do not touch**).
+- It connects from a Mac instantly and reliably (up to 7 minutes without drops). The instability was on the side of the iPhone apps.
+
+## What the bike really transmits (FTMS Indoor Bike Data `0x2AD2`)
+Frame with flags `0x0B54`: speed (0.01 km/h), cadence (0.5 rpm), distance (uint24, m), power (sint16, W),
+energy (kcal), heart rate (bpm), time (s). Frame with flags `0x0021`: resistance level (always 0).
+
+| Field | Conclusion |
+|---|---|
+| Cadence | **real** (reed switch) |
+| Speed | exactly 0.26 × cadence |
+| Power | exactly 1.3 × cadence; the resistance knob has no effect (1.28–1.30 W per revolution from the lowest to the highest level) |
+| Resistance | always 0 |
+| Heart rate | from the hand grips, unreliable: 158–160 bpm at complete rest |
+| Time | counts real time from the start, even when the pedals are still |
+| After stopping | distance freezes at once, cadence falls smoothly to 0 in ~3 s |
+
+- The bike acknowledges FTMS Control Point commands (request control, start, resistance 1–25 in two formats, ERG 50/150/300 W)
+  with a "success" code (`80 xx 01`), but **changes nothing**. In a blind test the owner felt nothing.
+- The MODE/SET/RESET buttons have no effect on Bluetooth. RESET does not even zero the time, distance and calories in BLE.
+- FitShow `FFF2`: replies came only to `50 00` → `00 58 08` and `42` → `00`. The other private channels stayed silent.
+  The second `FEE4` byte duplicates the heart rate from the grips.
+- Ranges (FTMS): resistance 1.0–25.0 step 1.0 (`2AD6`), power 0–9999 W (`2AD8`), Feature `fe 56 00 00 / 0e 00 00 00`.
+
+Full log of the 14-stage guided session: [`log-2026-11-26-guided-session.txt`](log-2026-11-26-guided-session.txt).
+
+## Apple Watch
+- watchOS accepts an emulated Cycling Speed & Cadence sensor (`0x1816`, crank only, Feature `0x0002`, Location `0x06`):
+  Settings → Bluetooth → Health Devices → "Xbike Cadence".
+- An Indoor Cycle workout on 2026-11-26, 18:38–18:41, saved **Avg. Cadence 59 RPM** (test bridge `XbikeBridge` on the Mac).
+- During a workout the Watch subscribes to notifications and receives a packet every second. Short unsubscribes/resubscribes happen (pause, switching screens).
+
+## XIAO nRF52840 board (from Seeed documentation, schematic v1.2)
+- BQ25101 charger: ~50 mA (P0.13 Hi-Z, default) or ~100 mA (P0.13 LOW). The TS input sits on a 10 kΩ resistor, so **temperature is not monitored**.
+- Battery → 1 MΩ / 510 kΩ divider → P0.31 (AIN7). Reading is enabled when P0.14 = LOW. **P0.14 HIGH is forbidden** (risk to P0.31, wiki FAQ Q3).
+- **There is no battery reverse-polarity protection.**
+- Power: USB through the SDM20U40 Schottky diode, battery through the LP0404N3T5G P-MOSFET, SGM2040-3.3 regulator (250 mA).
+- nRF52840: System OFF 0.4 µA (no RAM retention). Absolute maximum on a pin is VDD + 0.3 V.
+  Wake-up from System OFF uses the SENSE mechanism on any GPIO.
+- The Arduino core's `systemOff(pin, wake_logic)` always enables its own pull and waits for a given level → we need our own version.
+
+## Resistance knob: magnet test (2026-11-26, iPhone 18 Pro Max + phyphox)
+- Scripts: `tools/mac/experiments/knob_phyphox.py` (guides through the levels by voice, reads phyphox remote access),
+  `locate_sensor.py`. Data: `tools/mac/experiments/data/`.
+- The iPhone 18 Pro Max magnetometer is **at the bottom center, next to USB-C** (a magnet near the cameras reads −7 µT, at the bottom −3530 µT).
+  phyphox raw mode: noise ~0.2 µT.
+- Without magnets: the field change from level 1 to 16 is only ~25 µT (steel moves in the knob, but weakly).
+- 3×8×3 at 120°: a large signal, but the upward and downward sweeps differ by up to 82 µT, and the layout is symmetric → rejected.
+- **3×8×5 in thirds of the scale with different orientations: 16 of 16 levels recognized correctly** on the downward sweep
+  against the calibration of the upward sweep. The smallest difference between neighboring levels is 35 µT (at the iPhone sensor depth), the
+  up/down difference is 6–51 µT, largest at levels 1–2.
+- **The live test (fast switching) failed:** the fingerprints shifted by 21–200 µT and the drift grew. The magnetic
+  approach was rejected; a direct measurement of the knob angle is needed.
+
+## Spin-down test (2026-11-29, iPhone on the crank arm, phyphox gyroscope 100 Hz)
+- Scripts: `tools/mac/experiments/spindown_phyphox.py` (recording), `spindown_analyse.py` (analysis).
+  Data: `data/spindown-A-20261129-094106/` (levels 1–16, 2 attempts each, spun by hand to 30–90 rpm).
+- The signal is clean (rotation about the Z axis, noise ~0.01 rad/s). The weight of the phone on the crank makes a "pendulum",
+  so the model is `dω/dt = −(a + bω) + c·sinθ + d·cosθ`; at levels 14–16 the spin-down is under half a turn and the model is unstable there.
+- Direct measurement without a model: the time to fall from 30 to 10 rpm (mean of 2 attempts, spread ±4%):
+
+| level | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| s | 1.66 | 1.71 | 1.61 | 1.52 | 1.50 | 1.46 | 1.30 | 1.24 | 1.19 | 1.04 | 0.88 | 0.79 | 0.63 | 0.50 | 0.45 |
+| brake ×(level 2) | 1.0 | 1.0 | 1.0 | 1.1 | 1.1 | 1.1 | 1.3 | 1.3 | 1.4 | 1.6 | 1.9 | 2.1 | 2.6 | 3.3 | 3.7 |
+
+- **Levels 1–7 are almost identical** (±10% at low speed); the real braking grows from level 8, strongest at 12–16.
+- Part of the braking is proportional to speed (b): levels 2–6 b ≈ 0.2 1/s, level 13 b ≈ 0.75 → at a cadence of 80 the
+  difference between levels is larger than at 30 rpm (model extrapolation: level 2 ~25, level 13 ~72 rpm/s).
+- This is a **relative** curve. Watts need the moment of inertia: repeat the test with a known mass on the crank.
+- Level 1, attempt 1 is empty (not spun up); level 1, attempt 2 is cut off by the 8 s window.
+
+### Runs B and C (2026-11-29) and the final curve
+- Recording was improved: 6 s pause, start with the phone facing down, adaptive duration, repeat of weak attempts; at levels
+  12–16 spin-up at level 1 and a quick turn of the knob (the analysis finds the moment the brake kicked in by itself).
+  Hand speed 100–130 rpm. B: 16→1, C: 1→16. Analysis by the integral method (no differentiation).
+- **The brake weakens with speed**: model b·ω/(1+(ω/ωc)²), ωc ≈ 200 crank rpm (SSE −13…−42% against the linear one).
+- **Inertia from the phone's weight** (249 g + case ~32 g, center 75 mm from the axis): K = m·g·r/I = 0.102 rad/s² →
+  **I = 2.03 kg·m² ±8%** (18 spin-downs of ≥ 3 turns). The start phase averages 35° from "down" (a push by hand),
+  so the phase is left free.
+- Repeatability (deceleration at 30 rpm): levels 1–9 ±1–4%, 10–14 ±4–9%, 15 ±26% (one bad attempt).
+  Run A at levels 14–16 is unusable (spin-down under half a turn); for 12–16 we use B+C.
+- Knob backlash: at 10–11 a downward approach gives a 7–13% stronger brake; at 13–16 B and C (both from below) differ by ~10%.
+- The conclusion "levels 1–7 are almost identical" held only at 30 rpm. At 80 rpm the difference is already ×1.7.
+
+| level | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| W at 60 rpm | 21 | 22 | 24 | 26 | 28 | 31 | 34 | 37 | 42 | 47 | 55 | 64 | 72 | 91 | 119 | 166 |
+| W at 80 rpm | 32 | 34 | 36 | 39 | 43 | 47 | 53 | 59 | 66 | 75 | 88* | 104 | 111 | 146 | 192 | 272 |
+| W at 90 rpm | 37 | 40 | 43 | 47 | 51 | 56 | 63 | 70 | 79 | 90 | 106* | 125 | 133 | 176 | 232 | 330 |
+
+\* extrapolation above the measured speed. Levels 1–11: A+B+C, 12–16: B+C. Absolute error ±10–15%.
+
+## Experiment X1: how a level looks in Apple Home (2026-11-29)
+
+A virtual Matter device (`tools/x1-home/`, matter.js 0.18.1) on a Mac, added to the owner's Home. Three types in turn.
+
+| Type | Look in Home (iPhone) | What Home sends | Owner's verdict |
+|---|---|---|---|
+| Dimmable Light | yellow slider, "34 %" | `moveToLevelWithOnOff`, ~4 values/s while moving; 87 → 34 % (formula `round(v·100/254)` confirmed) | "not useful" |
+| Fan, MultiSpeed, SpeedMax 16 | the same slider, blue, "30 %" | only `PercentSetting` (3, 24, 60, 80, 40, 20, 70, 90, 60, 30); Home never touches `SpeedSetting` | "the same but blue" |
+| **Thermostat**, heating, limits 1–16 °C | "HEAT TO 9,0" dial, a number without a percent sign | `OccupiedHeatingSetpoint` in hundredths of °C: 600, 400, 300, 100, 1600, 1350, 950, 100, 900 | "MUCH BETTER", "looks great" |
+
+- **Decision: Thermostat.** Home respects the limits 1 and 16 (it reached exactly 100 and 1600).
+- **Siri:** "set Bike to 12" → the device received exactly 1200, and Home showed 12,0. The Siri banner said "Cooling to 12 °C"
+  (the temperature wording stays; this is the price of the Thermostat type).
+- **Half steps:** the Home dial moves in steps of 0.5 (1350 and 950 arrived). The firmware rounds to an integer and writes it back.
+  Whether the dial then "sticks" to integers has not been checked yet (check on the virtual device before FW3.2).
+- **Not checked:** the look and the Digital Crown on Apple Watch; the Heat/Off mode switch; behavior with °F units.

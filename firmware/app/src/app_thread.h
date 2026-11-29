@@ -1,0 +1,74 @@
+#pragma once
+// The app thread: the single owner of AppCore (docs/firmware-architecture.md 3.1 rule 2, 3.3).
+//
+// Loop: take an event -> AppCore::handle -> execute every command through the adapters -> feed
+// the watchdog. Every adapter command method therefore runs on this thread. ArmTick and ArmTimer
+// are executed here by two k_timers whose expiry functions (ISR context) post Tick events.
+#include <zephyr/kernel.h>
+
+#include <cstdint>
+
+#include <xbike/app_core.h>
+#include <xbike/app_events.h>
+
+#include "adapters/ble_cycling.h"
+#include "adapters/home.h"
+#include "adapters/led.h"
+#include "adapters/power.h"
+#include "adapters/store.h"
+#include "adapters/watchdog.h"
+#include "event_queue.h"
+
+namespace xbike::app {
+
+// The command executors. `home` is used only when CONFIG_XBIKE_MATTER=y (may be null otherwise).
+struct Adapters {
+	BleCycling *ble = nullptr;
+	Store *store = nullptr;
+	Leds *led = nullptr;
+	Power *power = nullptr;
+	Watchdog *watchdog = nullptr;
+	Home *home = nullptr;
+};
+
+// Builds the Boot event payload from what main() gathered before any radio started.
+Boot make_boot(const ResetInfo &reset, const BootPower &power, const StoredState &stored);
+
+class AppThread {
+ public:
+	using Observer = void (*)(const Event &e);
+
+	AppThread(AppCore &core, EventQueue &events, const Adapters &adapters);
+
+	// Prepares the timers. Call once, before handle() or start().
+	void init();
+	// Handles one event on the CALLING thread. main() uses it for Boot before start(); after
+	// start() only the app thread itself may call it.
+	void handle(const Event &e);
+	// Spawns the app thread (CONFIG_XBIKE_APP_THREAD_PRIORITY, CONFIG_XBIKE_APP_STACK_SIZE).
+	// Only one AppThread may be started per image (the stack is static).
+	void start();
+
+	// Test hook: called on the app thread with each event before AppCore sees it.
+	void set_observer(Observer observer) { observer_ = observer; }
+	std::uint32_t command_overflows() const { return out_.overflows(); }
+	k_tid_t tid() { return &thread_; }
+
+ private:
+	static void run(void *self, void *, void *);
+	static void on_timer(k_timer *timer);
+	void execute(const Command &c);
+
+	AppCore &core_;
+	EventQueue &events_;
+	Adapters adapters_;
+	CommandQueue out_;
+	Observer observer_ = nullptr;
+	k_timer tick_timer_;      // ArmTick: 1 Hz Tick
+	k_timer deadline_timer_;  // ArmTimer: one Tick after a delay
+	bool tick_on_ = false;
+	std::uint32_t lost_seen_ = 0;
+	k_thread thread_;
+};
+
+} // namespace xbike::app

@@ -1,0 +1,62 @@
+# Xbike application options (docs/firmware-architecture.md 3.3, 3.5). Sourced by the application's
+# Kconfig and by the native_sim tests in tests/, so both see the same symbols.
+
+menu "Xbike bridge"
+
+config XBIKE_MATTER
+	bool "Matter/Thread build (the \"full\" configuration)"
+	default n
+	help
+	  n = the "ble_only" product: reed, BLE cadence, battery, sleep. y = adds Matter over Thread
+	  (the home adapter and StartMatter). Architecture 3.5.
+
+config XBIKE_PULSES_PER_REV
+	int "Reed pulses per crank revolution"
+	default 1
+	range 1 8
+	help
+	  Passed to the core in the Boot event (T0.5). The bike measured so far gives one pulse.
+
+config XBIKE_REED_PULLUP
+	bool "Internal pull-up on the reed input (wiring variant B)"
+	default n
+	help
+	  y: the reed switch shorts the input to GND and the nRF52840 internal pull-up (about 13 kOhm)
+	  holds it high. n: the bike's own circuit drives the line (variant A). Read by the reed adapter.
+
+config XBIKE_EVENT_QUEUE_DEPTH
+	int "Event queue depth (events)"
+	default 32
+	range 2 256
+	help
+	  Number of events the k_msgq holds. A full queue never blocks the producer: the event is
+	  dropped and the lost-events counter grows (architecture 3.3).
+
+config XBIKE_APP_STACK_SIZE
+	int "Stack size of the app thread (bytes)"
+	default 2048
+	help
+	  AppCore::handle plus the adapter calls it makes (bt_gatt_notify, settings writes). First
+	  estimate; measure on the board with the thread analyzer in the debug build (S3).
+
+config XBIKE_APP_THREAD_PRIORITY
+	int "Priority of the app thread"
+	default -9
+	help
+	  -9 = K_PRIO_COOP(7) with the default 16 cooperative levels: cooperative, above the
+	  Bluetooth host RX thread (K_PRIO_COOP(8) = -8), the system work queue (-1) and the CHIP
+	  thread (K_PRIO_PREEMPT(1)); below the SoftDevice Controller RX thread (K_PRIO_COOP(6) = -10)
+	  so controller events are never held up by the app.
+
+config XBIKE_WDT_FEED_INTERVAL_MS
+	int "Longest wait of the app thread between watchdog feeds (ms)"
+	default 20000
+	help
+	  The app thread waits for an event at most this long, then feeds the watchdog anyway, so an
+	  IDLE device with no events does not trip the 60 s watchdog (5.7).
+
+module = XBIKE
+module-str = xbike
+source "subsys/logging/Kconfig.template.log_config"
+
+endmenu

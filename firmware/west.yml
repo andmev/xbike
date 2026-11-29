@@ -1,0 +1,15 @@
+# nRF Connect SDK v3.4.2, pinned by commit. Do NOT move above v3.4.x:
+# it is the last SDK line with Thread/Matter support on nRF52840.
+manifest:
+  version: "1.2"
+  remotes:
+    - name: ncs
+      url-base: https://github.com/nrfconnect
+  projects:
+    - name: nrf
+      remote: ncs
+      repo-path: sdk-nrf
+      revision: f0b8ad4c737745efc407b294d99fbc2279ea09a1   # tag v3.4.2
+      import: true
+  self:
+    path: xbike

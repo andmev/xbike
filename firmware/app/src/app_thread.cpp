@@ -1,0 +1,175 @@
+#include "app_thread.h"
+
+#include <zephyr/logging/log.h>
+
+#include <xbike/activity.h>  // kNoDeadline
+
+LOG_MODULE_REGISTER(xbike_app, CONFIG_XBIKE_LOG_LEVEL);
+
+namespace xbike::app {
+
+namespace {
+K_THREAD_STACK_DEFINE(app_stack, CONFIG_XBIKE_APP_STACK_SIZE);
+} // namespace
+
+Boot make_boot(const ResetInfo &reset, const BootPower &power, const StoredState &stored)
+{
+	Boot b{};
+	b.reset_reason = reset.reason;
+	b.previous_uptime_s = reset.previous_uptime_s;
+	b.battery_mv = power.battery_mv;
+	b.usb_present = power.usb_present;
+	b.charging = power.charging;
+	b.restored_level = stored.level;
+	for (std::size_t i = 0; i < CrashLoop::kResets; ++i) {
+		b.crash_uptimes[i] = stored.crash_uptimes[i];
+	}
+	b.crash_count = stored.crash_count;
+	b.journal_suppressed = stored.journal_suppressed;
+	b.journal_bytes = stored.journal_bytes;
+	b.journal_len = stored.journal_len;
+	b.pulses_per_rev = CONFIG_XBIKE_PULSES_PER_REV;
+	b.matter_enabled = IS_ENABLED(CONFIG_XBIKE_MATTER);
+	return b;
+}
+
+AppThread::AppThread(AppCore &core, EventQueue &events, const Adapters &adapters)
+	: core_(core), events_(events), adapters_(adapters)
+{
+}
+
+void AppThread::init()
+{
+	k_timer_init(&tick_timer_, on_timer, nullptr);
+	k_timer_user_data_set(&tick_timer_, this);
+	k_timer_init(&deadline_timer_, on_timer, nullptr);
+	k_timer_user_data_set(&deadline_timer_, this);
+}
+
+// ISR context: both timers just post a Tick; the core works out which deadline it was.
+void AppThread::on_timer(k_timer *timer)
+{
+	auto *self = static_cast<AppThread *>(k_timer_user_data_get(timer));
+	self->events_.post_from_isr(Event::of(now_ticks(), Tick{}));
+}
+
+void AppThread::start()
+{
+	k_thread_create(&thread_, app_stack, K_THREAD_STACK_SIZEOF(app_stack), run, this, nullptr,
+			nullptr, CONFIG_XBIKE_APP_THREAD_PRIORITY, 0, K_NO_WAIT);
+	k_thread_name_set(&thread_, "app");
+}
+
+void AppThread::run(void *self_ptr, void *, void *)
+{
+	auto *self = static_cast<AppThread *>(self_ptr);
+	for (;;) {
+		Event e;
+		if (self->events_.take(e, K_MSEC(CONFIG_XBIKE_WDT_FEED_INTERVAL_MS))) {
+			self->handle(e);
+		}
+		self->adapters_.watchdog->feed();
+	}
+}
+
+void AppThread::handle(const Event &e)
+{
+	if (observer_ != nullptr) {
+		observer_(e);
+	}
+	const std::uint32_t lost = events_.lost();
+	if (lost != lost_seen_) {
+		LOG_WRN("event queue full: %u events lost so far", lost);
+		lost_seen_ = lost;
+	}
+	out_.clear();
+	core_.handle(e, out_);
+	for (std::size_t i = 0; i < out_.size(); ++i) {
+		execute(out_[i]);
+	}
+	out_.clear();
+}
+
+void AppThread::execute(const Command &c)
+{
+	switch (c.type) {
+	case CommandType::NotifyCsc:
+		adapters_.ble->notify_csc(c.csc);
+		break;
+	case CommandType::NotifyCps:
+		adapters_.ble->notify_cps(c.cps);
+		break;
+	case CommandType::SetBatteryLevel:
+		adapters_.ble->set_battery_level(c.battery_level.percent);
+		break;
+	case CommandType::AdvStart:
+		adapters_.ble->adv_start(c.adv_start.interval_units);
+		break;
+	case CommandType::AdvStop:
+		adapters_.ble->adv_stop();
+		break;
+	case CommandType::DisconnectAll:
+		adapters_.ble->disconnect_all();
+		break;
+#if defined(CONFIG_XBIKE_MATTER)
+	case CommandType::StartMatter:
+		adapters_.home->start_matter();
+		break;
+	case CommandType::ReportHomeSetpoint:
+		adapters_.home->report_setpoint(c.home_setpoint.centi_degrees);
+		break;
+	case CommandType::ReportHomeMode:
+		adapters_.home->report_mode(c.home_mode.mode);
+		break;
+	case CommandType::ReportHomeLocalTemperature:
+		adapters_.home->report_local_temperature(c.home_local_temperature.centi_degrees);
+		break;
+#else
+	case CommandType::StartMatter:
+	case CommandType::ReportHomeSetpoint:
+	case CommandType::ReportHomeMode:
+	case CommandType::ReportHomeLocalTemperature:
+		// The core never sends these with matter_enabled = false; ignore rather than crash.
+		LOG_WRN("home command %u in a ble_only build", static_cast<unsigned>(c.type));
+		break;
+#endif
+	case CommandType::SampleBattery:
+		adapters_.power->sample_battery();
+		break;
+	case CommandType::EnterLowBattery:
+		adapters_.power->enter_low_battery();
+		break;
+	case CommandType::PersistLevel:
+		adapters_.store->persist_level(c.persist_level);
+		break;
+	case CommandType::PersistCrashLoop:
+		adapters_.store->persist_crash_loop(c.persist_crash_loop);
+		break;
+	case CommandType::JournalPersist:
+		adapters_.store->journal_persist(c.journal_persist);
+		break;
+	case CommandType::Led:
+		adapters_.led->set(c.led.pattern);
+		break;
+	case CommandType::ArmTick:
+		if (c.arm_tick.on != tick_on_) {
+			tick_on_ = c.arm_tick.on;
+			if (tick_on_) {
+				k_timer_start(&tick_timer_, K_SECONDS(1), K_SECONDS(1));
+			} else {
+				k_timer_stop(&tick_timer_);
+			}
+		}
+		break;
+	case CommandType::ArmTimer:
+		if (c.arm_timer.delay_ticks == kNoDeadline) {
+			k_timer_stop(&deadline_timer_);
+		} else {
+			k_timer_start(&deadline_timer_,
+				      K_TICKS(static_cast<k_ticks_t>(c.arm_timer.delay_ticks)), K_NO_WAIT);
+		}
+		break;
+	}
+}
+
+} // namespace xbike::app

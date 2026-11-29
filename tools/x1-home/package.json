@@ -1,0 +1,13 @@
+{
+  "name": "x1-home",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "scripts": {
+    "start": "node device.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@matter/main": "0.18.1"
+  }
+}

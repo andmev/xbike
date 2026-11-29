@@ -1,0 +1,56 @@
+#pragma once
+// The one event queue into the app thread (docs/firmware-architecture.md 3.1 rule 2, 3.3).
+//
+// Producers: reed ISR, BLE callbacks, battery work, the CHIP thread, the spine's timers. Every
+// producer only posts; nothing else touches AppCore. Posting never blocks: a full queue drops the
+// event and counts it in lost(). The single consumer is the app thread (app_thread.h).
+//
+// Time: every event carries now_ticks(), 64-bit ticks of 1/32768 s since boot. It is the kernel
+// uptime itself (CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, asserted in event_queue.cpp), so the core's
+// kTicksPerSecond and the kernel's ticks are the same unit.
+#include <zephyr/kernel.h>
+#include <zephyr/sys/atomic.h>
+
+#include <cstdint>
+#include <type_traits>
+
+#include <xbike/app_events.h>
+
+namespace xbike::app {
+
+static_assert(std::is_trivially_copyable_v<Event>, "events are copied byte-wise through k_msgq");
+
+// Ticks of 1/32768 s since boot (k_uptime_ticks()). Callable from any context, ISRs included.
+std::uint64_t now_ticks();
+
+// Define the k_msgq that backs an EventQueue: XBIKE_EVENT_MSGQ_DEFINE(my_msgq, 8);
+#define XBIKE_EVENT_MSGQ_DEFINE(name, depth) \
+	K_MSGQ_DEFINE(name, sizeof(::xbike::Event), (depth), alignof(::xbike::Event))
+
+class EventQueue {
+ public:
+	explicit constexpr EventQueue(k_msgq *q) : q_(q) {}
+
+	// Any context. K_NO_WAIT: false (and lost() + 1) when the queue is full.
+	bool post(const Event &e);
+	// Same, for interrupt handlers; asserts (debug builds) that it really runs in an ISR.
+	bool post_from_isr(const Event &e);
+	// Consumer side (app thread only). false on timeout.
+	bool take(Event &out, k_timeout_t timeout);
+
+	std::uint32_t lost() const { return static_cast<std::uint32_t>(atomic_get(&lost_)); }
+	std::uint32_t used() const { return k_msgq_num_used_get(q_); }
+
+ private:
+	k_msgq *q_;
+	mutable atomic_t lost_ = ATOMIC_INIT(0);
+};
+
+// The application's queue (depth CONFIG_XBIKE_EVENT_QUEUE_DEPTH).
+EventQueue &event_queue();
+
+// Shorthands for adapters: post into event_queue().
+inline bool post_event(const Event &e) { return event_queue().post(e); }
+inline bool post_event_from_isr(const Event &e) { return event_queue().post_from_isr(e); }
+
+} // namespace xbike::app

@@ -1,0 +1,83 @@
+# Xbike bridge firmware
+
+Firmware for the Seeed XIAO nRF52840 bridge. Architecture: [`docs/firmware-architecture.md`](../docs/firmware-architecture.md).
+Tasks: [`tasks/todo.md`](../tasks/todo.md).
+
+## Nothing is installed on macOS
+
+Every compiler and tool runs in a Linux container started with [Apple Container](https://github.com/apple/container)
+(`brew install container` is the only host requirement). The Nordic SDK lives in a container volume, not in the Mac's file system.
+
+| Thing | Where | Remove with |
+|---|---|---|
+| Image `xbike-fw:2` (Ubuntu 24.04, clang 18, cmake, west 1.4.0, Zephyr SDK 1.0.1 ARM toolchain) | Apple Container image store | `container image delete xbike-fw:2` |
+| Volume `xbike-ncs` (west workspace: nRF Connect SDK v3.4.2, ccache, build trees; about 3 GB) | Apple Container volume | `container volume delete xbike-ncs` |
+
+## Commands (run from macOS)
+
+| Command | What it does |
+|---|---|
+| `firmware/scripts/test.sh` | core unit tests with ASan + UBSan and the coverage gate (95 % lines, 90 % branches) |
+| `firmware/scripts/dev.sh --no-ncs pytest tools/fw/tests -q` | tests of the Python tools |
+| `firmware/scripts/build.sh ble_only [debug\|release]` | builds one configuration and variant (default `release`), checks the UF2, prints flash/RAM use, writes `firmware/out/ble_only-<variant>.uf2` (and `.dts`) |
+| `firmware/scripts/test_zephyr.sh [suite]` | Zephyr-level tests (L2): every ztest suite in `app/tests/` built for `native_sim/native/64` and run in the container |
+| `firmware/scripts/flash.sh firmware/out/ble_only-release.uf2` | re-checks the UF2 and copies it to the board (double-press RESET first) |
+| `firmware/scripts/dev.sh` | a shell inside the container, in the west workspace |
+
+The first `build.sh` or `test_zephyr.sh` fetches the SDK into the volume (several minutes). Only one container may use
+the `xbike-ncs` volume at a time; `--no-ncs` runs do not mount it and can run in parallel. To work beside another
+session, give each its own volume and fewer CPUs: `XBIKE_FW_VOLUME=xbike-ncs-mine XBIKE_FW_CPUS=4 firmware/scripts/build.sh ...`.
+
+## Configurations
+
+A build is a configuration plus a variant, merged over the common `app/prj.conf`:
+
+| File | What it sets |
+|---|---|
+| `app/prj.conf` | C++17, UF2 output, DT code partition, `CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768` (event times are kernel ticks) |
+| `app/ble_only.conf` | `CONFIG_XBIKE_MATTER=n`: reed, BLE, battery, sleep (the fallback product). `full.conf` comes with Matter |
+| `app/release.conf` | the battery build: no USB stack, no console, no logging, no asserts |
+| `app/debug.conf` | USB CDC console and log (`CONFIG_XBIKE_LOG_LEVEL_DBG`), asserts, thread analyzer every 60 s; not for the battery (USB CDC alone costs about 140 uA) |
+
+Application options live in `app/Kconfig.xbike` (also used by the tests): `CONFIG_XBIKE_MATTER`,
+`CONFIG_XBIKE_PULSES_PER_REV` (default 1), `CONFIG_XBIKE_REED_PULLUP` (internal pull-up, wiring variant B),
+`CONFIG_XBIKE_EVENT_QUEUE_DEPTH` (32), `CONFIG_XBIKE_APP_STACK_SIZE` (2048), `CONFIG_XBIKE_APP_THREAD_PRIORITY`
+(-9: cooperative, above the Bluetooth host RX thread and the CHIP thread, below the SoftDevice Controller RX thread),
+`CONFIG_XBIKE_WDT_FEED_INTERVAL_MS` (20000).
+
+## The application spine (`app/src/`)
+
+- `event_queue.{h,cpp}`: the single `k_msgq` of `xbike::Event`. `post_event()` / `post_event_from_isr()` never block;
+  a full queue drops the event and counts it (`event_queue().lost()`). `now_ticks()` = `k_uptime_ticks()`.
+- `app_thread.{h,cpp}`: the only thread that touches `AppCore`: event -> `AppCore::handle` -> commands -> adapters ->
+  watchdog feed. `ArmTick` / `ArmTimer` are two `k_timer`s that post `Tick` events.
+- `adapters/<name>.h`: one interface per adapter (`ble_cycling`, `home`, `store`, `led`, `power`, `reed`, `watchdog`);
+  each header lists the events it posts and the commands it executes. `adapters/<name>_null.cpp` is a logging stub;
+  a real adapter replaces its stub's line in `app/CMakeLists.txt`.
+- `main.cpp`: start order of architecture 5.6: P0.14 LOW, reset reason, boot battery measurement, store load, the Boot
+  event (handled before any radio: below 3.30 V the device goes to System OFF), watchdog and adapters, app thread.
+
+## Pinned versions — do not upgrade
+
+- **nRF Connect SDK v3.4.2**, commit `f0b8ad4c737745efc407b294d99fbc2279ea09a1` in [`west.yml`](west.yml).
+  **Never move above v3.4.x**: it is the last SDK line with Thread and Matter on the nRF52840.
+- Zephyr SDK 1.0.1 and west 1.4.0 (the versions sdk-nrf v3.4.2 names in `scripts/tools-versions-linux.yml`).
+- Board target `xiao_ble`.
+
+## Flash layout and the bootloader
+
+The board is flashed over USB by its UF2 bootloader, which sits at `0xF4000`–`0xFFFFF`. Overwriting it bricks the
+board (recovery needs a debug probe). Three guards:
+
+1. [`app/boards/xiao_ble.overlay`](app/boards/xiao_ble.overlay) defines the layout; the linker cannot place code past `0xEAFFF`.
+2. [`tools/fw/check_uf2.py`](../tools/fw/check_uf2.py) rejects any UF2 with a block outside `0x27000`–`0xEAFFF`;
+   `build.sh` and `flash.sh` always run it and have no skip flag.
+3. `tools/fw/tests/test_partitions.py` compares the built devicetree with the table in the architecture document.
+
+## Layout
+
+- `core/` — hardware-free C++17 logic, tested on the host (no Zephyr includes allowed).
+- `core/data/`, `core/gen/` — measured brake model and the generated `power_table.h` (`tools/fw/gen_power_table.py`).
+- `core/test/data/` — golden power vectors and 95 recorded coast-downs as reed-pulse trains (`tools/fw/gen_golden.py`).
+- `app/` — the Zephyr application and its configurations (see above).
+- `app/tests/<suite>/` — ztest suites for `native_sim/native/64` (L2), run by `scripts/test_zephyr.sh` and in CI.

@@ -1,0 +1,9 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+  - package-ecosystem: npm
+    directory: /tools/x1-home
+    schedule: { interval: monthly }
+# The nRF Connect SDK revision in firmware/west.yml is pinned on purpose and is not updated automatically.

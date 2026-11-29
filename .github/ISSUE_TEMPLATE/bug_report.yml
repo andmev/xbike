@@ -1,0 +1,41 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. ...\n2. ..."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Firmware version or commit
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [Cadence / reed input, Power, Bluetooth / Apple Watch, Matter / Apple Home, Battery, Build / tooling, Documentation]
+    validations:
+      required: true
+  - type: textarea
+    id: env
+    attributes:
+      label: Hardware and software
+      description: Board variant, bike model, watchOS / iOS version, anything unusual in the wiring.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Console output or the diagnostics read over Bluetooth. Remove anything private.
+      render: text

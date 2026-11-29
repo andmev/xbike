@@ -1,0 +1,8 @@
+{
+  "inertia_kg_m2": 2.0314337620057197,
+  "wc_rad_s": 20.943951023931955,
+  "K_rad_s2": 0.10177331590466,
+  "mass_kg": 0.281,
+  "r_m": 0.075,
+  "source": "tools/mac/experiments/spindown_analyse.py --r-mm 75 on spindown runs A,B,C (2026-11-29); K = median of 18 coasts >= 3 rev, I = m*g*r/K with g = 9.81, wc = 200 crank rpm; levels.csv = spindown-C-20261129-102515/levels.csv (fit of runs B+C)"
+}

@@ -1,0 +1,26 @@
+name: Bike report
+description: Tell us how the bridge works (or could work) with another bike
+labels: [bike-report]
+body:
+  - type: input
+    id: bike
+    attributes:
+      label: Bike make and model
+    validations:
+      required: true
+  - type: textarea
+    id: sensor
+    attributes:
+      label: The sensor
+      description: Where is the reed switch or contact, what connector, how many pulses per pedal revolution, the voltage on the line with the console awake and asleep.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What works and what does not
+  - type: textarea
+    id: data
+    attributes:
+      label: Measurements
+      description: Coast-down files or a power table if you made one (attach files or link a fork).

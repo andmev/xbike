@@ -1,0 +1,38 @@
+# Build and test environment for the Xbike bridge firmware.
+# Everything (compilers, Zephyr SDK, west, test tools) lives in this image; nothing is installed on macOS.
+# Tool versions follow sdk-nrf v3.4.2 scripts/tools-versions-linux.yml.
+FROM ubuntu:24.04
+
+ARG ZSDK_VERSION=1.0.1
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      ca-certificates git wget curl xz-utils file make gcc g++ libc6-dev \
+      cmake ninja-build gperf ccache dfu-util device-tree-compiler \
+      python3 python3-dev python3-venv python3-pip \
+      clang llvm lld libclang-rt-18-dev \
+      libsdl2-dev libmagic1 unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+# Python tools in a venv (west pinned to the version sdk-nrf v3.4.2 uses).
+RUN python3 -m venv /opt/venv
+ENV PATH=/opt/venv/bin:$PATH
+RUN pip install --no-cache-dir west==1.4.0 pytest gcovr
+
+# Zephyr SDK: host tools + ARM toolchain only.
+RUN cd /opt && ARCH=$(uname -m) \
+    && wget -q https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v${ZSDK_VERSION}/zephyr-sdk-${ZSDK_VERSION}_linux-${ARCH}_minimal.tar.xz \
+    && tar xf zephyr-sdk-${ZSDK_VERSION}_linux-${ARCH}_minimal.tar.xz \
+    && rm zephyr-sdk-${ZSDK_VERSION}_linux-${ARCH}_minimal.tar.xz \
+    && cd zephyr-sdk-${ZSDK_VERSION} && ./setup.sh -t arm-zephyr-eabi -h -c
+
+# Python packages the SDK build needs (same pinned SDK revision as firmware/west.yml).
+RUN pip install --no-cache-dir \
+      -r https://raw.githubusercontent.com/nrfconnect/sdk-zephyr/ncs-v3.4.2/scripts/requirements-base.txt \
+      -r https://raw.githubusercontent.com/nrfconnect/sdk-nrf/v3.4.2/scripts/requirements-build.txt
+ENV ZEPHYR_SDK_INSTALL_DIR=/opt/zephyr-sdk-${ZSDK_VERSION} ZEPHYR_TOOLCHAIN_VARIANT=zephyr
+
+# The west workspace lives in a named volume mounted at /ncs; the repo's firmware/ is bind-mounted at /ncs/xbike.
+ENV CCACHE_DIR=/ncs/.ccache
+RUN git config --system --add safe.directory '*'
+WORKDIR /ncs/xbike

@@ -1,0 +1,24 @@
+/*
+ * Flash layout of the Xbike bridge. Must match docs/firmware-architecture.md §6 and tools/fw/check_uf2.py
+ * (tools/fw/tests/test_partitions.py compares the built devicetree with this table).
+ *
+ *   0x00000  156 kB  reserved (MBR + SoftDevice area the UF2 bootloader expects), read-only
+ *   0x27000  784 kB  application code
+ *   0xEB000    4 kB  Matter factory data
+ *   0xEC000   32 kB  settings storage
+ *   0xF4000   48 kB  UF2 bootloader + its settings, read-only — NEVER written
+ *
+ * The board default gives the application 788 kB; we take the top 4 kB for factory data.
+ */
+&code_partition {
+	reg = <0x00027000 0x000c4000>;
+};
+
+&flash0 {
+	partitions {
+		factory_data_partition: partition@eb000 {
+			label = "factory-data";
+			reg = <0x000eb000 0x00001000>;
+		};
+	};
+};

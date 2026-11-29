@@ -1,0 +1,71 @@
+name: firmware
+
+on:
+  push:
+    paths: ['firmware/**', 'tools/fw/**', '.github/workflows/firmware.yml']
+  pull_request:
+    paths: ['firmware/**', 'tools/fw/**', '.github/workflows/firmware.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  core:
+    name: core host tests (clang, ASan+UBSan, coverage gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm cmake ninja-build python3
+      - name: Build, test, coverage gate
+        run: sh firmware/scripts/test_core.sh
+
+  tools:
+    name: python tools (UF2 checker, generators)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m pip install --user --break-system-packages pytest
+      - run: python3 -m pytest tools/fw/tests -q
+      - run: sh tools/fw/tests/test_flash.sh
+      - name: Generated files are up to date
+        run: |
+          python3 tools/fw/gen_power_table.py --check
+          python3 tools/fw/gen_golden.py --check
+
+  build:
+    # One job for the target builds AND the Zephyr-level tests: both need the same 3 GB west
+    # workspace, so it is fetched once into $RUNNER_TEMP/ncs and reused by every step (a separate
+    # job would download it again or move it through actions/cache, which is slower than the fetch).
+    # The job name is unchanged so existing required checks keep matching.
+    name: firmware build (container, UF2 check, flash layout)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the firmware container image
+        run: docker build -t xbike-fw -f firmware/container/Containerfile firmware/container
+      - name: Fetch the pinned SDK
+        run: |
+          mkdir -p "$RUNNER_TEMP/ncs"
+          docker run --rm -v "$RUNNER_TEMP/ncs:/ncs" -v "$PWD/firmware:/ncs/xbike" -v "$PWD:/repo" xbike-fw sh /ncs/xbike/scripts/ws_init.sh
+      - name: Build ble_only release, check the UF2, size report
+        run: docker run --rm -v "$RUNNER_TEMP/ncs:/ncs" -v "$PWD/firmware:/ncs/xbike" -v "$PWD:/repo" xbike-fw sh /ncs/xbike/scripts/build_inner.sh ble_only release
+      - name: Build ble_only debug, check the UF2, size report
+        run: docker run --rm -v "$RUNNER_TEMP/ncs:/ncs" -v "$PWD/firmware:/ncs/xbike" -v "$PWD:/repo" xbike-fw sh /ncs/xbike/scripts/build_inner.sh ble_only debug
+      - name: Zephyr tests (ztest on native_sim/native/64)
+        run: docker run --rm -v "$RUNNER_TEMP/ncs:/ncs" -v "$PWD/firmware:/ncs/xbike" -v "$PWD:/repo" xbike-fw sh /ncs/xbike/scripts/test_zephyr_inner.sh
+      - name: Flash layout matches the architecture table (every built variant)
+        run: |
+          ls firmware/out/*.dts
+          docker run --rm -v "$PWD:/repo" -w /repo xbike-fw pytest tools/fw/tests/test_partitions.py -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ble_only-uf2
+          path: |
+            firmware/out/ble_only-release.uf2
+            firmware/out/ble_only-debug.uf2

@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.uf2 binary
+*.png binary
+firmware/core/gen/** linguist-generated=true
+firmware/core/test/data/** linguist-generated=true
+firmware/core/test/third_party/** linguist-vendored=true
+tools/mac/experiments/data/** linguist-generated=true
