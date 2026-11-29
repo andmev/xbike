@@ -167,7 +167,6 @@
 	sense-edge-mask = <0x1000000c>;
 };
 /* --- gpio sense mask end --- */
-||||||| b300fa4
 
 /* --- pulse probe begin --- (bench diagnostics, src/adapters/pulse_probe.cpp; debug-class builds only)
  * Grip pulse board: O -> D6 = P1.11, E -> D7 = P1.12. Nothing else uses these pins. The node alone
