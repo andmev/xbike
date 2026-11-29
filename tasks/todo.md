@@ -272,12 +272,12 @@ ISR timestamps, events to the queue. Same pattern as the reed adapter.
 contrast (full/dim), blank and unblank (sleep). All calls bounded in time; an absent or failing display is counted
 and ignored.
 **Acceptance:**
-- [ ] Simulator test with a fake display device: frames reach the device byte-exact; blank/unblank and contrast
+- [x] Simulator test with a fake display device: frames reach the device byte-exact; blank/unblank and contrast
       calls follow the core's commands; an I2C error on every call leaves the application running and cadence
       notifications on time (D-cases in the architecture).
-- [ ] The display is written from a thread or work item that cannot delay the reed timestamps or the 1 Hz
+- [x] The display is written from a thread or work item that cannot delay the reed timestamps or the 1 Hz
       notifications: worst-case frame time measured from the driver and documented.
-- [ ] Release and debug builds pass the UF2 check; flash and RAM growth reported.
+- [x] Release and debug builds pass the UF2 check; flash and RAM growth reported.
 **Verification:** `firmware/scripts/test_zephyr.sh`, both builds · **Dependencies:** FW3.4 · **Size:** M
 
 #### FW3.7 🧑 Solder the display and the two buttons
