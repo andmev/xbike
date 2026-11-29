@@ -31,12 +31,6 @@
 		gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
 	};
 };
-
-/* P0.02 uses the SENSE/PORT-event path for edges, not a GPIOTE IN channel (about 2.4 uA instead
- * of 17 uA idle). Bit 2 = pin 2 of port 0. */
-&gpio0 {
-	sense-edge-mask = <0x00000004>;
-};
 /* --- reed adapter end --- */
 /* --- power adapter begin --- (FW2.5, docs/firmware-architecture.md 5.6; power and led adapters)
  *
@@ -157,14 +151,19 @@
 		down-gpios = <&gpio0 28 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
 	};
 };
+/* --- buttons adapter end --- */
 
-/* Both pins use the SENSE/PORT-event path, like the reed. `sense-edge-mask` is ONE property of
- * &gpio0 and this block is the last in the file, so its value is the final one: it must hold
- * every sensed pin, the reed's bit included. Bit 2 = P0.02 reed (0x00000004), bit 3 = P0.03 UP
- * (0x00000008), bit 28 = P0.28 DOWN (0x10000000); together 0x1000000c. If a pin is added to one
- * block, add it here too. src/adapters/buttons_gpio.cpp static_asserts that bits 2, 3 and 28 are
- * all set in the final mask, so a block that forgets one fails the build. */
+/* --- gpio sense mask begin --- */
+/* The ONE place that sets `sense-edge-mask` of &gpio0. A pin in the mask uses the SENSE/PORT-event
+ * path for edges, not a GPIOTE IN channel (about 2.4 uA instead of 17 uA idle). When a pin is
+ * added, add its bit here; each adapter static_asserts its own pin (src/adapters/sense_mask.h).
+ *
+ *   bit  pin    owner                                       value
+ *     2  P0.02  reed adapter (reed_gpio.cpp)                0x00000004
+ *     3  P0.03  buttons adapter, UP (buttons_gpio.cpp)      0x00000008
+ *    28  P0.28  buttons adapter, DOWN (buttons_gpio.cpp)    0x10000000
+ */
 &gpio0 {
 	sense-edge-mask = <0x1000000c>;
 };
-/* --- buttons adapter end --- */
+/* --- gpio sense mask end --- */

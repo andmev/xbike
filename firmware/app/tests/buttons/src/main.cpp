@@ -2,6 +2,12 @@
 // pins, beside the real reed adapter, the real event queue, app thread and AppCore
 // (docs/firmware-architecture.md 8.1; catalogue 7.4 U13, U15, U16, U30).
 //
+// ORDER DEPENDENCY: the tests share one adapter, one queue and one AppCore and run in definition
+// order. test_a is the only one that calls initial_state() and init() (so it must run first and
+// leaves every button released and the interrupts enabled); test_b posts the Boot event (display
+// off, level 5) and must precede the tests that press buttons; the rest only need a released
+// start, which each of them leaves behind.
+//
 // gpio_emul calls the interrupt callbacks from inside gpio_emul_input_set(), in the caller's
 // context. The real pins are driven from an interrupt, so the test drives them from a k_timer
 // expiry function (ISR context on native_sim): the adapters' `post_event_from_isr` assert holds.
@@ -427,9 +433,28 @@ ZTEST(buttons, test_f_both_buttons_within_a_millisecond_are_two_edges)
 
 	zassert_equal(seen_count(), n);
 	for (std::size_t k = 0; k < n; ++k) {
+		zassert_true(g_seen[k].ticks >= g_stamp[k].before && g_seen[k].ticks <= g_stamp[k].after,
+			     "edge %zu: timestamp not taken in the ISR", k);
+	}
+	// Edges 0..3 come from separate interrupts: in script order. Edges 4..7 are two pairs, each
+	// from ONE interrupt. gpio_emul fires in call order (DOWN then UP), but on hardware the PORT
+	// handler walks the pending pins in ascending pin number (UP P0.03 before DOWN P0.28), so the
+	// order inside a pair is not causal and not asserted: only the set of (id, level). That is
+	// harmless: the core debounces each key by timestamp.
+	for (std::size_t k = 0; k < 4; ++k) {
 		zassert_equal(g_seen[k].line, g_script[k].line, "edge %zu: wrong id", k);
 		zassert_equal(g_seen[k].pressed, g_script[k].level == kPressed, "edge %zu: wrong level", k);
-		zassert_true(g_seen[k].ticks >= g_stamp[k].before && g_seen[k].ticks <= g_stamp[k].after);
+	}
+	for (std::size_t k = 4; k < n; k += 2) {
+		for (std::size_t j = k; j < k + 2; ++j) {
+			bool found = false;
+			for (std::size_t m = k; m < k + 2; ++m) {
+				found |= g_seen[j].line == g_script[m].line &&
+					 g_seen[j].pressed == (g_script[m].level == kPressed);
+			}
+			zassert_true(found, "edge %zu: not one of the pair's (id, level)", j);
+		}
+		zassert_not_equal(g_seen[k].line, g_seen[k + 1].line, "pair %zu: same id twice", k);
 	}
 }
 
@@ -480,26 +505,38 @@ static void burst_fire(k_timer *)
 }
 K_TIMER_DEFINE(g_burst_timer, burst_fire, nullptr);
 
-ZTEST(buttons, test_h_burst_is_counted_and_the_system_goes_on)
+ZTEST(buttons, test_h_burst_is_counted_and_a_dropped_release_is_resynced)
 {
 	reset_seen();
 	const std::uint32_t lost_before = event_queue().lost();
 	k_timer_start(&g_burst_timer, K_MSEC(1), K_NO_WAIT);
 	zassert_ok(k_sem_take(&g_script_done, K_SECONDS(5)));
-	k_sleep(K_MSEC(50));
+	k_sleep(K_MSEC(10));  // the queue drains; the resync work item (50 ms) has not run yet
 
 	const std::uint32_t lost = event_queue().lost() - lost_before;
 	// The queue holds `depth` events, plus the first one goes straight to the waiting app thread.
 	zassert_true(lost >= static_cast<std::uint32_t>(100 - CONFIG_XBIKE_EVENT_QUEUE_DEPTH - 1), "lost %u",
 		     lost);
-	zassert_equal(seen_count() + lost, 100u);
-	for (std::size_t k = 0; k < seen_count(); ++k) {
+	const std::size_t accepted = seen_count();
+	zassert_equal(accepted + lost, 100u);
+	for (std::size_t k = 0; k < accepted; ++k) {
 		zassert_equal(g_seen[k].line, kUp);
 		zassert_equal(g_seen[k].pressed, k % 2 == 0, "accepted edge %zu out of order", k);
 	}
+	// The burst ended on a release (the 100th edge) and that edge was dropped: the core was last
+	// told "pressed" (accepted is odd, the last accepted edge is a press) and no real edge follows.
+	zassert_true(g_seen[accepted - 1].pressed, "the last accepted edge should be a press");
 	zassert_equal(event_queue().used(), 0u);
 
-	// The burst ended on a release (i = 99). Still alive: a reed pulse and a press go through.
+	// Without any further edge the resync item posts the pin's current level: the release.
+	k_sleep(K_MSEC(200));
+	zassert_equal(seen_count(), accepted + 1, "no resync edge arrived");
+	zassert_equal(g_seen[accepted].line, kUp);
+	zassert_false(g_seen[accepted].pressed, "the resync must report the release");
+	k_sleep(K_MSEC(500));
+	zassert_equal(seen_count(), accepted + 1, "the resync repeated although the post succeeded");
+
+	// Still alive: a reed pulse and a press go through.
 	reset_seen();
 	const std::uint32_t lost_after = event_queue().lost();
 	g_len = 0;

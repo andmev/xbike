@@ -9,7 +9,7 @@
 // debounce (the core debounces). The queue never blocks; a full queue counts the loss (R9).
 //
 // ---- Low power: the pin uses SENSE + the PORT event, not a GPIOTE IN channel ----------------
-// The board overlay lists P0.02 in `sense-edge-mask` of &gpio0. For such a pin the nRF GPIO driver
+// The board overlay lists P0.02 in the one `sense-edge-mask` of &gpio0 (gpio sense mask block). For such a pin the nRF GPIO driver
 // does not allocate a GPIOTE channel for GPIO_INT_EDGE_BOTH (an IN channel keeps the GPIOTE block
 // running, about 17 uA in System ON, against about 2.4 uA with the PORT event). Edges are then
 // emulated with the level-sensitive SENSE detector (nrfx_gpiote.c, next_sense_cond_call_handler):
@@ -41,6 +41,7 @@
 #include <xbike/app_events.h>
 
 #include "../event_queue.h"
+#include "sense_mask.h"
 
 LOG_MODULE_DECLARE(xbike_app, CONFIG_XBIKE_LOG_LEVEL);
 
@@ -50,6 +51,7 @@ namespace {
 
 #define XBIKE_REED_NODE DT_NODELABEL(xbike_reed)
 static_assert(DT_NODE_HAS_STATUS(XBIKE_REED_NODE, okay), "devicetree node xbike_reed is missing");
+XBIKE_ASSERT_IN_SENSE_MASK(XBIKE_REED_NODE, gpios);
 
 const gpio_dt_spec kReedPin = GPIO_DT_SPEC_GET(XBIKE_REED_NODE, gpios);
 

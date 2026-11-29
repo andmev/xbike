@@ -1,12 +1,15 @@
 #pragma once
 // Adapter `buttons`: UP on D1 (P0.03) and DOWN on D2 (P0.28), to GND, internal pull-ups, PORT/SENSE
-// interrupt on both edges (docs/firmware-architecture.md 3.2, 3.3, 5.4). The real adapter is
-// package FW3.5; until then buttons_null.cpp stands in.
+// interrupt on both edges (docs/firmware-architecture.md 3.2, 3.3, 5.4). The adapter is
+// buttons_gpio.cpp (FW3.5).
 //
 // Posts (from the GPIO ISR: EventQueue::post_from_isr, K_NO_WAIT, never blocks):
 //   ButtonEdge{button, pressed} with now_ticks() taken first thing in the ISR; `pressed` is the
-//   logical state (pin LOW). No debounce here: the core debounces (3.4.1). Planned (U30): after an
-//   edge the pin's interrupt is masked for 5 ms, so a noisy button posts at most ~200 events/s.
+//   logical state (pin LOW). No debounce and no mask here: the core debounces (3.4.1). A chattering
+//   line (U30) posts every edge, up to ~1000 events/s at 1 kHz; the queue drops the overflow and
+//   counts it. A button edge whose post failed is re-posted (the pin's current level) from a work
+//   item about 50 ms later, repeatedly while posting keeps failing, so the core never keeps a
+//   stale level; the core ignores a level it already has.
 // Executes: no commands.
 // Boot order: main() reads initial_state() once, before init() enables the interrupts and before
 //   the Boot event, which carries it (a button held at power-up stays silent: U15, U16).

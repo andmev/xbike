@@ -6,15 +6,15 @@
 // GPIO_ACTIVE_LOW | GPIO_PULL_UP: the logical level is "pressed" (pin LOW).
 //
 // ISR: take now_ticks(), read the level of the pin, post ButtonEdge{id, pressed}. Nothing else:
-// no logging, no locks, no filtering. Debounce, chords and repeats live in the core (button.h).
+// no logging, no locks, no filtering (only a failed post arms the resync work item below). Debounce, chords and repeats live in the core (button.h).
 // A line that chatters at 1 kHz fills the event queue; the queue drops the overflow and counts it
 // in lost() (U30). The app thread drains at its own pace and reed events still get through
 // (tests/buttons). The 5 ms interrupt mask the architecture once planned is deliberately not
 // added here (FW3.5 brief: no software filtering in the adapter).
 //
 // ---- Low power: the same SENSE + PORT-event path as the reed ----------------------------------
-// The board overlay lists P0.03 and P0.28 in `sense-edge-mask` of &gpio0, next to the reed's
-// P0.02. A released button parks the line HIGH: SENSE is armed for LOW and the detector is idle.
+// The board overlay lists P0.03 and P0.28 in the one `sense-edge-mask` of &gpio0, next to the
+// reed's P0.02 (gpio sense mask block). A released button parks the line HIGH: SENSE is armed for LOW and the detector is idle.
 // A held button parks it LOW: SENSE is armed for HIGH. No GPIOTE IN channel, no extra current
 // while nothing happens (reed_gpio.cpp describes the mechanism). The handler is called for PORT
 // events and reads the level, never assuming alternation.
@@ -43,12 +43,14 @@
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/irq.h>
+#include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/atomic.h>
 
 #include <xbike/app_events.h>
 
 #include "../event_queue.h"
+#include "sense_mask.h"
 
 LOG_MODULE_DECLARE(xbike_app, CONFIG_XBIKE_LOG_LEVEL);
 
@@ -59,22 +61,8 @@ namespace {
 #define XBIKE_BUTTONS_NODE DT_NODELABEL(xbike_buttons)
 static_assert(DT_NODE_HAS_STATUS(XBIKE_BUTTONS_NODE, okay), "devicetree node xbike_buttons is missing");
 
-// The SENSE mask of the port is one property that the reed block and the buttons block of
-// boards/xiao_ble.overlay both set (the last assignment wins). The buttons block restates the
-// reed's bit, and this check fails the build if any of the three pins is missing from the final
-// mask. The emulated port of the simulator has no such property: nothing to check there.
-#define XBIKE_BUTTONS_PORT DT_GPIO_CTLR(XBIKE_BUTTONS_NODE, up_gpios)
-#if DT_NODE_HAS_PROP(XBIKE_BUTTONS_PORT, sense_edge_mask)
-#define XBIKE_SENSE_MASK DT_PROP(XBIKE_BUTTONS_PORT, sense_edge_mask)
-static_assert(XBIKE_SENSE_MASK & BIT(DT_GPIO_PIN(XBIKE_BUTTONS_NODE, up_gpios)),
-	      "the UP pin is not in sense-edge-mask of its port");
-static_assert(XBIKE_SENSE_MASK & BIT(DT_GPIO_PIN(XBIKE_BUTTONS_NODE, down_gpios)),
-	      "the DOWN pin is not in sense-edge-mask of its port");
-#if DT_NODE_HAS_STATUS(DT_NODELABEL(xbike_reed), okay)
-static_assert(XBIKE_SENSE_MASK & BIT(DT_GPIO_PIN(DT_NODELABEL(xbike_reed), gpios)),
-	      "the reed pin was dropped from sense-edge-mask: the buttons block must keep its bit");
-#endif
-#endif
+XBIKE_ASSERT_IN_SENSE_MASK(XBIKE_BUTTONS_NODE, up_gpios);
+XBIKE_ASSERT_IN_SENSE_MASK(XBIKE_BUTTONS_NODE, down_gpios);
 
 const gpio_dt_spec kPins[2] = {
 	GPIO_DT_SPEC_GET(XBIKE_BUTTONS_NODE, up_gpios),
@@ -88,6 +76,40 @@ EventQueue *g_events = nullptr;
 atomic_t g_reported[2];
 bool g_configured[2];
 
+// ---- Resync after a dropped edge ----------------------------------------------------------------
+// A full queue drops the edge (and counts it). If that was the release, the core would believe the
+// button held until the next real edge. So a failed post sets the button's resync flag and
+// schedules ONE delayable work item (k_work_schedule keeps an already pending one); about 50 ms
+// later it posts the pin's CURRENT level for every flagged button, and reschedules itself while
+// posting keeps failing. A redundant post is harmless: the core ignores a level it already has.
+constexpr int kResyncMs = 50;
+atomic_t g_resync[2];
+k_work_delayable g_resync_work;
+
+void resync_handler(k_work *)
+{
+	bool again = false;
+	for (int i = 0; i < 2; ++i) {
+		if (atomic_set(&g_resync[i], 0) == 0) {
+			continue;
+		}
+		// irq_lock: the ISR cannot slip a newer edge between the read and the post.
+		const unsigned int key = irq_lock();
+		const int level = gpio_pin_get_dt(&kPins[i]);
+		if (level >= 0) {
+			atomic_set(&g_reported[i], level);
+			if (!g_events->post(Event::of(now_ticks(), ButtonEdge{kIds[i], level > 0}))) {
+				atomic_set(&g_resync[i], 1);
+				again = true;
+			}
+		}
+		irq_unlock(key);
+	}
+	if (again) {
+		k_work_reschedule(&g_resync_work, K_MSEC(kResyncMs));
+	}
+}
+
 // ISR context, one instantiation per pin.
 template <int N>
 void on_edge(const device *, gpio_callback *, uint32_t)
@@ -98,7 +120,10 @@ void on_edge(const device *, gpio_callback *, uint32_t)
 		return;
 	}
 	atomic_set(&g_reported[N], level);
-	g_events->post_from_isr(Event::of(t, ButtonEdge{kIds[N], level > 0}));
+	if (!g_events->post_from_isr(Event::of(t, ButtonEdge{kIds[N], level > 0}))) {
+		atomic_set(&g_resync[N], 1);
+		k_work_schedule(&g_resync_work, K_MSEC(kResyncMs));
+	}
 }
 
 class GpioButtons final : public ButtonInput {
@@ -129,6 +154,7 @@ class GpioButtons final : public ButtonInput {
 	int init(EventQueue &events) override
 	{
 		g_events = &events;
+		k_work_init_delayable(&g_resync_work, resync_handler);
 		static const gpio_callback_handler_t kHandlers[2] = {on_edge<0>, on_edge<1>};
 		int result = 0;
 		for (int i = 0; i < 2; ++i) {

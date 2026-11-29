@@ -265,6 +265,7 @@ ISR timestamps, events to the queue. Same pattern as the reed adapter.
 - [ ] The generated devicetree shows pull-ups and the SENSE mask for both pins; release and debug builds pass the UF2
       check; the pin-safety check (P0.14) still passes.
 **Verification:** `firmware/scripts/test_zephyr.sh`, `firmware/scripts/build.sh ble_only release` · **Dependencies:** FW3.4 · **Size:** S
+> Deviation from U30: the adapter does not rate-limit; a chattering line is bounded by the event queue (overflow dropped and counted) and a work item re-posts the level after a dropped edge.
 
 #### FW3.6 🤖 Adapter: display
 **What:** SSD1306 over I2C (`i2c1`, D4/D5) through Zephyr's display driver: write the core's framebuffer, set
