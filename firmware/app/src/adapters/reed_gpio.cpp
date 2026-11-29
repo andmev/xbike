@@ -48,10 +48,14 @@
 //     time, keep the pull-up on, re-enable the edge interrupt (the driver arms SENSE for the
 //     opposite of the present level, i.e. LOW), then read once more: a closure that fell between
 //     the sample and arming SENSE would otherwise be missed, so it is posted too (a duplicate is
-//     harmless: the core's debounce ignores a second "closed" without an "open" between).
+//     harmless: the core's debounce ignores a second "closed" without an "open" between). If the
+//     re-arm fails (never seen) it is logged once and retried at every sample period until it works.
+//   * init: the same catch-up re-read after the first arming, so a change in that window is posted
+//     and a closure starts the park timer.
 //   Glitch-free: the pin is never an output. Every reconfiguration is GPIO_INPUT with or without
 //   GPIO_PULL_UP: DIR stays input, only PULL changes. System OFF (power_hw::system_off) clears SENSE
-//   on every pin by itself; this adapter does not take part.
+//   on every pin and disconnects this pin (power_hw::reed_pin_off: no pull, no input buffer), since
+//   the GPIO configuration survives System OFF and the pull-up would drain a flat cell.
 //   Policy calls and pin changes run under irq_lock(): the GPIO ISR and the timer expiry are both
 //   interrupts and must not interleave. In Parked the ISR drops whatever reaches it (a PORT event
 //   latched just before the interrupt was disabled; in the simulator gpio_emul also calls the
@@ -73,6 +77,14 @@
 LOG_MODULE_DECLARE(xbike_app, CONFIG_XBIKE_LOG_LEVEL);
 
 namespace xbike::app {
+
+#if defined(CONFIG_ZTEST)
+// Test seam (reed.h): empty unless a simulator test defines its own.
+__weak void reed_test_before_rearm() {}
+#define XBIKE_REED_TEST_BEFORE_REARM() reed_test_before_rearm()
+#else
+#define XBIKE_REED_TEST_BEFORE_REARM() do { } while (false)
+#endif
 
 namespace {
 
@@ -129,10 +141,48 @@ void on_edge(const device *, gpio_callback *, uint32_t)
 	}
 }
 
+// The edge interrupt is back on (Normal) after a failed re-arm: set when leaving Parked could not
+// re-enable it, cleared by the retry at the next timer. ISR context only, under irq_lock().
+bool g_rearm_pending = false;
+
+// Under irq_lock(). Re-enables the edge interrupt after Parked, then reads the line once more: a
+// closure between the open sample and arming SENSE (the driver arms it for the opposite of the
+// level it finds, so a line already LOW gives no event) would otherwise be missed. Returns the
+// next timer: the policy's (from `next`, or after the catch-up closing), or a retry in one sample
+// period when the re-arm failed.
+std::uint64_t rearm_edges(std::uint64_t next, std::uint64_t now)
+{
+	XBIKE_REED_TEST_BEFORE_REARM();
+	const int err = gpio_pin_interrupt_configure_dt(&kReedPin, GPIO_INT_EDGE_BOTH);
+	if (err != 0) {
+		// Never seen on this hardware. The pull-up is on, so the line itself is right; edges
+		// are missed until a retry succeeds. Logged once per failure run, not per retry.
+		if (!g_rearm_pending) {
+			LOG_ERR("reed: re-arming the edge interrupt failed (%d), retrying every %u ms", err,
+				static_cast<unsigned>(kReedSamplePeriodTicks * 1000U / kTicksPerSecond));
+		}
+		g_rearm_pending = true;
+		return add_sat(now, kReedSamplePeriodTicks);
+	}
+	g_rearm_pending = false;
+	if (gpio_pin_get_dt(&kReedPin) > 0) {
+		const std::uint64_t t2 = now_ticks();
+		next = g_policy.on_edge(true, t2).next_timer;
+		g_events->post_from_isr(Event::of(t2, ReedEdge{true}));
+	}
+	return next;
+}
+
 // ISR context (k_timer expiry). Armed only with CONFIG_XBIKE_REED_PULLUP=y.
 void on_pull_timer(k_timer *)
 {
 	const unsigned int key = irq_lock();
+	if (g_rearm_pending) {
+		// Normal, pull-up on, interrupt still off: only the retry (the policy is not involved).
+		arm_pull_timer(rearm_edges(kNoDeadline, now_ticks()));
+		irq_unlock(key);
+		return;
+	}
 	const bool was_parked = g_policy.mode() == ReedPullMode::Parked;
 	if (was_parked) {
 		set_pull_up(true);
@@ -153,12 +203,7 @@ void on_pull_timer(k_timer *)
 		if (d.report_open) {
 			g_events->post_from_isr(Event::of(t, ReedEdge{false}));
 		}
-		(void)gpio_pin_interrupt_configure_dt(&kReedPin, GPIO_INT_EDGE_BOTH);
-		if (gpio_pin_get_dt(&kReedPin) > 0) {
-			const std::uint64_t t2 = now_ticks();
-			next = g_policy.on_edge(true, t2).next_timer;
-			g_events->post_from_isr(Event::of(t2, ReedEdge{true}));
-		}
+		next = rearm_edges(next, t);
 	}
 	arm_pull_timer(next);
 	irq_unlock(key);
@@ -185,16 +230,34 @@ class GpioReed final : public Reed {
 			LOG_ERR("reed: add callback failed (%d)", err);
 			return err;
 		}
+		bool closed_at_start = false;
 		if constexpr (kDevicePullup) {
 			const unsigned int key = irq_lock();
-			const bool closed = gpio_pin_get_dt(&kReedPin) > 0;
-			arm_pull_timer(g_policy.start(closed, now_ticks()).next_timer);
+			closed_at_start = gpio_pin_get_dt(&kReedPin) > 0;
+			arm_pull_timer(g_policy.start(closed_at_start, now_ticks()).next_timer);
 			irq_unlock(key);
 		}
 		err = gpio_pin_interrupt_configure_dt(&kReedPin, GPIO_INT_EDGE_BOTH);
 		if (err != 0) {
 			LOG_ERR("reed: interrupt configure failed (%d)", err);
 			return err;
+		}
+		if constexpr (kDevicePullup) {
+			// A change between the read above and arming SENSE gives no interrupt (SENSE is
+			// armed for the opposite of the level the driver finds). Read again; if it differs,
+			// tell the policy (so a closure starts the park timer) and the core. A duplicate,
+			// when the ISR did see it, is harmless (the debounce ignores a second "closed"; a
+			// second closing only restarts the park clock later).
+			// Not covered by the simulator: gpio_emul offers no hook inside init without
+			// disturbing the suite's first test, which counts from the first pulse.
+			const unsigned int key = irq_lock();
+			const bool closed = gpio_pin_get_dt(&kReedPin) > 0;
+			if (closed != closed_at_start) {
+				const std::uint64_t t = now_ticks();
+				arm_pull_timer(g_policy.on_edge(closed, t).next_timer);
+				(void)g_events->post(Event::of(t, ReedEdge{closed}));
+			}
+			irq_unlock(key);
 		}
 		LOG_INF("reed: pin %u, both edges, pull-up %s", kReedPin.pin,
 			kDevicePullup ? "on, off while parked" : "off");

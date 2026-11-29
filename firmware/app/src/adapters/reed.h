@@ -27,4 +27,11 @@ class Reed {
 // The implementation linked into this build (null stub until FW2.2).
 Reed &reed_adapter();
 
+#if defined(CONFIG_ZTEST)
+// Test seam, simulator builds only: reed_gpio.cpp calls it (ISR context, under irq_lock) after a
+// parked line read open and right before the edge interrupt is re-enabled, i.e. inside the window
+// the catch-up re-read covers. Weak and empty unless a test defines it (tests/reed).
+void reed_test_before_rearm();
+#endif
+
 } // namespace xbike::app

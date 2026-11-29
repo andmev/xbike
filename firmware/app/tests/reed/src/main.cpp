@@ -487,3 +487,68 @@ ZTEST(reed, test_f_parked_magnet_is_left_within_a_second_and_counts_resume)
 	zassert_equal(pull_up_on(), kDevicePullup);
 	zassert_true(edge_interrupt_on());
 }
+
+namespace {
+
+// test_g: the reed closes in the window between a parked open sample and the re-arming of the
+// edge interrupt (reached through the adapter's test seam, reed.h).
+volatile bool g_close_before_rearm = false;
+Stamp g_hook_stamp;
+
+} // namespace
+
+namespace xbike::app {
+void reed_test_before_rearm()
+{
+	if (!g_close_before_rearm) {
+		return;
+	}
+	g_close_before_rearm = false;
+	g_hook_stamp.before = now_ticks();
+	drive(kLow);  // the edge interrupt is still off: gpio_emul records no edge, like SENSE
+	g_hook_stamp.after = now_ticks();
+}
+} // namespace xbike::app
+
+// R15: the magnet leaves the reed and the next turn closes it again inside the window between the
+// open sample and re-arming the edge interrupt (on the nRF, SENSE is then armed for HIGH on a line
+// already LOW: no interrupt). The adapter's re-read after arming posts the closing: the events are
+// open, closed, and the closure counts as exactly one revolution.
+ZTEST(reed, test_g_closure_while_the_interrupt_is_re_armed_is_counted_once)
+{
+	if (!kDevicePullup) {
+		ztest_test_skip();
+	}
+	reset_seen();
+	const std::uint32_t accepted_before = g_core.accepted_pulses();
+	g_len = 0;
+	g_script[g_len++] = Step{ms(10), kLow};
+	run_script();
+	k_sleep(K_SECONDS(7));
+	zassert_false(pull_up_on(), "parked");
+	zassert_equal(seen_count(), 1u);
+	zassert_equal(g_core.accepted_pulses() - accepted_before, 1u);
+
+	g_close_before_rearm = true;
+	g_len = 0;
+	g_script[g_len++] = Step{ms(10), kHigh};  // released; the next sample reads open
+	run_script();
+	k_sleep(K_MSEC(1100));
+	zassert_false(g_close_before_rearm, "the seam did not run");
+	zassert_equal(seen_count(), 3u, "events: %zu", seen_count());
+	zassert_false(g_seen[1].closed, "the opening");
+	zassert_true(g_seen[2].closed, "the catch-up closing");
+	zassert_true(g_seen[2].ticks >= g_hook_stamp.after, "closing stamped before the re-read");
+	zassert_true(g_seen[2].ticks >= g_seen[1].ticks);
+	zassert_equal(g_core.accepted_pulses() - accepted_before, 2u, "exactly one more revolution");
+	zassert_true(edge_interrupt_on());
+	zassert_true(pull_up_on());
+
+	// The line opens again through the re-armed interrupt.
+	g_len = 0;
+	g_script[g_len++] = Step{ms(100), kHigh};
+	run_script();
+	zassert_equal(seen_count(), 4u);
+	zassert_false(g_seen[3].closed);
+	zassert_equal(g_core.accepted_pulses() - accepted_before, 2u);
+}
