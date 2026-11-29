@@ -15,6 +15,10 @@ add_executable(xbike_app_host_tests
   main.cpp
   test_ble_address.cpp
   test_ble_logic.cpp
+  test_conn_params.cpp
+  test_adv_data.cpp
+  test_serial_number.cpp
+  test_battery_status.cpp
   test_diagnostics.cpp
   test_usb_touch_logic.cpp
   test_pulse_probe_math.cpp
@@ -44,6 +48,9 @@ add_test(NAME app_host COMMAND xbike_app_host_tests)
 # The files under test must stay Zephyr-free.
 add_test(NAME no_zephyr_includes COMMAND sh -c
   "! grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/pulse_probe_replay.h${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h ${APP_SRC}/adapters/reed/pullup_policy.h ${APP_SRC}/adapters/reed/pullup_policy.cpp")
+# The Apple-guideline checks and the Device Information / Battery Level Status values (R7) likewise.
+add_test(NAME ble_r7_no_zephyr_includes COMMAND sh -c
+  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/conn_params.h ${APP_SRC}/adapters/ble/adv_data.h ${APP_SRC}/adapters/ble/serial_number.h ${APP_SRC}/adapters/ble/battery_status.h")
 # The display adapter's pure parts (FW3.6) likewise.
 add_test(NAME display_no_zephyr_includes COMMAND sh -c
   "! grep -nE '<zephyr/' ${APP_SRC}/adapters/display/frame_convert.h ${APP_SRC}/adapters/display/display_device.h ${APP_SRC}/adapters/display/display_stats.h")
