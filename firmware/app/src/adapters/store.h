@@ -18,7 +18,7 @@
 namespace xbike::app {
 
 // StoredState::flags: what load() found. Informational, never an error for the boot (S4): the caller
-// logs it (and journals it once the core has a record type for it).
+// logs it (and the core journals it as SettingsProblem for it).
 enum StoreFlags : std::uint8_t {
 	kStoreCorrupt = 1u << 0,         // a value failed its length, CRC or range check: defaults used for it
 	kStoreSchemaMismatch = 1u << 1,  // another schema version: every xbike value ignored (S6)
