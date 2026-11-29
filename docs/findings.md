@@ -307,6 +307,19 @@ device only listened on `O` and `E` (probe listen mode, radio silent).
 - Next step if the grip pulse is pursued: put the console's LCD glass back so its pulse reading can be compared with a
   simultaneous recording of `O` — that comparison is the missing key to the encoding.
 
+### What the pulse board looks like (photos, 2026-11-29)
+
+- Silkscreen: `SH601-M1`, revision `V2.2`, and a number `2552` (probably a date code, week 52 of 2025).
+- The chip is a **black epoxy blob (chip-on-board)**, so it has no marking and cannot be identified. No crystal is
+  visible, which fits the board's 100 ms pulse train drifting with the supply voltage (an RC clock).
+- Grip connector `CN2`: `R C C L`, i.e. right, two common, left. This is the usual four-electrode layout: one sensing
+  and one common plate per hand, with the commons tied together.
+- Output connector `CN1`: `+ E O −`. A resistor marked `205` (2 MΩ) sits next to `E` and `O`.
+- Two footprints for electrolytic capacitors, `C10S` and `C11S`, are left empty.
+- A web search (`reports/` in the session, not committed) found no datasheet or listing for `SH601`. A Chinese module
+  with the same `V E O G` pins (enable active high, output normally low) exists, and every documented grip board
+  sends one pulse per heartbeat, unlike the fixed 10 Hz train recorded here. Grip heart rate stays parked.
+
 ## Firmware with display and button support on the board, nothing soldered yet (2026-11-29, evening)
 
 Bench build from develop 781c888 (core UI, buttons adapter, display adapter, pulse probe), flashed from the Mac
