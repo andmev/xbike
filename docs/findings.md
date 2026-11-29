@@ -226,3 +226,18 @@ Consequences of one pulse per revolution:
   estimate only for long coasts at levels 1–8, and a coarse "heavy" result at levels 14–16. Levels 9–13 cannot
   be checked this way, so for those the level the rider sets in Apple Home is trusted (with the plausibility cap
   on sustained power as the only safeguard).
+
+## Design decision: display and buttons instead of Apple Home (2026-11-29)
+
+The resistance level (1–16) is now entered **on the device with two buttons and shown on a 0.96" OLED display**,
+instead of through Apple Home. Reasons (`tasks/plan.md`, section 1):
+
+- Apple Home needs Matter over Thread on the same chip as Bluetooth. That was the riskiest part of the project:
+  it was unknown whether it fits in flash and RAM, whether it coexists with a Bluetooth connection to the Watch,
+  and it costs the most battery while idle.
+- A display and two buttons are simple, need no hub and no pairing, work anywhere, and show the rider what the
+  device believes the level is, which also helps against a forgotten or wrong level.
+- Radio becomes Bluetooth only, and power can be sent on the Watch in the one product build.
+
+The result of the Apple Home experiment above (a Matter Thermostat with limits 1–16 works well in Home and with
+Siri) stays valid for the optional, parked Apple Home track.

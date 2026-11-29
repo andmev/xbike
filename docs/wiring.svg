@@ -1,90 +1,224 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 620" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="14">
-  <rect width="960" height="620" fill="#ffffff"/>
-  <text x="24" y="34" font-size="20" font-weight="600" fill="#1d1d1f">Xbike bridge: what to solder where</text>
-  <text x="24" y="56" fill="#6e6e73">Board seen from above, USB-C at the top. The battery is on the back of the board.</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1500 1190" width="1500" height="1190" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="15">
+  <title>Xbike wiring: XIAO nRF52840, OLED display, two buttons, reed branch, battery</title>
+  <desc>Board seen from above with USB-C at the top. Display, two tactile buttons on diagonal legs, reed branch through 1 kOhm, common ground bus, battery on the back pads.</desc>
+  <rect width="1500" height="1190" fill="#ffffff"/>
+  <text x="30" y="36" font-size="26" font-weight="700" fill="#111111">Xbike: what to solder where</text>
+  <text x="30" y="60" font-size="15" fill="#333333">Board seen from above, USB-C at the top. Letters A2, A3, A4, B, C are the steps of docs/build-guide.md. Solder with USB and battery unplugged.</text>
 
-  <!-- console -->
-  <rect x="24" y="110" width="150" height="70" rx="10" fill="#f2f2f7" stroke="#8e8e93"/>
-  <text x="99" y="140" text-anchor="middle" font-weight="600">Bike console</text>
-  <text x="99" y="160" text-anchor="middle" fill="#6e6e73" font-size="12">2×AAA, own pull-up</text>
+  <!-- ===== Y adapter (B) ===== -->
+  <text x="30" y="88" font-size="17" font-weight="700" fill="#111111">B  Y adapter at the bike plug (reed branch)</text>
+  <rect x="30" y="98" width="330" height="250" rx="12" fill="#fff4e5" stroke="#ff9500" stroke-width="2"/>
+  <rect x="45" y="125" width="90" height="130" rx="6" fill="#f2f2f7" stroke="#6e6e73" stroke-width="2"/>
+  <rect x="255" y="125" width="90" height="130" rx="6" fill="#f2f2f7" stroke="#6e6e73" stroke-width="2"/>
+  <text x="90" y="278" text-anchor="middle" font-size="13" fill="#111111">console half</text>
+  <text x="90" y="294" text-anchor="middle" font-size="13" fill="#111111">of the red plug</text>
+  <text x="300" y="278" text-anchor="middle" font-size="13" fill="#111111">reed-switch half</text>
+  <text x="300" y="294" text-anchor="middle" font-size="13" fill="#111111">of the red plug</text>
+  <!-- jumpers -->
+  <line x1="135" y1="170" x2="255" y2="170" stroke="#c0392b" stroke-width="5"/>
+  <line x1="135" y1="215" x2="255" y2="215" stroke="#111111" stroke-width="5"/>
+  <circle cx="135" cy="170" r="7" fill="#c0392b" stroke="#111111"/>
+  <circle cx="255" cy="170" r="7" fill="#c0392b" stroke="#111111"/>
+  <circle cx="135" cy="215" r="7" fill="#111111" stroke="#111111"/>
+  <circle cx="255" cy="215" r="7" fill="#111111" stroke="#111111"/>
+  <text x="214" y="190" font-size="12" fill="#c0392b">red</text>
+  <text x="206" y="237" font-size="12" fill="#111111">black</text>
+  <text x="48" y="150" font-size="12" font-weight="700" fill="#c0392b">SIGNAL pin</text>
+  <text x="48" y="238" font-size="12" font-weight="700" fill="#111111">GND pin</text>
+  <text x="48" y="252" font-size="12" fill="#111111">(marked)</text>
+  <!-- branches -->
+  <circle cx="195" cy="170" r="6" fill="#b38600" stroke="#111111"/>
+  <circle cx="195" cy="215" r="6" fill="#111111"/>
+  <path d="M195 170 V112 H385 V240 H468" fill="none" stroke="#b38600" stroke-width="4"/>
+  <text x="395" y="140" font-size="13" font-weight="700" fill="#7a5c00">SIGNAL branch</text><text x="395" y="156" font-size="12" fill="#7a5c00">(soldered mid-jumper)</text>
+  <path d="M195 215 V376" fill="none" stroke="#111111" stroke-width="4"/>
+  <rect x="150" y="376" width="90" height="24" rx="5" fill="#111111"/>
+  <text x="195" y="393" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">GND bus</text>
+  <text x="205" y="330" font-size="12" fill="#111111">GND branch (black)</text>
+  <!-- resistor -->
+  <path d="M468 240 H600" fill="none" stroke="#b38600" stroke-width="4"/>
+  <rect x="468" y="226" width="64" height="28" rx="5" fill="#e8d2a6" stroke="#8b5a2b" stroke-width="2"/>
+  <rect x="482" y="226" width="6" height="28" fill="#8b4513"/><rect x="494" y="226" width="6" height="28" fill="#111111"/><rect x="506" y="226" width="6" height="28" fill="#c0392b"/>
+  <text x="500" y="217" text-anchor="middle" font-size="14" font-weight="700" fill="#111111">1 kΩ</text>
+  <text x="500" y="274" text-anchor="middle" font-size="12" fill="#7a5c00">D0 SIGNAL</text>
 
-  <!-- reed -->
-  <rect x="24" y="250" width="150" height="70" rx="10" fill="#f2f2f7" stroke="#8e8e93"/>
-  <text x="99" y="280" text-anchor="middle" font-weight="600">Reed switch</text>
-  <text x="99" y="300" text-anchor="middle" fill="#6e6e73" font-size="12">near the flywheel</text>
+  <!-- ===== buttons (A3) ===== -->
+  <text x="30" y="428" font-size="17" font-weight="700" fill="#111111">A3  Two buttons</text>
+  <!-- UP -->
+  <text x="400" y="394" text-anchor="middle" font-size="15" font-weight="700" fill="#111111">Button UP  "+"</text>
+  <rect x="362" y="402" width="76" height="76" rx="8" fill="#e5e5ea" stroke="#111111" stroke-width="2"/>
+  <circle cx="400" cy="440" r="20" fill="#c7c7cc" stroke="#111111" stroke-width="2"/>
+  <line x1="338" y1="422" x2="362" y2="422" stroke="#a0a0a5" stroke-width="5"/><circle cx="338" cy="422" r="6" fill="#d0d0d4" stroke="#8e8e93"/>
+  <line x1="338" y1="458" x2="362" y2="458" stroke="#111111" stroke-width="5"/><circle cx="338" cy="458" r="7" fill="#e0b400" stroke="#111111" stroke-width="2"/>
+  <line x1="438" y1="422" x2="462" y2="422" stroke="#111111" stroke-width="5"/><circle cx="462" cy="422" r="7" fill="#e0b400" stroke="#111111" stroke-width="2"/>
+  <line x1="438" y1="458" x2="462" y2="458" stroke="#a0a0a5" stroke-width="5"/><circle cx="462" cy="458" r="6" fill="#d0d0d4" stroke="#8e8e93"/>
+  <path d="M600 295 H495 V422 H462" fill="none" stroke="#7b3fe4" stroke-width="4"/>
+  <text x="400" y="498" text-anchor="middle" font-size="12" fill="#333333">use the two DIAGONAL legs (yellow)</text>
+  <text x="400" y="513" text-anchor="middle" font-size="12" fill="#555555">grey legs: leave free</text>
+  <path d="M338 458 H205 V484" fill="none" stroke="#111111" stroke-width="4"/>
+  <rect x="160" y="484" width="90" height="24" rx="5" fill="#111111"/>
+  <text x="205" y="501" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">GND bus</text>
+  <!-- DOWN -->
+  <text x="400" y="554" text-anchor="middle" font-size="15" font-weight="700" fill="#111111">Button DOWN  "−"</text>
+  <rect x="362" y="562" width="76" height="76" rx="8" fill="#e5e5ea" stroke="#111111" stroke-width="2"/>
+  <circle cx="400" cy="600" r="20" fill="#c7c7cc" stroke="#111111" stroke-width="2"/>
+  <line x1="338" y1="582" x2="362" y2="582" stroke="#a0a0a5" stroke-width="5"/><circle cx="338" cy="582" r="6" fill="#d0d0d4" stroke="#8e8e93"/>
+  <line x1="338" y1="618" x2="362" y2="618" stroke="#111111" stroke-width="5"/><circle cx="338" cy="618" r="7" fill="#e0b400" stroke="#111111" stroke-width="2"/>
+  <line x1="438" y1="582" x2="462" y2="582" stroke="#111111" stroke-width="5"/><circle cx="462" cy="582" r="7" fill="#e0b400" stroke="#111111" stroke-width="2"/>
+  <line x1="438" y1="618" x2="462" y2="618" stroke="#a0a0a5" stroke-width="5"/><circle cx="462" cy="618" r="6" fill="#d0d0d4" stroke="#8e8e93"/>
+  <path d="M600 350 H525 V582 H462" fill="none" stroke="#e8590c" stroke-width="4"/>
+  <path d="M338 618 H205 V650" fill="none" stroke="#111111" stroke-width="4"/>
+  <rect x="160" y="650" width="90" height="24" rx="5" fill="#111111"/>
+  <text x="205" y="667" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">GND bus</text>
+  <text x="400" y="662" text-anchor="middle" font-size="12" fill="#333333">legs on one side are joined inside;</text>
+  <text x="400" y="677" text-anchor="middle" font-size="12" fill="#333333">pressing joins the two sides</text>
 
-  <!-- Y adapter -->
-  <rect x="230" y="160" width="180" height="110" rx="12" fill="#fff4e5" stroke="#ff9500" stroke-width="2"/>
-  <text x="320" y="186" text-anchor="middle" font-weight="600">Y-adapter</text>
-  <text x="320" y="206" text-anchor="middle" font-size="12" fill="#6e6e73">2 jumper wires, M-F</text>
-  <text x="320" y="224" text-anchor="middle" font-size="12" fill="#6e6e73">3 GND wires together</text>
-  <text x="320" y="242" text-anchor="middle" font-size="12" fill="#6e6e73">3 SIGNAL wires together</text>
-  <path d="M174 145 H200 V190 H230" fill="none" stroke="#ff3b30" stroke-width="3"/>
-  <text x="180" y="132" font-size="12" fill="#6e6e73">bike plug</text>
-  <path d="M174 285 H200 V240 H230" fill="none" stroke="#ff3b30" stroke-width="3"/>
-
-  <!-- branch wires -->
-  <path d="M410 200 H440 V171 H575" fill="none" stroke="#c7a600" stroke-width="3"/>
-  <text x="420" y="152" font-size="12" fill="#8a6d00">SIGNAL (white/yellow)</text>
-  <rect x="470" y="160" width="60" height="22" rx="4" fill="#d2b48c" stroke="#8b5a2b"/>
-  <text x="500" y="176" text-anchor="middle" font-size="12">1 kΩ</text>
-  <path d="M410 240 H545 V425 H800 V206 H777" fill="none" stroke="#1d1d1f" stroke-width="3"/>
-  <text x="420" y="262" font-size="12">GND (black)</text>
-
-  <!-- XIAO board -->
-  <rect x="575" y="110" width="210" height="300" rx="16" fill="#1f6f3f" stroke="#0b3d20" stroke-width="2"/>
-  <rect x="645" y="90" width="70" height="34" rx="8" fill="#c7c7cc" stroke="#8e8e93"/>
-  <text x="680" y="112" text-anchor="middle" font-size="12">USB-C</text>
-  <text x="680" y="250" text-anchor="middle" fill="#ffffff" font-weight="600">XIAO</text>
-  <text x="680" y="270" text-anchor="middle" fill="#ffffff" font-weight="600">nRF52840</text>
-  <!-- left pins -->
-  <g fill="#ffd60a" stroke="#8a6d00">
-    <circle cx="590" cy="171" r="7"/><circle cx="590" cy="206" r="7"/><circle cx="590" cy="241" r="7"/>
-    <circle cx="590" cy="276" r="7"/><circle cx="590" cy="311" r="7"/><circle cx="590" cy="346" r="7"/><circle cx="590" cy="381" r="7"/>
-    <circle cx="770" cy="171" r="7"/><circle cx="770" cy="206" r="7"/><circle cx="770" cy="241" r="7"/>
-    <circle cx="770" cy="276" r="7"/><circle cx="770" cy="311" r="7"/><circle cx="770" cy="346" r="7"/><circle cx="770" cy="381" r="7"/>
+  <!-- ===== board ===== -->
+  <rect x="680" y="130" width="80" height="42" rx="8" fill="#c7c7cc" stroke="#6e6e73" stroke-width="2"/>
+  <text x="720" y="156" text-anchor="middle" font-size="14" font-weight="700" fill="#111111">USB-C</text>
+  <rect x="600" y="170" width="240" height="440" rx="14" fill="#1f6f3f" stroke="#0b3d20" stroke-width="3"/>
+  <text x="720" y="305" text-anchor="middle" font-size="16" font-weight="700" fill="#ffffff">XIAO</text>
+  <text x="720" y="326" text-anchor="middle" font-size="14" font-weight="700" fill="#ffffff">nRF52840</text>
+  <text x="720" y="603" text-anchor="middle" font-size="12" fill="#cfe8d8">top side (the battery pads are on the back)</text>
+  <!-- left pads -->
+  <g font-size="16" font-weight="700">
+    <rect x="593" y="233" width="14" height="14" fill="#f5c542" stroke="#111111"/><text x="622" y="246" fill="#ffffff">D0</text>
+    <rect x="593" y="288" width="14" height="14" fill="#f5c542" stroke="#111111"/><text x="622" y="301" fill="#ffffff">D1</text>
+    <rect x="593" y="343" width="14" height="14" fill="#f5c542" stroke="#111111"/><text x="622" y="356" fill="#ffffff">D2</text>
+    <rect x="593" y="398" width="14" height="14" fill="#c9c9ce" stroke="#555555"/><text x="622" y="411" fill="#ffffff">D3</text><text x="652" y="411" font-size="12" font-weight="400" fill="#ffffff">reserved</text>
+    <rect x="593" y="453" width="14" height="14" fill="#f5c542" stroke="#111111"/><text x="622" y="466" fill="#ffffff">D4</text>
+    <rect x="593" y="508" width="14" height="14" fill="#f5c542" stroke="#111111"/><text x="622" y="521" fill="#ffffff">D5</text>
+    <rect x="593" y="563" width="14" height="14" fill="#c9c9ce" stroke="#555555"/><text x="622" y="576" fill="#a9cdb6">D6</text>
   </g>
-  <g fill="#ffffff" font-size="12">
-    <text x="604" y="175" font-weight="700">D0</text><text x="604" y="210">D1</text><text x="604" y="245">D2</text>
-    <text x="604" y="280">D3</text><text x="604" y="315">D4</text><text x="604" y="350">D5</text><text x="604" y="385">D6</text>
-    <text x="756" y="175" text-anchor="end">5V</text><text x="756" y="210" text-anchor="end" font-weight="700">GND</text>
-    <text x="756" y="245" text-anchor="end">3V3</text><text x="756" y="280" text-anchor="end">D10</text>
-    <text x="756" y="315" text-anchor="end">D9</text><text x="756" y="350" text-anchor="end">D8</text><text x="756" y="385" text-anchor="end">D7</text>
+  <!-- right pads -->
+  <g font-size="16" font-weight="700" text-anchor="end">
+    <rect x="833" y="233" width="14" height="14" fill="#ff6b6b" stroke="#7a0000" stroke-width="2"/><text x="818" y="246" fill="#ffffff">5V</text>
+    <rect x="833" y="288" width="14" height="14" fill="#f5c542" stroke="#111111"/><text x="818" y="301" fill="#ffffff">GND</text>
+    <rect x="833" y="343" width="14" height="14" fill="#f5c542" stroke="#111111"/><text x="818" y="356" fill="#ffffff">3V3</text>
+    <rect x="833" y="398" width="14" height="14" fill="#c9c9ce" stroke="#555555"/><text x="818" y="411" fill="#a9cdb6">D10</text>
+    <rect x="833" y="453" width="14" height="14" fill="#c9c9ce" stroke="#555555"/><text x="818" y="466" fill="#a9cdb6">D9</text>
+    <rect x="833" y="508" width="14" height="14" fill="#c9c9ce" stroke="#555555"/><text x="818" y="521" fill="#a9cdb6">D8</text>
+    <rect x="833" y="563" width="14" height="14" fill="#c9c9ce" stroke="#555555"/><text x="818" y="576" fill="#a9cdb6">D7</text>
   </g>
-  <!-- GND wire into right GND pin: go around top -->
+  <text x="866" y="226" font-size="13" font-weight="700" fill="#b00020">5V: leave EMPTY</text>
+  <text x="866" y="243" font-size="12" fill="#b00020">(nothing here)</text>
 
-  <!-- optional 1M -->
-  <path d="M590 171 V140 H820 V241 H777" fill="none" stroke="#007aff" stroke-width="2" stroke-dasharray="6 4"/>
-  <rect x="795" y="128" width="60" height="22" rx="4" fill="#d2b48c" stroke="#8b5a2b"/>
-  <text x="825" y="144" text-anchor="middle" font-size="12">1 MΩ</text>
-  <text x="830" y="182" font-size="12" fill="#007aff">only</text>
-  <text x="830" y="198" font-size="12" fill="#007aff">Variant B</text>
-  <text x="830" y="214" font-size="12" fill="#007aff">D0 ↔ 3V3</text>
+  <!-- board GND tag -->
+  <path d="M840 295 H890" fill="none" stroke="#111111" stroke-width="4"/>
+  <rect x="890" y="283" width="90" height="24" rx="5" fill="#111111"/>
+  <text x="935" y="300" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">GND bus</text>
+  <text x="890" y="322" font-size="12" fill="#111111">bus starts here</text>
 
-  <!-- back side battery -->
-  <rect x="575" y="440" width="210" height="140" rx="16" fill="#1f6f3f" stroke="#0b3d20" stroke-width="2" opacity="0.85"/>
-  <text x="680" y="462" text-anchor="middle" fill="#ffffff" font-size="12">BACK of the board</text>
-  <rect x="630" y="490" width="34" height="22" rx="3" fill="#ffd60a" stroke="#8a6d00"/>
-  <text x="647" y="530" text-anchor="middle" fill="#ffffff" font-weight="700">BAT+</text>
-  <rect x="696" y="490" width="34" height="22" rx="3" fill="#ffd60a" stroke="#8a6d00"/>
-  <text x="713" y="530" text-anchor="middle" fill="#ffffff" font-weight="700">BAT−</text>
+  <!-- ===== display (A2) ===== -->
+  <text x="1010" y="340" font-size="17" font-weight="700" fill="#111111">A2  Display, seen from the front</text>
+  <!-- 3V3 wire -->
+  <path d="M840 350 H1055 V405" fill="none" stroke="#d70015" stroke-width="4"/>
+  <text x="860" y="344" font-size="13" font-weight="700" fill="#d70015">3V3 → VCC</text>
+  <!-- display GND -->
+  <path d="M995 405 V385 H975" fill="none" stroke="#111111" stroke-width="4"/>
+  <rect x="885" y="373" width="90" height="24" rx="5" fill="#111111"/>
+  <text x="930" y="390" text-anchor="middle" font-size="13" font-weight="700" fill="#ffffff">GND bus</text>
+  <!-- module -->
+  <rect x="950" y="430" width="260" height="175" rx="8" fill="#2b5db8" stroke="#10306b" stroke-width="3"/>
+  <rect x="975" y="475" width="210" height="112" fill="#0b0b0b" stroke="#888888"/>
+  <text x="1080" y="525" text-anchor="middle" font-size="14" fill="#9fe0ff">0.96" OLED 128×64</text>
+  <text x="1080" y="545" text-anchor="middle" font-size="12" fill="#9fe0ff">SSD1306, I2C 0x3C</text>
+  <text x="1080" y="563" text-anchor="middle" font-size="12" fill="#9fe0ff">(silk-screened 0x78)</text>
+  <g font-size="14" font-weight="700" text-anchor="middle" fill="#ffffff">
+    <text x="995" y="462">GND</text><text x="1055" y="462">VCC</text><text x="1115" y="462">SCL</text><text x="1175" y="462">SDA</text>
+  </g>
+  <g stroke="#111111" stroke-width="2">
+    <rect x="990" y="405" width="10" height="25" fill="#e0b400"/><rect x="1050" y="405" width="10" height="25" fill="#e0b400"/>
+    <rect x="1110" y="405" width="10" height="25" fill="#e0b400"/><rect x="1170" y="405" width="10" height="25" fill="#e0b400"/>
+  </g>
+  <text x="1080" y="624" text-anchor="middle" font-size="12" fill="#333333">The module has its own regulator and</text><text x="1080" y="639" text-anchor="middle" font-size="12" fill="#333333">pull-ups: add nothing.</text>
+  <!-- SCL (green) and SDA (blue) -->
+  <path d="M600 515 H578 V700 H1280 V375 H1115 V405" fill="none" stroke="#1a7f37" stroke-width="4"/>
+  <path d="M600 460 H555 V670 H570 a8 8 0 0 1 16 0 H1245 V390 H1175 V405" fill="none" stroke="#0a58ca" stroke-width="4"/>
+  <text x="640" y="662" font-size="14" font-weight="700" fill="#0a58ca">SDA: D4 → display SDA</text>
+  <text x="640" y="720" font-size="14" font-weight="700" fill="#1a7f37">SCL: D5 → display SCL</text>
+  <text x="900" y="689" font-size="12" fill="#333333">SDA and SCL cross once; they do not touch.</text>
+  
 
-  <rect x="300" y="470" width="170" height="90" rx="12" fill="#e5f1ff" stroke="#007aff"/>
-  <text x="385" y="500" text-anchor="middle" font-weight="600">LiPo 1500 mAh</text>
-  <text x="385" y="520" text-anchor="middle" font-size="12" fill="#6e6e73">with protection board</text>
-  <path d="M470 495 H647 V512" fill="none" stroke="#ff3b30" stroke-width="3"/>
-  <path d="M470 540 H713 V512" fill="none" stroke="#1d1d1f" stroke-width="3"/>
-  <text x="480" y="488" font-size="12" fill="#ff3b30">red</text>
-  <text x="480" y="558" font-size="12">black</text>
+  <!-- ===== legend ===== -->
+  <rect x="1000" y="80" width="470" height="246" rx="10" fill="#f7f7fa" stroke="#8e8e93"/>
+  <text x="1018" y="106" font-size="16" font-weight="700" fill="#111111">Wire colours in this drawing</text>
+  <g font-size="14" fill="#111111">
+    <line x1="1018" y1="126" x2="1058" y2="126" stroke="#d70015" stroke-width="5"/><text x="1070" y="131">3V3 → display VCC</text>
+    <line x1="1018" y1="150" x2="1058" y2="150" stroke="#0a58ca" stroke-width="5"/><text x="1070" y="155">D4 → display SDA</text>
+    <line x1="1018" y1="174" x2="1058" y2="174" stroke="#1a7f37" stroke-width="5"/><text x="1070" y="179">D5 → display SCL</text>
+    <line x1="1018" y1="198" x2="1058" y2="198" stroke="#7b3fe4" stroke-width="5"/><text x="1070" y="203">D1 → button UP "+"</text>
+    <line x1="1018" y1="222" x2="1058" y2="222" stroke="#e8590c" stroke-width="5"/><text x="1070" y="227">D2 → button DOWN "−"</text>
+    <line x1="1018" y1="246" x2="1058" y2="246" stroke="#b38600" stroke-width="5"/><text x="1070" y="251">D0 ← reed SIGNAL, through 1 kΩ</text>
+    <line x1="1018" y1="270" x2="1058" y2="270" stroke="#111111" stroke-width="5"/><text x="1070" y="275">every ground ("GND bus")</text>
+  </g>
+  <text x="1018" y="299" font-size="12" fill="#333333">Colours are only for this drawing. Use any wires you have, and put a</text>
+  <text x="1018" y="313" font-size="12" fill="#333333">tape flag with the name on both ends of each wire.</text>
 
-  <!-- warnings -->
-  <rect x="24" y="380" width="250" height="210" rx="12" fill="#fff0f0" stroke="#ff3b30"/>
-  <text x="40" y="406" font-weight="600" fill="#c00">⚠️ Important</text>
-  <text x="40" y="430" font-size="13">1. Battery: red → BAT+.</text>
-  <text x="40" y="450" font-size="13">   Swap them: the board burns out.</text>
-  <text x="40" y="474" font-size="13">2. Solder with power disconnected.</text>
-  <text x="40" y="498" font-size="13">3. Do not cut the bike cable —</text>
-  <text x="40" y="518" font-size="13">   use only the Y-adapter.</text>
-  <text x="40" y="542" font-size="13">4. Solder nothing to 5V.</text>
-  <text x="40" y="566" font-size="13">5. GND/SIGNAL: from step 1.</text>
+  <!-- ===== panel A4: common ground ===== -->
+  <rect x="30" y="760" width="470" height="410" rx="12" fill="#ffffff" stroke="#111111" stroke-width="2"/>
+  <text x="48" y="790" font-size="18" font-weight="700" fill="#111111">A4  Common ground: ONE GND pin, many wires</text>
+  <text x="48" y="812" font-size="13" fill="#333333">Every "GND bus" tag above is the same piece of bare wire.</text>
+  <rect x="50" y="935" width="40" height="40" fill="#f5c542" stroke="#111111" stroke-width="2"/>
+  <text x="70" y="1000" text-anchor="middle" font-size="12" font-weight="700" fill="#111111">board GND</text>
+  <text x="70" y="1014" text-anchor="middle" font-size="12" font-weight="700" fill="#111111">pad</text>
+  <rect x="90" y="951" width="360" height="9" rx="4" fill="#9a9a9f" stroke="#111111"/>
+  <text x="270" y="982" text-anchor="middle" font-size="12" fill="#333333">bare wire, about 3 cm (a trimmed resistor leg works)</text>
+  <g stroke="#111111" stroke-width="4">
+    <line x1="125" y1="951" x2="125" y2="880"/><line x1="215" y1="951" x2="215" y2="880"/>
+    <line x1="305" y1="951" x2="305" y2="880"/><line x1="395" y1="951" x2="395" y2="880"/>
+  </g>
+  <g fill="#6e6e73" stroke="#111111"><circle cx="125" cy="953" r="7"/><circle cx="215" cy="953" r="7"/><circle cx="305" cy="953" r="7"/><circle cx="395" cy="953" r="7"/></g>
+  <g font-size="12" font-weight="700" text-anchor="middle" fill="#111111">
+    <text x="125" y="866">reed GND</text><text x="215" y="866">button UP</text><text x="305" y="866">button DOWN</text><text x="395" y="866">display GND</text>
+  </g>
+  <text x="48" y="1042" font-size="13" fill="#111111">1. Solder the bare wire to the GND pad, lying along the board edge.</text>
+  <text x="48" y="1062" font-size="13" fill="#111111">2. Solder each black wire onto the bare wire, one at a time,</text>
+  <text x="48" y="1080" font-size="13" fill="#111111">    about 5 mm apart. Grey dots = solder joints.</text>
+  <text x="48" y="1100" font-size="13" fill="#111111">3. Check no joint touches its neighbour, then shrink-wrap the bus.</text>
+  <text x="48" y="1124" font-size="13" fill="#111111">Alternative: twist the four black wire ends together, tin the twist</text>
+  <text x="48" y="1142" font-size="13" fill="#111111">as one joint, and run ONE wire from that joint to the GND pad.</text>
+
+  <!-- ===== panel C: battery ===== -->
+  <rect x="520" y="760" width="440" height="410" rx="12" fill="#ffffff" stroke="#111111" stroke-width="2"/>
+  <text x="538" y="790" font-size="18" font-weight="700" fill="#111111">C  LAST step: battery (back of the board)</text>
+  <text x="538" y="812" font-size="13" fill="#333333">Only after stages A and B work from USB. USB unplugged.</text>
+  <rect x="550" y="835" width="150" height="230" rx="10" fill="#d9d9de" stroke="#6e6e73" stroke-width="2"/>
+  <text x="625" y="858" text-anchor="middle" font-size="12" fill="#333333">board, BACK side</text>
+  <rect x="580" y="980" width="26" height="26" fill="#f5c542" stroke="#111111" stroke-width="2"/>
+  <rect x="644" y="1030" width="26" height="26" fill="#f5c542" stroke="#111111" stroke-width="2"/>
+  <text x="593" y="975" text-anchor="middle" font-size="14" font-weight="700" fill="#c00000">BAT+</text>
+  <text x="657" y="1025" text-anchor="middle" font-size="14" font-weight="700" fill="#111111">BAT−</text>
+  <text x="625" y="1079" text-anchor="middle" font-size="11" fill="#555555">pads drawn schematically</text>
+  <rect x="800" y="880" width="140" height="90" rx="8" fill="#e6f0ff" stroke="#10306b" stroke-width="2"/>
+  <text x="870" y="918" text-anchor="middle" font-size="14" font-weight="700" fill="#111111">LiPo 3.7 V</text>
+  <text x="870" y="938" text-anchor="middle" font-size="13" fill="#111111">1500 mAh</text>
+  <text x="870" y="956" text-anchor="middle" font-size="12" fill="#111111">with protection</text>
+  <path d="M800 900 H745 V993 H606" fill="none" stroke="#d70015" stroke-width="5"/>
+  <path d="M800 945 H770 V1043 H670" fill="none" stroke="#111111" stroke-width="5"/>
+  <text x="795" y="888" text-anchor="end" font-size="13" font-weight="700" fill="#d70015">red = +</text>
+  <text x="780" y="1000" font-size="13" font-weight="700" fill="#111111">black = −</text>
+  <text x="538" y="1100" font-size="13" fill="#111111">Before soldering: multimeter, red probe on the RED wire,</text>
+  <text x="538" y="1118" font-size="13" fill="#111111">black probe on the BLACK wire. It must read + 3.3 to 4.2 V.</text>
+  <text x="538" y="1142" font-size="13" font-weight="700" fill="#b00020">Red to BAT+. No reverse protection: swapped = board burns.</text>
+  <text x="538" y="1160" font-size="13" fill="#111111">Tape each bare wire end while you work on the other.</text>
+
+  <!-- ===== warnings ===== -->
+  <rect x="980" y="760" width="490" height="410" rx="12" fill="#fff0f0" stroke="#b00020" stroke-width="3"/>
+  <text x="1000" y="792" font-size="20" font-weight="700" fill="#b00020">WARNINGS</text>
+  <g font-size="15" fill="#111111">
+    <text x="1000" y="826" font-weight="700">1. Nothing on 5V.</text>
+    <text x="1018" y="846">The 5V pin stays empty.</text>
+    <text x="1000" y="880" font-weight="700">2. Display VCC only to 3V3.</text>
+    <text x="1018" y="900">Never to 5V, never to a battery pad.</text>
+    <text x="1000" y="934" font-weight="700">3. Solder with USB AND battery unplugged.</text>
+    <text x="1018" y="954">Plug USB in only for the checks of the guide.</text>
+    <text x="1000" y="988" font-weight="700">4. Battery: red = +, to BAT+.</text>
+    <text x="1018" y="1008">The board has no reverse protection. Swapped = it burns.</text>
+    <text x="1000" y="1042" font-weight="700">5. Buttons go to a pin and to GND only.</text>
+    <text x="1018" y="1062">Never to 3V3 or 5V.</text>
+    <text x="1000" y="1096" font-weight="700">6. Iron 320-350 °C, a pad no longer than 3 s.</text>
+    <text x="1018" y="1116">A pad held too long lifts off the board.</text>
+    <text x="1000" y="1150" font-weight="700">7. Something is wrong or hot? Unplug, stop, ask.</text>
+  </g>
 </svg>

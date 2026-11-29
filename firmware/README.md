@@ -35,9 +35,9 @@ A build is a configuration plus a variant, merged over the common `app/prj.conf`
 | File | What it sets |
 |---|---|
 | `app/prj.conf` | C++17, UF2 output, DT code partition, `CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768` (event times are kernel ticks) |
-| `app/ble_only.conf` | `CONFIG_XBIKE_MATTER=n`: reed, BLE, battery, sleep (the fallback product). `full.conf` comes with Matter |
+| `app/ble_only.conf` | `CONFIG_XBIKE_MATTER=n`: reed, BLE, battery, sleep. The current product line (the display and buttons arrive with stage FW3). A `full.conf` with Matter would belong to the optional, parked Apple Home track |
 | `app/release.conf` | the battery build: no USB stack, no console, no logging, no asserts |
-| `app/bench.conf` | `debug` plus `CONFIG_XBIKE_BENCH_FAKE_REED=y`: a scripted fake reed (`src/adapters/reed_fake.cpp`) for a board with nothing wired to the reed pin. Repeats 20 s idle, 60 s at 60 rpm, 60 s at 90 rpm, 15 s stop, 120 s at 80 rpm, 30 s idle (310 revolutions per 305 s). Phase changes are logged. Impossible in release (Kconfig dependency on `CONFIG_XBIKE_DEBUG_BUILD` plus a CMake check). Not for a bike. `ble_only` never sends CPS (the core allows it only in `full`), so power is not exercised. |
+| `app/bench.conf` | `debug` plus `CONFIG_XBIKE_BENCH_FAKE_REED=y`: a scripted fake reed (`src/adapters/reed_fake.cpp`) for a board with nothing wired to the reed pin. Repeats 20 s idle, 60 s at 60 rpm, 60 s at 90 rpm, 15 s stop, 120 s at 80 rpm, 30 s idle (310 revolutions per 305 s). Phase changes are logged. Impossible in release (Kconfig dependency on `CONFIG_XBIKE_DEBUG_BUILD` plus a CMake check). Not for a bike. `ble_only` does not send CPS yet (power on the Watch comes with stage FW3), so power is not exercised. |
 | `app/debug.conf` | USB CDC console and log (`CONFIG_XBIKE_LOG_LEVEL_DBG`), asserts, thread analyzer every 60 s; not for the battery (USB CDC alone costs about 140 uA) |
 
 Application options live in `app/Kconfig.xbike` (also used by the tests): `CONFIG_XBIKE_MATTER`,
@@ -61,7 +61,7 @@ Application options live in `app/Kconfig.xbike` (also used by the tests): `CONFI
 ## Pinned versions — do not upgrade
 
 - **nRF Connect SDK v3.4.2**, commit `f0b8ad4c737745efc407b294d99fbc2279ea09a1` in [`west.yml`](west.yml).
-  **Never move above v3.4.x**: it is the last SDK line with Thread and Matter on the nRF52840.
+  **Never move above v3.4.x**: it is the last SDK line with Thread and Matter on the nRF52840 (needed only by the optional Apple Home track).
 - Zephyr SDK 1.0.1 and west 1.4.0 (the versions sdk-nrf v3.4.2 names in `scripts/tools-versions-linux.yml`).
 - Board target `xiao_ble`.
 
