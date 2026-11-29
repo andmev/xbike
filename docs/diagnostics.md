@@ -73,12 +73,13 @@ this characteristic after each event, so a read never sees a half-updated journa
 - Then `count` records of 8 bytes, oldest first: u32 uptime seconds, u8 type, u8 arg8, u16 arg16 (little-endian).
 - One attribute holds at most 512 bytes, so at most 63 of the 64 records are returned: the newest ones.
 - Record types (fixed forever): 1 Boot (arg8 = reset reason), 2 SafeModeEntered, 3 LevelSet (arg8 level, arg16
-  source), 4 TrustStateChanged (arg8 state, arg16 reason), 5 CoastEstimate (arg8 level, arg16 packed estimate),
+  origin: 0 Home, 2 Button (one record when the level settles, 10 s after the last step), 3 Confirm (a press closed
+  LEVEL? or CHECK LEVEL)), 4 TrustStateChanged (arg8 state, arg16 reason), 5 CoastEstimate (arg8 level, arg16 packed estimate),
   6 BatteryState (arg8 state, arg16 mV), 7 LowBatteryShutdown (arg16 mV), 8 FlashWriteDeferred,
   9 PulseQueueOverflow (arg16 count), 10 ThreadState and 11 MatterState (optional Apple Home track only; never
   written by the product build), 12 PowerClampHigh (arg16 cadence),
   13 WatchdogReset, 14 SettingsProblem, 15 CrashPc, 16 CrashLr, 17 CrashFaultHigh, 18 JournalSuppressed (all
-  described below). Show any other type as "unknown", never fail on it: an old tool must still decode a journal
+  described below), 19 BootloaderRequested (both buttons held 10 s: the device restarts into the UF2 bootloader). Show any other type as "unknown", never fail on it: an old tool must still decode a journal
   written by newer firmware.
 
 ### Settings problem (type 14)
