@@ -38,7 +38,7 @@ namespace {
 using namespace xbike::app::probe;
 
 constexpr std::size_t kRing = 256;
-constexpr unsigned kPhaseSeconds = 40;
+constexpr unsigned kPhaseSeconds = 60;  // long enough for the board to lock on a heartbeat
 constexpr unsigned kMaxPulseLinesPerSecond = 32;
 constexpr int kPhaseCount = 3;
 
@@ -64,14 +64,10 @@ std::uint32_t g_unlogged;
 
 const char *phase_name(int phase)
 {
-	switch (phase % kPhaseCount) {
-	case 0:
-		return "E: input, no pull";
-	case 1:
-		return "E: driven HIGH";
-	default:
-		return "E: driven LOW";
-	}
+	// Measured 2026-11-29: the board only produces output while E is HIGH (E is an active-high enable), so
+	// every phase now drives E HIGH; phases only split the summaries into 60 s blocks.
+	(void)phase;
+	return "E: driven HIGH";
 }
 
 std::uint32_t ticks_to_ms(std::int64_t ticks)
@@ -122,10 +118,11 @@ void drain()
 		if (lines < kMaxPulseLinesPerSecond) {
 			lines++;
 			if (dt < 0) {
-				LOG_INF("pulse: t=%u level=%u dt_prev_same_edge=na", t, e.level);
+				LOG_INF("pulse: t=%u level=%u dt_prev_same_edge=na ticks=%u", t, e.level,
+					static_cast<std::uint32_t>(e.ticks));
 			} else {
-				LOG_INF("pulse: t=%u level=%u dt_prev_same_edge=%u", t, e.level,
-					static_cast<std::uint32_t>(dt));
+				LOG_INF("pulse: t=%u level=%u dt_prev_same_edge=%u ticks=%u", t, e.level,
+					static_cast<std::uint32_t>(dt), static_cast<std::uint32_t>(e.ticks));
 			}
 		} else {
 			g_unlogged++;
@@ -159,8 +156,8 @@ void work_fn(k_work *)
 	if (g_tick == 0) {
 		LOG_INF("probe: phase=%d \"%s\" start t=%u", g_phase, phase_name(g_phase), now_ms);
 		e_input();  // every phase starts as an input: never HIGH <-> LOW directly
-	} else if (g_tick == 1 && g_phase % kPhaseCount != 0) {
-		e_drive(g_phase % kPhaseCount == 1);
+	} else if (g_tick == 1) {
+		e_drive(true);
 	}
 	LOG_INF("probe: phase=%d t=%u E=%d O=%d", g_phase, now_ms, gpio_pin_get_raw(kEn.port, kEn.pin),
 		gpio_pin_get_raw(kOut.port, kOut.pin));
@@ -175,7 +172,9 @@ int pulse_probe_init()
 		return 0;
 	}
 	e_input();
-	gpio_pin_configure_dt(&kOut, GPIO_INPUT);
+	// Pull-up: with no pull O read a constant 0 on hardware (2026-11-29); the output is probably an open
+	// collector that the console's input pulled up.
+	gpio_pin_configure_dt(&kOut, GPIO_INPUT | GPIO_PULL_UP);
 	gpio_init_callback(&g_cb, edge_isr, BIT(kOut.pin));
 	gpio_add_callback(kOut.port, &g_cb);
 	gpio_pin_interrupt_configure_dt(&kOut, GPIO_INT_EDGE_BOTH);

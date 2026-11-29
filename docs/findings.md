@@ -255,3 +255,26 @@ Decision: the device replaces the stock console; the console's boards are kept i
 
 The reed plug goes straight to the main board's `SENSOR` pads; it does not pass through the pulse board.
 The role of the pulse board's pin `E` (ground or an enable input) is not known yet.
+
+## Grip pulse board on the bench (2026-11-29)
+
+Wiring: pulse board `+` → 3V3, `−` → GND, `O` → D6 (P1.11), `E` → D7 (P1.12), USB power, bench firmware with the
+pulse probe (`firmware/app/src/adapters/pulse_probe.cpp`), live view `tools/hil/pulse_live.py`.
+
+- **D6/D7 are the XIAO's UART pins** (TX = P1.11, RX = P1.12). The board leaves `uart0` enabled, and with
+  `CONFIG_SERIAL=y` its driver held D6 high and blocked D7. `uart0` is now disabled in the overlay (the console is
+  USB CDC ACM).
+- **`E` is an active-high enable.** With `E` low or floating the board's output never moves; with `E` high it reacts
+  to hands on the grips.
+- **`O` is open-collector**: it needs a pull-up (the device's internal one works); without it the pin reads a
+  constant 0.
+- **What `O` sends with `E` high and both hands on the grips:** a steady train of short low pulses, period
+  100.1 ms (the board's own clock), each low for about 2.3 ms. Nothing with hands off. A few longer lows
+  (13–550 ms) appear when the hands are placed or moved.
+- Long lows spaced about 1.0 s apart that drift slowly against the board's 100 ms grid turned out to be
+  **interference from the device's own Bluetooth advertising** (interval 1022.5 ms): they disappear when the
+  radio is silent.
+- **No heartbeat could be found in the signal so far**: with the radio silent, neither the pulse spacing (jitter
+  0.06 ms) nor the pulse widths show a rhythm near the Watch's 69–71 bpm in about 90 s of holding. Open: whether
+  the console drives `E` with a pattern (a request/response protocol) or the board needs something else before it
+  reports beats. Next step: observe the console and the pulse board together.

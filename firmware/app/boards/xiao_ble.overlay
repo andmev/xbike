@@ -169,8 +169,15 @@
 /* --- gpio sense mask end --- */
 
 /* --- pulse probe begin --- (bench diagnostics, src/adapters/pulse_probe.cpp; debug-class builds only)
- * Grip pulse board: O -> D6 = P1.11, E -> D7 = P1.12. Nothing else uses these pins. The node alone
- * creates no code: only pulse_probe.cpp (CONFIG_XBIKE_PULSE_PROBE) refers to it. */
+ * Grip pulse board: O -> D6 = P1.11, E -> D7 = P1.12. The node alone creates no code: only
+ * pulse_probe.cpp (CONFIG_XBIKE_PULSE_PROBE) refers to it.
+ * D6/D7 are also the board's UART pins (TX = P1.11, RX = P1.12). The board leaves uart0 enabled, and in
+ * debug-class builds (CONFIG_SERIAL=y) its driver claimed the pins: TX held D6 high against the pulse
+ * board's output and E could not be driven (seen on hardware 2026-11-29). The console is USB CDC ACM, so
+ * uart0 is not needed in any build: disabled here for good. */
+&uart0 {
+	status = "disabled";
+};
 / {
 	xbike_pulse_probe: xbike-pulse-probe {
 		compatible = "xbike,pulse-probe";

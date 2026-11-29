@@ -317,6 +317,8 @@ DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
       (probably enable); `+` to `−` silent (no short).
 - [ ] On the device (female jumper wires, USB power): `+` to 3V3, `−` to GND, `O` to D6, `E` per the result above;
       the debug build logs every edge on D6; current measured in series with `+` with hands off and on.
+      2026-11-29: done on the bench (see findings "Grip pulse board on the bench"): `E` active-high enable, `O`
+      open-collector, a steady 10 Hz pulse train while hands are on; no heartbeat found yet. Current not measured.
 **Dependencies:** none · **Size:** S · **Risk:** R14
 
 #### FW3.11 🧑 Take the pulse board out of the console
