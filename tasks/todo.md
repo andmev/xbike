@@ -311,9 +311,9 @@ DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
 > main board at a socket marked `− O E +`; a separate single black wire runs from pin `O` towards the FitShow module.
 **Acceptance:**
 - [x] Photos of both sides of the pulse board and of the console socket.
-- [ ] Continuity with the board unpowered: the single black wire's far end to pin `O` (expected: beeps, so it is only a
-      copy of the output for the stock Bluetooth module and is not needed); `E` to `−` (beeps → `E` is ground; no beep
-      → `E` is an input, probably "enable"); `+` to `−` must not beep.
+- [x] Continuity with the board unpowered (2026-11-29): the single black wire is soldered directly to pin `O` (a copy of
+      the output for the stock Bluetooth module, not needed); `E` to `−` silent, so `E` is not ground but an input
+      (probably enable); `+` to `−` silent (no short).
 - [ ] On the device (female jumper wires, USB power): `+` to 3V3, `−` to GND, `O` to D6, `E` per the result above;
       the debug build logs every edge on D6; current measured in series with `+` with hands off and on.
 **Dependencies:** none · **Size:** S · **Risk:** R14
