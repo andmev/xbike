@@ -260,9 +260,9 @@ stays in the core for the optional track but is not wired in.
 **What:** two GPIO inputs (D1, D2; D3 reserved) with internal pull-ups, both edges, the low-power SENSE mechanism,
 ISR timestamps, events to the queue. Same pattern as the reed adapter.
 **Acceptance:**
-- [ ] Simulator test (`gpio_emul`): 500 presses with bounce on each button arrive in order with ISR timestamps; a
+- [x] Simulator test (`gpio_emul`): 500 presses with bounce on each button arrive in order with ISR timestamps; a
       button held for a simulated hour produces no further edges; both buttons together are seen as two edges.
-- [ ] The generated devicetree shows pull-ups and the SENSE mask for both pins; release and debug builds pass the UF2
+- [x] The generated devicetree shows pull-ups and the SENSE mask for both pins; release and debug builds pass the UF2
       check; the pin-safety check (P0.14) still passes.
 **Verification:** `firmware/scripts/test_zephyr.sh`, `firmware/scripts/build.sh ble_only release` · **Dependencies:** FW3.4 · **Size:** S
 > Deviation from U30: the adapter does not rate-limit; a chattering line is bounded by the event queue (overflow dropped and counted) and a work item re-posts the level after a dropped edge.
