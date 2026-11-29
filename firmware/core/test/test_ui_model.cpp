@@ -1,0 +1,842 @@
+#include <cstdint>
+#include <set>
+#include <vector>
+
+#include "third_party/doctest.h"
+#include "xbike/ui_model.h"
+
+using namespace xbike;
+
+namespace {
+constexpr std::uint64_t sec(std::uint64_t v) { return v * kTicksPerSecond; }
+constexpr std::uint64_t ms(std::uint64_t v) { return v * kTicksPerSecond / 1000; }
+constexpr std::uint64_t kT0 = 5000;
+
+constexpr ButtonId kUp = ButtonId::Up;
+constexpr ButtonId kDown = ButtonId::Down;
+
+ButtonEvent press(ButtonId id, std::uint64_t at) { return {ButtonEventKind::Press, id, at}; }
+ButtonEvent repeat(ButtonId id, std::uint64_t at) { return {ButtonEventKind::Repeat, id, at}; }
+ButtonEvent both(ButtonEventKind kind, std::uint64_t at) { return {kind, ButtonId::Up, at}; }
+
+UiStatus riding_status(std::uint8_t level = 5) {
+  UiStatus s;
+  s.level = level;
+  s.trust = level == 0 ? TrustState::NO_LEVEL : TrustState::ASSUMED;
+  s.battery_percent = 80;
+  return s;
+}
+
+void check_invariants(const UiView& v) {
+  CHECK(v.level <= kMaxLevel);
+  CHECK((v.brightness == UiBrightness::Off) == (v.screen == UiScreen::Off));
+  CHECK(v.shift_x <= 1);
+  CHECK(v.shift_y <= 1);
+  CHECK(v.bootloader_countdown_s <= 5);
+  if (v.bootloader_countdown_s > 0) CHECK(v.screen == UiScreen::Info);
+}
+
+// Drives a UiModel like the app: inputs at their times, polls at every deadline in between.
+struct Rig {
+  UiModel m;
+  UiStatus status = riding_status();
+  std::uint64_t now = 0;
+  std::vector<UiResult> results;
+
+  explicit Rig(const UiConfig& cfg = UiConfig()) : m(cfg) { set(status, kT0); }
+
+  UiResult take(const UiResult& r) {
+    results.push_back(r);
+    check_invariants(m.view());
+    return r;
+  }
+  void run_until(std::uint64_t t) {
+    for (;;) {
+      const std::uint64_t d = m.ticks_until_deadline(now);
+      if (d == kNoDeadline || now + d > t) break;
+      now += d;
+      take(m.poll(now));
+    }
+    if (now < t) {
+      now = t;
+      take(m.poll(now));
+    }
+  }
+  UiResult button(const ButtonEvent& e) {
+    run_until(e.at);
+    return take(m.on_button(e));
+  }
+  UiResult pulse(std::uint64_t t) {
+    run_until(t);
+    return take(m.on_pulse(t));
+  }
+  UiResult activity(ActivityEvent e, std::uint64_t t) {
+    run_until(t);
+    return take(m.on_activity(e, t));
+  }
+  UiResult set(const UiStatus& s, std::uint64_t t) {
+    run_until(t);
+    status = s;
+    return take(m.set_status(s, t));
+  }
+  // The app's side of a level edit: apply it, report it back.
+  UiResult apply(const UiResult& r, std::uint64_t t) {
+    if (r.command == UiCommand::SetLevel) {
+      status.level = r.level;
+      status.trust = TrustState::ASSUMED;
+    } else if (r.command == UiCommand::ConfirmLevel && status.trust == TrustState::CONFLICT) {
+      status.trust = TrustState::ASSUMED;
+    }
+    return set(status, t);
+  }
+  UiScreen screen() const { return m.view().screen; }
+  UiBrightness brightness() const { return m.view().brightness; }
+};
+
+bool is_set_level(const UiResult& r, std::uint8_t level) {
+  return r.command == UiCommand::SetLevel && r.level == level;
+}
+}  // namespace
+
+// ---------------------------------------------------------------------------------------------
+// Every input in every state (FW3.2 acceptance): a table of start state x input -> screen, command.
+
+namespace {
+enum class Start { Off, RideFull, RideDim, Prompt, Info, LowBattery, CheckLevel };
+enum class Input {
+  PressUp, PressDown, RepeatUp, Both2s, Both10s, BothReleased,
+  BecameActive, BecameIdle, Pulse, BatteryLow, Conflict, Poll,
+};
+
+// Each start state is entered at kT0 + 1 s with level 5 (ASSUMED, battery OK).
+Rig enter(Start start) {
+  Rig r;
+  const std::uint64_t t = kT0 + sec(1);
+  UiStatus s = r.status;
+  switch (start) {
+    case Start::Off: r.run_until(t); break;
+    case Start::RideFull: r.button(press(kUp, t)); break;  // a wake press: its hold is consumed
+    case Start::RideDim: r.pulse(t); break;
+    case Start::Prompt:
+      r.pulse(t);
+      r.activity(ActivityEvent::BecameActive, t);
+      break;
+    case Start::Info:
+      r.pulse(t);
+      r.button(both(ButtonEventKind::BothHeld2s, t));
+      break;
+    case Start::LowBattery:
+      r.pulse(t);
+      s.battery = BatteryState::WARNING;
+      r.set(s, t);
+      break;
+    case Start::CheckLevel:
+      r.pulse(t);
+      s.trust = TrustState::CONFLICT;
+      r.set(s, t);
+      break;
+  }
+  return r;
+}
+
+UiResult apply_input(Rig& r, Input input) {
+  const std::uint64_t t = r.now + 1;
+  UiStatus s = r.status;
+  switch (input) {
+    case Input::PressUp: return r.button(press(kUp, t));
+    case Input::PressDown: return r.button(press(kDown, t));
+    case Input::RepeatUp: return r.button(repeat(kUp, t));
+    case Input::Both2s: return r.button(both(ButtonEventKind::BothHeld2s, t));
+    case Input::Both10s: return r.button(both(ButtonEventKind::BothHeld10s, t));
+    case Input::BothReleased: return r.button(both(ButtonEventKind::BothReleased, t));
+    case Input::BecameActive: return r.activity(ActivityEvent::BecameActive, t);
+    case Input::BecameIdle: return r.activity(ActivityEvent::BecameIdle, t);
+    case Input::Pulse: return r.pulse(t);
+    case Input::BatteryLow: s.battery = BatteryState::WARNING; return r.set(s, t);
+    case Input::Conflict: s.trust = TrustState::CONFLICT; return r.set(s, t);
+    case Input::Poll: r.run_until(t); return r.results.back();
+  }
+  return {};
+}
+
+struct Row {
+  Start start;
+  Input input;
+  UiScreen screen;
+  UiCommand command;
+  std::uint8_t level;  // SetLevel only
+};
+
+using S = UiScreen;
+using C = UiCommand;
+using I = Input;
+// clang-format off
+const Row kTable[] = {
+  // Display off: the first press only wakes (U7); a repeat of it too; messages wait for a wake.
+  {Start::Off, I::PressUp, S::Ride, C::None, 0},
+  {Start::Off, I::PressDown, S::Ride, C::None, 0},
+  {Start::Off, I::RepeatUp, S::Ride, C::None, 0},
+  {Start::Off, I::Both2s, S::Info, C::None, 0},
+  {Start::Off, I::Both10s, S::Off, C::EnterBootloader, 0},
+  {Start::Off, I::BothReleased, S::Ride, C::None, 0},
+  {Start::Off, I::BecameActive, S::LevelPrompt, C::None, 0},
+  {Start::Off, I::BecameIdle, S::Off, C::None, 0},
+  {Start::Off, I::Pulse, S::Ride, C::None, 0},
+  {Start::Off, I::BatteryLow, S::Off, C::None, 0},
+  {Start::Off, I::Conflict, S::Off, C::None, 0},
+  {Start::Off, I::Poll, S::Off, C::None, 0},
+  // Ride, right after a wake press (its hold is consumed: U8).
+  {Start::RideFull, I::PressUp, S::Ride, C::SetLevel, 6},
+  {Start::RideFull, I::PressDown, S::Ride, C::SetLevel, 4},
+  {Start::RideFull, I::RepeatUp, S::Ride, C::None, 0},
+  {Start::RideFull, I::Both2s, S::Info, C::None, 0},
+  {Start::RideFull, I::Both10s, S::Off, C::EnterBootloader, 0},
+  {Start::RideFull, I::BothReleased, S::Ride, C::None, 0},
+  {Start::RideFull, I::BecameActive, S::LevelPrompt, C::None, 0},
+  {Start::RideFull, I::BecameIdle, S::Ride, C::None, 0},
+  {Start::RideFull, I::Pulse, S::Ride, C::None, 0},
+  {Start::RideFull, I::BatteryLow, S::LowBattery, C::None, 0},
+  {Start::RideFull, I::Conflict, S::CheckLevel, C::None, 0},
+  {Start::RideFull, I::Poll, S::Ride, C::None, 0},
+  // Ride, woken by a pulse (U3).
+  {Start::RideDim, I::PressUp, S::Ride, C::SetLevel, 6},
+  {Start::RideDim, I::PressDown, S::Ride, C::SetLevel, 4},
+  {Start::RideDim, I::RepeatUp, S::Ride, C::SetLevel, 6},
+  {Start::RideDim, I::Both2s, S::Info, C::None, 0},
+  {Start::RideDim, I::Both10s, S::Off, C::EnterBootloader, 0},
+  {Start::RideDim, I::BothReleased, S::Ride, C::None, 0},
+  {Start::RideDim, I::BecameActive, S::LevelPrompt, C::None, 0},
+  {Start::RideDim, I::BecameIdle, S::Ride, C::None, 0},
+  {Start::RideDim, I::Pulse, S::Ride, C::None, 0},
+  {Start::RideDim, I::BatteryLow, S::LowBattery, C::None, 0},
+  {Start::RideDim, I::Conflict, S::CheckLevel, C::None, 0},
+  {Start::RideDim, I::Poll, S::Ride, C::None, 0},
+  // LEVEL?: the first press confirms (decided 2026-11-29, replaces U18's +-1).
+  {Start::Prompt, I::PressUp, S::Ride, C::ConfirmLevel, 0},
+  {Start::Prompt, I::PressDown, S::Ride, C::ConfirmLevel, 0},
+  {Start::Prompt, I::RepeatUp, S::Ride, C::ConfirmLevel, 0},
+  {Start::Prompt, I::Both2s, S::Info, C::None, 0},
+  {Start::Prompt, I::Both10s, S::Off, C::EnterBootloader, 0},
+  {Start::Prompt, I::BothReleased, S::LevelPrompt, C::None, 0},
+  {Start::Prompt, I::BecameActive, S::LevelPrompt, C::None, 0},
+  {Start::Prompt, I::BecameIdle, S::Ride, C::None, 0},
+  {Start::Prompt, I::Pulse, S::LevelPrompt, C::None, 0},
+  {Start::Prompt, I::BatteryLow, S::LowBattery, C::None, 0},
+  {Start::Prompt, I::Conflict, S::CheckLevel, C::None, 0},
+  {Start::Prompt, I::Poll, S::LevelPrompt, C::None, 0},
+  // INFO: a press closes it without a step; it covers every other message.
+  {Start::Info, I::PressUp, S::Ride, C::None, 0},
+  {Start::Info, I::PressDown, S::Ride, C::None, 0},
+  {Start::Info, I::RepeatUp, S::Ride, C::None, 0},
+  {Start::Info, I::Both2s, S::Info, C::None, 0},
+  {Start::Info, I::Both10s, S::Off, C::EnterBootloader, 0},
+  {Start::Info, I::BothReleased, S::Info, C::None, 0},
+  {Start::Info, I::BecameActive, S::Info, C::None, 0},
+  {Start::Info, I::BecameIdle, S::Info, C::None, 0},
+  {Start::Info, I::Pulse, S::Info, C::None, 0},
+  {Start::Info, I::BatteryLow, S::Info, C::None, 0},
+  {Start::Info, I::Conflict, S::Info, C::None, 0},
+  {Start::Info, I::Poll, S::Info, C::None, 0},
+  // LOW BATTERY: a press dismisses it and changes nothing (U23).
+  {Start::LowBattery, I::PressUp, S::Ride, C::None, 0},
+  {Start::LowBattery, I::PressDown, S::Ride, C::None, 0},
+  {Start::LowBattery, I::RepeatUp, S::Ride, C::None, 0},
+  {Start::LowBattery, I::Both2s, S::Info, C::None, 0},
+  {Start::LowBattery, I::Both10s, S::Off, C::EnterBootloader, 0},
+  {Start::LowBattery, I::BothReleased, S::LowBattery, C::None, 0},
+  {Start::LowBattery, I::BecameActive, S::LowBattery, C::None, 0},
+  {Start::LowBattery, I::BecameIdle, S::LowBattery, C::None, 0},
+  {Start::LowBattery, I::Pulse, S::LowBattery, C::None, 0},
+  {Start::LowBattery, I::BatteryLow, S::LowBattery, C::None, 0},
+  {Start::LowBattery, I::Conflict, S::LowBattery, C::None, 0},
+  {Start::LowBattery, I::Poll, S::LowBattery, C::None, 0},
+  // CHECK LEVEL: the first press confirms (decided 2026-11-29, replaces U33's +-1).
+  {Start::CheckLevel, I::PressUp, S::Ride, C::ConfirmLevel, 0},
+  {Start::CheckLevel, I::PressDown, S::Ride, C::ConfirmLevel, 0},
+  {Start::CheckLevel, I::RepeatUp, S::Ride, C::ConfirmLevel, 0},
+  {Start::CheckLevel, I::Both2s, S::Info, C::None, 0},
+  {Start::CheckLevel, I::Both10s, S::Off, C::EnterBootloader, 0},
+  {Start::CheckLevel, I::BothReleased, S::CheckLevel, C::None, 0},
+  {Start::CheckLevel, I::BecameActive, S::CheckLevel, C::None, 0},
+  {Start::CheckLevel, I::BecameIdle, S::CheckLevel, C::None, 0},
+  {Start::CheckLevel, I::Pulse, S::CheckLevel, C::None, 0},
+  {Start::CheckLevel, I::BatteryLow, S::LowBattery, C::None, 0},
+  {Start::CheckLevel, I::Conflict, S::CheckLevel, C::None, 0},
+  {Start::CheckLevel, I::Poll, S::CheckLevel, C::None, 0},
+};
+// clang-format on
+
+UiScreen start_screen(Start s) {
+  switch (s) {
+    case Start::Off: return UiScreen::Off;
+    case Start::RideFull:
+    case Start::RideDim: return UiScreen::Ride;
+    case Start::Prompt: return UiScreen::LevelPrompt;
+    case Start::Info: return UiScreen::Info;
+    case Start::LowBattery: return UiScreen::LowBattery;
+    case Start::CheckLevel: return UiScreen::CheckLevel;
+  }
+  return UiScreen::Off;
+}
+}  // namespace
+
+TEST_CASE("ui: every input in every state has the defined result, and every screen is reached") {
+  constexpr std::size_t kStarts = 7;
+  constexpr std::size_t kInputs = 12;
+  static_assert(sizeof(kTable) / sizeof(kTable[0]) == kStarts * kInputs, "one row per pair");
+  std::set<std::pair<int, int>> pairs;
+  std::set<UiScreen> reached;
+  for (const Row& row : kTable) {
+    CAPTURE(static_cast<int>(row.start));
+    CAPTURE(static_cast<int>(row.input));
+    pairs.insert({static_cast<int>(row.start), static_cast<int>(row.input)});
+    Rig r = enter(row.start);
+    REQUIRE(r.screen() == start_screen(row.start));
+    const UiResult res = apply_input(r, row.input);
+    CHECK(r.screen() == row.screen);
+    CHECK(res.command == row.command);
+    if (row.command == UiCommand::SetLevel) CHECK(res.level == row.level);
+    reached.insert(r.screen());
+  }
+  CHECK(pairs.size() == kStarts * kInputs);
+  CHECK(reached.size() == 6);  // Off, Ride, LevelPrompt, Info, LowBattery, CheckLevel
+}
+
+// ---------------------------------------------------------------------------------------------
+// Level editing.
+
+TEST_CASE("ui: U3 presses step the level by one; the view follows at once") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  UiResult res = r.button(press(kUp, kT0 + sec(2)));
+  CHECK(is_set_level(res, 6));
+  CHECK(res.view_changed);
+  CHECK(r.m.view().level == 6);  // before the app echoes it
+  res = r.button(press(kDown, kT0 + sec(3)));
+  CHECK(is_set_level(res, 5));
+}
+
+TEST_CASE("ui: U4 UP at 16 and DOWN at 1 keep the level, propose nothing, but refresh") {
+  Rig r;
+  r.set(riding_status(16), kT0 + 1);
+  r.pulse(kT0 + sec(1));
+  UiResult res = r.button(press(kUp, kT0 + sec(2)));
+  CHECK(res.command == UiCommand::None);
+  CHECK(res.view_changed);
+  CHECK(r.m.view().level == 16);
+  r.set(riding_status(1), kT0 + sec(3));
+  res = r.button(press(kDown, kT0 + sec(4)));
+  CHECK(res.command == UiCommand::None);
+  CHECK(res.view_changed);
+  CHECK(r.m.view().level == 1);
+}
+
+TEST_CASE("ui: U5 repeats walk the level and stop at the limit") {
+  Rig r;
+  r.set(riding_status(14), kT0 + 1);
+  r.pulse(kT0 + sec(1));
+  std::uint64_t t = kT0 + sec(2);
+  CHECK(is_set_level(r.button(press(kUp, t)), 15));
+  CHECK(is_set_level(r.button(repeat(kUp, t + ms(450))), 16));
+  CHECK(r.button(repeat(kUp, t + ms(700))).command == UiCommand::None);
+  CHECK(r.m.view().level == 16);
+}
+
+TEST_CASE("ui: U7 U8 a press with the display off wakes it at full brightness; its repeats are ignored") {
+  Rig r;
+  UiResult res = r.button(press(kUp, kT0 + sec(1)));
+  CHECK(res.command == UiCommand::None);
+  CHECK(res.view_changed);
+  CHECK(res.brightness_changed);
+  CHECK(r.screen() == UiScreen::Ride);
+  CHECK(r.brightness() == UiBrightness::Full);
+  CHECK(r.m.view().level == 5);
+  for (int i = 0; i < 20; ++i) {
+    CHECK(r.button(repeat(kUp, kT0 + sec(2) + ms(250) * static_cast<std::uint64_t>(i))).command ==
+          UiCommand::None);
+  }
+  CHECK(r.m.view().level == 5);
+  CHECK(is_set_level(r.button(press(kUp, kT0 + sec(10))), 6));  // the next press steps
+}
+
+TEST_CASE("ui: U17 no stored level shows 0 (\"--\"); the first press selects 1, then normal steps") {
+  Rig r;
+  r.set(riding_status(0), kT0 + 1);
+  r.pulse(kT0 + sec(1));
+  CHECK(r.m.view().level == 0);
+  CHECK(is_set_level(r.button(press(kDown, kT0 + sec(2))), 1));
+  CHECK(is_set_level(r.button(press(kUp, kT0 + sec(3))), 2));
+}
+
+TEST_CASE("ui: no stored level under LEVEL?: the first press selects 1, not a confirmation") {
+  Rig r;
+  r.set(riding_status(0), kT0 + 1);
+  r.pulse(kT0 + sec(1));
+  r.activity(ActivityEvent::BecameActive, kT0 + sec(1));
+  CHECK(r.screen() == UiScreen::LevelPrompt);
+  CHECK(is_set_level(r.button(press(kUp, kT0 + sec(2))), 1));
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: the app's level wins over the mirror at the next set_status") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  CHECK(is_set_level(r.button(press(kUp, kT0 + sec(2))), 6));
+  r.set(riding_status(9), kT0 + sec(3));  // the app decided otherwise
+  CHECK(r.m.view().level == 9);
+  CHECK(is_set_level(r.button(press(kUp, kT0 + sec(4))), 10));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Prompts and messages.
+
+TEST_CASE("ui: LEVEL? confirms on the first press; further presses change the level") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  r.activity(ActivityEvent::BecameActive, kT0 + sec(1));
+  UiResult res = r.button(press(kUp, kT0 + sec(3)));
+  CHECK(res.command == UiCommand::ConfirmLevel);
+  CHECK(r.m.view().level == 5);
+  CHECK(r.screen() == UiScreen::Ride);
+  // The rest of that hold is consumed; a new press steps.
+  CHECK(r.button(repeat(kUp, kT0 + sec(3) + ms(450))).command == UiCommand::None);
+  CHECK(is_set_level(r.button(press(kUp, kT0 + sec(5))), 6));
+}
+
+TEST_CASE("ui: U19 LEVEL? closes 15 s after it is shown, not a tick earlier") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  r.activity(ActivityEvent::BecameActive, kT0 + sec(1));
+  r.run_until(kT0 + sec(16) - 1);
+  CHECK(r.screen() == UiScreen::LevelPrompt);
+  r.run_until(kT0 + sec(16));
+  CHECK(r.screen() == UiScreen::Ride);
+  CHECK(r.results.back().view_changed);
+}
+
+TEST_CASE("ui: a ride that ends drops a LEVEL? not yet seen") {
+  UiConfig cfg;
+  cfg.on_while_riding = false;
+  Rig r(cfg);
+  r.activity(ActivityEvent::BecameActive, kT0 + sec(1));  // display stays off in this mode
+  CHECK(r.screen() == UiScreen::Off);
+  r.activity(ActivityEvent::BecameIdle, kT0 + sec(700));
+  r.button(press(kUp, kT0 + sec(800)));  // wakes: no prompt left
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: U33 CHECK LEVEL: the first press confirms; it returns only on a new CONFLICT") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  UiStatus s = r.status;
+  s.trust = TrustState::CONFLICT;
+  r.set(s, kT0 + sec(2));
+  CHECK(r.screen() == UiScreen::CheckLevel);
+  r.run_until(kT0 + sec(50));  // no timeout
+  r.pulse(kT0 + sec(50));
+  CHECK(r.screen() == UiScreen::CheckLevel);
+  UiResult res = r.button(press(kDown, kT0 + sec(51)));
+  CHECK(res.command == UiCommand::ConfirmLevel);
+  CHECK(r.screen() == UiScreen::Ride);
+  r.set(s, kT0 + sec(52));  // the app has not acted yet: still CONFLICT, no edge
+  CHECK(r.screen() == UiScreen::Ride);
+  r.apply(res, kT0 + sec(53));  // ASSUMED
+  s.trust = TrustState::CONFLICT;
+  r.set(s, kT0 + sec(54));  // a new conflict
+  CHECK(r.screen() == UiScreen::CheckLevel);
+}
+
+TEST_CASE("ui: CHECK LEVEL leaves when the trust leaves CONFLICT by itself") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  UiStatus s = r.status;
+  s.trust = TrustState::CONFLICT;
+  r.set(s, kT0 + sec(2));
+  s.trust = TrustState::ASSUMED;
+  r.set(s, kT0 + sec(3));
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: U19 LOW BATTERY shows for 5 s when the state reaches WARNING") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  UiStatus s = r.status;
+  s.battery = BatteryState::WARNING;
+  r.set(s, kT0 + sec(2));
+  CHECK(r.screen() == UiScreen::LowBattery);
+  r.run_until(kT0 + sec(7) - 1);
+  CHECK(r.screen() == UiScreen::LowBattery);
+  r.run_until(kT0 + sec(7));
+  CHECK(r.screen() == UiScreen::Ride);
+  s.battery = BatteryState::NO_FLASH_WRITES;  // still low: no new edge
+  r.set(s, kT0 + sec(8));
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: LOW BATTERY reached while off waits; every wake while low shows it again") {
+  Rig r;
+  UiStatus s = r.status;
+  s.battery = BatteryState::WARNING;
+  UiResult res = r.set(s, kT0 + sec(1));
+  CHECK(r.screen() == UiScreen::Off);
+  CHECK_FALSE(res.view_changed);
+  r.pulse(kT0 + sec(2));
+  CHECK(r.screen() == UiScreen::LowBattery);
+  r.run_until(kT0 + sec(7));
+  CHECK(r.screen() == UiScreen::Ride);
+  r.run_until(kT0 + sec(200));  // off
+  CHECK(r.screen() == UiScreen::Off);
+  r.button(press(kUp, kT0 + sec(201)));
+  CHECK(r.screen() == UiScreen::LowBattery);
+}
+
+TEST_CASE("ui: LOW BATTERY goes away when the battery is OK again (charging)") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  UiStatus s = r.status;
+  s.battery = BatteryState::WARNING;
+  r.set(s, kT0 + sec(2));
+  s.battery = BatteryState::OK;
+  s.charging = true;
+  r.set(s, kT0 + sec(3));
+  CHECK(r.screen() == UiScreen::Ride);
+  CHECK(r.m.view().charging);
+}
+
+TEST_CASE("ui: U23 a press on LOW BATTERY dismisses it and changes nothing") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  UiStatus s = r.status;
+  s.battery = BatteryState::WARNING;
+  r.set(s, kT0 + sec(2));
+  UiResult res = r.button(press(kUp, kT0 + sec(3)));
+  CHECK(res.command == UiCommand::None);
+  CHECK(r.m.view().level == 5);
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: messages due together follow one another: LOW BATTERY, CHECK LEVEL, LEVEL?") {
+  Rig r;
+  UiStatus s = r.status;
+  s.battery = BatteryState::WARNING;
+  s.trust = TrustState::CONFLICT;
+  r.set(s, kT0 + sec(1));
+  r.activity(ActivityEvent::BecameActive, kT0 + sec(2));  // wakes (a ride start is a pulse)
+  CHECK(r.screen() == UiScreen::LowBattery);
+  r.run_until(kT0 + sec(7));
+  CHECK(r.screen() == UiScreen::CheckLevel);
+  UiResult res = r.button(press(kUp, kT0 + sec(10)));
+  CHECK(res.command == UiCommand::ConfirmLevel);
+  r.apply(res, kT0 + sec(10));
+  CHECK(r.screen() == UiScreen::LevelPrompt);  // its 15 s start now
+  r.run_until(kT0 + sec(25) - 1);
+  CHECK(r.screen() == UiScreen::LevelPrompt);
+  r.run_until(kT0 + sec(25));
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Both buttons: INFO, countdown, bootloader.
+
+TEST_CASE("ui: U9 U12 INFO at 2 s, countdown over the last 5 s, then EnterBootloader with the display off") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  const std::uint64_t t2 = kT0 + sec(2);  // BothHeld2s
+  r.button(both(ButtonEventKind::BothHeld2s, t2));
+  CHECK(r.screen() == UiScreen::Info);
+  CHECK(r.brightness() == UiBrightness::Full);
+  const std::uint64_t boot = t2 + sec(8);
+  r.run_until(boot - sec(5) - 1);
+  CHECK(r.m.view().bootloader_countdown_s == 0);
+  r.run_until(boot - sec(5));
+  CHECK(r.m.view().bootloader_countdown_s == 5);
+  CHECK(r.results.back().view_changed);
+  r.run_until(boot - sec(4) - 1);
+  CHECK(r.m.view().bootloader_countdown_s == 5);
+  r.run_until(boot - sec(4));
+  CHECK(r.m.view().bootloader_countdown_s == 4);
+  r.run_until(boot - 1);
+  CHECK(r.m.view().bootloader_countdown_s == 1);
+  UiResult res = r.button(both(ButtonEventKind::BothHeld10s, boot));
+  CHECK(res.command == UiCommand::EnterBootloader);
+  CHECK(res.brightness_changed);
+  CHECK(r.screen() == UiScreen::Off);
+  CHECK(r.m.view().bootloader_countdown_s == 0);
+}
+
+TEST_CASE("ui: U11 U32 both released before 10 s: INFO stays without countdown, closes 10 s after it opened") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  const std::uint64_t t2 = kT0 + sec(2);
+  r.button(both(ButtonEventKind::BothHeld2s, t2));
+  r.run_until(t2 + sec(3));
+  CHECK(r.m.view().bootloader_countdown_s == 5);
+  r.button(both(ButtonEventKind::BothReleased, t2 + sec(4)));
+  CHECK(r.screen() == UiScreen::Info);
+  CHECK(r.m.view().bootloader_countdown_s == 0);
+  r.run_until(t2 + sec(10) - 1);
+  CHECK(r.screen() == UiScreen::Info);
+  r.run_until(t2 + sec(10));
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Brightness, sleep, pixel shift.
+
+TEST_CASE("ui: U19 Full for 30 s after a press, then Dim; U27 Off 60 s after the last press") {
+  Rig r;
+  const std::uint64_t t = kT0 + sec(1);
+  r.button(press(kUp, t));
+  r.run_until(t + sec(30) - 1);
+  CHECK(r.brightness() == UiBrightness::Full);
+  r.run_until(t + sec(30));
+  CHECK(r.brightness() == UiBrightness::Dim);
+  CHECK(r.results.back().brightness_changed);
+  r.run_until(t + sec(60) - 1);
+  CHECK(r.screen() == UiScreen::Ride);
+  r.run_until(t + sec(60));
+  CHECK(r.screen() == UiScreen::Off);
+  CHECK(r.brightness() == UiBrightness::Off);
+  CHECK(r.results.back().brightness_changed);
+  CHECK(r.m.ticks_until_deadline(r.now) == kNoDeadline);
+}
+
+TEST_CASE("ui: U19 a pulse wakes Dim; Off 60 s after the last pulse, not a tick earlier") {
+  Rig r;
+  UiResult res = r.pulse(kT0 + sec(1));
+  CHECK(res.brightness_changed);
+  CHECK(r.brightness() == UiBrightness::Dim);
+  r.pulse(kT0 + sec(20));
+  r.run_until(kT0 + sec(80) - 1);
+  CHECK(r.screen() == UiScreen::Ride);
+  r.run_until(kT0 + sec(80));
+  CHECK(r.screen() == UiScreen::Off);
+}
+
+TEST_CASE("ui: Off waits for the later of the last press and the last pulse") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  r.button(press(kUp, kT0 + sec(30)));  // wake press? no: already on, steps
+  r.run_until(kT0 + sec(89));
+  CHECK(r.screen() == UiScreen::Ride);
+  r.run_until(kT0 + sec(90));
+  CHECK(r.screen() == UiScreen::Off);
+}
+
+TEST_CASE("ui: U36 a hold across the 30 s dim timeout keeps Full: each repeat counts") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  r.button(press(kUp, kT0 + sec(2)));
+  for (std::uint64_t i = 1; i <= 200; ++i) r.button(repeat(kUp, kT0 + sec(2) + ms(250) * i));
+  CHECK(r.brightness() == UiBrightness::Full);
+  CHECK(r.m.view().level == 16);
+}
+
+TEST_CASE("ui: riding keeps the display on, dimmed, for an hour") {
+  Rig r;
+  for (std::uint64_t s = 1; s <= 3600; ++s) {
+    r.pulse(kT0 + sec(s));
+    CHECK(r.screen() != UiScreen::Off);
+  }
+  CHECK(r.brightness() == UiBrightness::Dim);
+}
+
+TEST_CASE("ui: Q10 alternative: off 30 s after the last press, pedalling neither wakes nor holds it") {
+  UiConfig cfg;
+  cfg.on_while_riding = false;
+  Rig r(cfg);
+  CHECK_FALSE(r.pulse(kT0 + sec(1)).view_changed);
+  CHECK(r.screen() == UiScreen::Off);
+  r.button(press(kUp, kT0 + sec(2)));
+  for (std::uint64_t s = 3; s < 60; ++s) r.pulse(kT0 + sec(s));
+  CHECK(r.screen() == UiScreen::Off);
+  r.button(press(kUp, kT0 + sec(100)));
+  r.run_until(kT0 + sec(130) - 1);
+  CHECK(r.brightness() == UiBrightness::Full);
+  r.run_until(kT0 + sec(130));
+  CHECK(r.screen() == UiScreen::Off);
+}
+
+TEST_CASE("ui: U19 U28 the picture shifts every 60 s through 4 offsets and wraps over a month") {
+  Rig r;
+  const std::uint8_t xs[] = {0, 1, 1, 0};
+  const std::uint8_t ys[] = {0, 0, 1, 1};
+  const std::uint64_t t = kT0 + sec(1);
+  r.pulse(t);
+  CHECK(r.m.view().shift_x == 0);
+  CHECK(r.m.view().shift_y == 0);
+  r.pulse(t + sec(59));
+  r.run_until(t + sec(60) - 1);
+  CHECK(r.m.view().shift_x == 0);
+  r.run_until(t + sec(60));
+  CHECK(r.m.view().shift_x == 1);
+  CHECK(r.m.view().shift_y == 0);
+  CHECK(r.results.back().view_changed);
+  // A month of riding with a pulse every 50 s.
+  const std::uint64_t month = sec(30ULL * 24 * 3600);
+  for (std::uint64_t s = t + sec(100); s <= t + month; s += sec(50)) r.pulse(s);
+  const std::uint64_t minutes = month / sec(60);
+  CHECK(r.m.view().shift_x == xs[minutes % 4]);
+  CHECK(r.m.view().shift_y == ys[minutes % 4]);
+}
+
+TEST_CASE("ui: the shift continues where it stopped after the display was off") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  r.pulse(kT0 + sec(59));
+  r.run_until(kT0 + sec(61));
+  CHECK(r.m.view().shift_x == 1);
+  r.run_until(kT0 + sec(200));
+  CHECK(r.screen() == UiScreen::Off);
+  r.pulse(kT0 + sec(300));
+  CHECK(r.m.view().shift_x == 1);  // not back to 0
+  r.pulse(kT0 + sec(359));
+  r.run_until(kT0 + sec(360));
+  CHECK(r.m.view().shift_y == 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The view and the result flags.
+
+TEST_CASE("ui: the status is passed through; changes while Off are not redraws") {
+  Rig r;
+  UiStatus s = r.status;
+  s.cadence_rpm = 90;
+  s.power_w = 210;
+  s.power_valid = true;
+  s.safe_mode = true;
+  s.ble_connected = true;
+  s.battery_mv = 3900;
+  s.reset_reason = 4;
+  s.address_tail = 0xBEEF;
+  s.fw_version = {'0', '.', '1'};
+  CHECK_FALSE(r.set(s, kT0 + sec(1)).view_changed);
+  UiResult res = r.pulse(kT0 + sec(2));
+  CHECK(res.view_changed);
+  const UiView& v = r.m.view();
+  CHECK(v.cadence_rpm == 90);
+  CHECK(v.power_w == 210);
+  CHECK(v.power_valid);
+  CHECK(v.safe_mode);
+  CHECK(v.ble_connected);
+  CHECK(v.battery_percent == 80);
+  CHECK(v.battery_mv == 3900);
+  CHECK(v.reset_reason == 4);
+  CHECK(v.address_tail == 0xBEEF);
+  CHECK(v.fw_version[2] == '1');
+  s.cadence_rpm = 91;
+  res = r.set(s, kT0 + sec(3));
+  CHECK(res.view_changed);
+  CHECK_FALSE(res.brightness_changed);
+  CHECK_FALSE(r.set(s, kT0 + sec(4)).view_changed);  // nothing new
+}
+
+TEST_CASE("ui: deadlines: none while off; the nearest timer while on") {
+  Rig r;
+  CHECK(r.m.ticks_until_deadline(kT0) == kNoDeadline);
+  r.button(press(kUp, kT0 + sec(1)));
+  CHECK(r.m.ticks_until_deadline(kT0 + sec(1)) == sec(30));       // dim
+  CHECK(r.m.ticks_until_deadline(kT0 + sec(31)) == 0);            // overdue
+  r.run_until(kT0 + sec(31));
+  CHECK(r.m.ticks_until_deadline(kT0 + sec(31)) == sec(30));      // off and shift both at 61 s
+}
+
+TEST_CASE("ui: equal and backward timestamps change nothing and never crash") {
+  Rig r;
+  r.pulse(kT0 + sec(10));
+  const UiView before = r.m.view();
+  UiResult res = r.m.poll(kT0 + sec(10));
+  CHECK_FALSE(res.view_changed);
+  CHECK_FALSE(res.brightness_changed);
+  res = r.m.poll(kT0);  // backwards
+  CHECK_FALSE(res.view_changed);
+  CHECK(r.m.view().screen == before.screen);
+  // A backward press is taken at the newest time.
+  res = r.m.on_button(press(kUp, kT0));
+  CHECK(is_set_level(res, 6));
+  r.run_until(kT0 + sec(10) + sec(30) - 1);
+  CHECK(r.brightness() == UiBrightness::Full);
+  r.run_until(kT0 + sec(10) + sec(30));
+  CHECK(r.brightness() == UiBrightness::Dim);
+}
+
+TEST_CASE("ui: a late poll walks the timers in order") {
+  UiModel m;
+  m.set_status(riding_status(), kT0);
+  m.on_activity(ActivityEvent::BecameActive, kT0 + sec(1));  // wakes, LEVEL? for 15 s
+  UiStatus s = riding_status();
+  s.battery = BatteryState::WARNING;
+  m.set_status(s, kT0 + sec(1));  // LOW BATTERY covers LEVEL?, whose 15 s already run
+  CHECK(m.view().screen == UiScreen::LowBattery);
+  UiResult res = m.poll(kT0 + sec(100));  // 5 s + 15 s + off at 61 s, all passed
+  CHECK(res.view_changed);
+  CHECK(res.brightness_changed);
+  CHECK(m.view().screen == UiScreen::Off);
+}
+
+TEST_CASE("ui: 64-bit time near 2^40 works the same") {
+  Rig r;
+  const std::uint64_t t = (1ULL << 40) + 7;
+  r.pulse(t);
+  r.activity(ActivityEvent::BecameActive, t);
+  r.run_until(t + sec(15) - 1);
+  CHECK(r.screen() == UiScreen::LevelPrompt);
+  r.run_until(t + sec(15));
+  CHECK(r.screen() == UiScreen::Ride);
+  r.run_until(t + sec(60));
+  CHECK(r.screen() == UiScreen::Off);
+}
+
+TEST_CASE("ui: an hour of random inputs keeps every invariant after every step") {
+  Rig r;
+  std::uint32_t seed = 4242;
+  auto next = [&seed](std::uint32_t n) {
+    seed = seed * 1103515245u + 12345u;
+    return ((seed >> 16) & 0x7fff) % n;
+  };
+  std::uint64_t t = kT0 + 1;
+  std::set<UiScreen> seen;
+  while (t < kT0 + sec(3600)) {
+    t += ms(next(4000)) + 1;
+    if (next(40) == 0) t += sec(90);  // now and then a pause long enough to go dark
+    UiStatus s = r.status;
+    switch (next(12)) {
+      case 0: r.apply(r.button(press(next(2) ? kUp : kDown, t)), t); break;
+      case 1: r.apply(r.button(repeat(next(2) ? kUp : kDown, t)), t); break;
+      case 2: r.button(both(ButtonEventKind::BothHeld2s, t)); break;
+      case 3: r.button(both(ButtonEventKind::BothReleased, t)); break;
+      case 4: r.activity(next(2) ? ActivityEvent::BecameActive : ActivityEvent::BecameIdle, t); break;
+      case 5:
+        s.battery = next(3) == 0 ? BatteryState::WARNING : BatteryState::OK;
+        r.set(s, t);
+        break;
+      case 6:
+        s.trust = next(3) == 0 ? TrustState::CONFLICT : TrustState::ASSUMED;
+        r.set(s, t);
+        break;
+      case 7:
+        s.level = static_cast<std::uint8_t>(next(17));
+        r.set(s, t);
+        break;
+      default: r.pulse(t); break;
+    }
+    seen.insert(r.screen());
+    r.run_until(t + sec(1) + 1);  // and what the timers make of it
+    t = r.now;
+    seen.insert(r.screen());
+  }
+  r.button(both(ButtonEventKind::BothHeld10s, t + 1));
+  CHECK(r.screen() == UiScreen::Off);
+  CHECK(seen.size() == 6);
+}
+
+TEST_CASE("ui: a poll at the end of time returns; CHECK LEVEL has no timeout to reach") {
+  UiModel m;
+  m.on_pulse(kT0);
+  UiStatus s = riding_status();
+  s.trust = TrustState::CONFLICT;
+  m.set_status(s, kT0);
+  CHECK(m.view().screen == UiScreen::CheckLevel);
+  m.poll(UINT64_MAX);
+  CHECK(m.view().screen == UiScreen::Off);
+}

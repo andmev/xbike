@@ -1,0 +1,143 @@
+#pragma once
+// UI model (architecture 3.4.1, plan section 5): what the display shows, with no pixels.
+//
+// Inputs: button events (button.h), activity edges, accepted reed pulses, the device status and
+// time. Output: the current UiView, plus per call an edge-triggered UiResult that says whether the
+// picture or the panel brightness changed and which command, if any, the app must carry out.
+//
+// The level: the app (level_trust) is the source of truth. This model mirrors the level it is told
+// through set_status() and proposes edits (SetLevel). It updates its mirror at once when it
+// proposes, so repeats compose before the app echoes the level back; the next set_status() wins.
+//
+// The display is on while a press or a pulse keeps it alive (Full for 30 s after a press, then
+// Dim; Off 60 s after the last press and the last accepted pulse). On top of the ride screen come
+// messages, highest first: INFO (user-requested), LOW BATTERY, CHECK LEVEL, LEVEL?. One is shown at
+// a time. DECISION: a timed message starts its timer when it first becomes visible, so messages due
+// together follow one another; INFO's 10 s count from BothHeld2s. DECISION: messages never switch
+// the display on; they wait for the next wake.
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+#include "xbike/activity.h"     // ActivityEvent, kNoDeadline
+#include "xbike/battery.h"      // BatteryState
+#include "xbike/button.h"       // ButtonEvent
+#include "xbike/level_trust.h"  // TrustState, kMinLevel, kMaxLevel
+#include "xbike/ticks.h"
+#include "xbike/ui_view.h"
+
+namespace xbike {
+
+struct UiConfig {
+  std::uint64_t full_ticks = 30ULL * kTicksPerSecond;  // Full brightness after the last press
+  std::uint64_t off_ticks = 60ULL * kTicksPerSecond;   // Off after the last press and the last pulse
+  // Open question Q10. true (default): pedalling keeps the display on, dimmed. false: the
+  // alternative, the display is off `full_ticks` after the last press and pedalling neither wakes
+  // it nor keeps it on (a LEVEL? prompt then waits for the next press to be seen).
+  bool on_while_riding = true;
+  std::uint64_t prompt_ticks = 15ULL * kTicksPerSecond;      // LEVEL? at ride start
+  std::uint64_t low_battery_ticks = 5ULL * kTicksPerSecond;  // LOW BATTERY
+  std::uint64_t info_ticks = 10ULL * kTicksPerSecond;        // INFO, from BothHeld2s
+  // INFO counts down the last `countdown_ticks` before BothHeld10s, which comes this long after
+  // BothHeld2s.
+  std::uint64_t info_to_bootloader_ticks = kBothBootloaderHoldTicks - kBothInfoHoldTicks;
+  std::uint64_t countdown_ticks = 5ULL * kTicksPerSecond;
+  std::uint64_t shift_ticks = 60ULL * kTicksPerSecond;  // burn-in pixel shift while on
+};
+
+// Everything the app knows that the screen shows or the rules depend on.
+struct UiStatus {
+  std::uint8_t level = 0;  // the level in use (level_trust), 1..16; 0 = none stored
+  TrustState trust = TrustState::NO_LEVEL;
+  BatteryState battery = BatteryState::OK;
+  std::uint8_t battery_percent = 0;
+  bool charging = false;
+  bool ble_connected = false;
+  std::uint16_t cadence_rpm = 0;
+  std::uint16_t power_w = 0;
+  bool power_valid = false;
+  bool safe_mode = false;
+  // Information screen.
+  std::array<char, 16> fw_version{};
+  std::uint16_t battery_mv = 0;
+  std::uint8_t reset_reason = 0;
+  std::uint16_t address_tail = 0;
+};
+
+enum class UiCommand : std::uint8_t {
+  None,
+  SetLevel,         // the rider chose `UiResult::level`: a rider decision for level_trust
+  ConfirmLevel,     // a press closed LEVEL? or CHECK LEVEL: the rider confirms the level in use
+  EnterBootloader,  // both held 10 s: the display is already off in this view
+};
+
+// Edge-triggered result of one call.
+struct UiResult {
+  bool view_changed = false;        // redraw: the picture differs (never while staying Off)
+  bool brightness_changed = false;  // switch the panel: Off / Dim / Full differs
+  UiCommand command = UiCommand::None;
+  std::uint8_t level = 0;  // SetLevel only
+};
+
+class UiModel {
+ public:
+  explicit UiModel(const UiConfig& config = UiConfig()) : cfg_(config) {}
+
+  UiResult on_button(const ButtonEvent& event);  // time is event.at
+  UiResult on_activity(ActivityEvent event, std::uint64_t ticks);
+  UiResult on_pulse(std::uint64_t ticks);  // an accepted reed pulse
+  UiResult set_status(const UiStatus& status, std::uint64_t ticks);
+  UiResult poll(std::uint64_t now_ticks);
+
+  // Ticks from `now_ticks` until poll() could change the view (0 if already due), or kNoDeadline.
+  std::uint64_t ticks_until_deadline(std::uint64_t now_ticks) const;
+
+  const UiView& view() const { return view_; }
+
+ private:
+  // Messages in priority order, highest first.
+  enum Message : std::size_t { kInfo, kLowBattery, kCheckLevel, kLevelPrompt, kMessageCount };
+
+  struct Slot {
+    bool due = false;    // waiting to be shown, or shown
+    bool shown = false;  // its timer runs
+    std::uint64_t until = 0;
+  };
+
+  std::uint64_t advance(std::uint64_t ticks);
+  void transition(std::uint64_t at);
+  std::uint64_t next_transition() const;
+  UiResult finish(const UiView& before, UiResult result);
+  void refresh(std::uint64_t at);
+  void compose(std::uint64_t at);
+  std::size_t top() const;
+
+  bool touch(std::uint64_t at);  // a button event: returns whether the display was already on
+  bool keep_on(std::uint64_t at, std::uint64_t keep);
+  void wake(std::uint64_t at);
+  void raise(std::size_t message);
+  UiResult on_press(ButtonId id, std::uint64_t at);
+  UiResult propose_level(int wanted);
+  UiResult confirm_level();
+  std::uint8_t countdown_s(std::uint64_t at) const;
+  std::uint64_t countdown_due(std::uint64_t at) const;
+
+  UiConfig cfg_;
+  UiView view_{};
+  UiStatus status_{};
+  std::uint8_t level_ = 0;  // mirror of the app's level, ahead of it right after a SetLevel
+  std::uint64_t now_ = 0;
+
+  bool on_ = false;
+  std::uint64_t full_until_ = 0;
+  std::uint64_t on_until_ = 0;
+  std::uint64_t next_shift_at_ = 0;
+  std::size_t shift_index_ = 0;
+
+  std::array<Slot, kMessageCount> slots_{};
+  bool hold_consumed_ = false;  // the current hold woke, confirmed or dismissed: its repeats are ignored
+  bool chord_held_ = false;     // between BothHeld2s and the end of the hold
+  std::uint64_t bootloader_at_ = 0;
+};
+
+}  // namespace xbike
