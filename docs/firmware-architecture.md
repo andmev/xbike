@@ -101,7 +101,7 @@ what it posts and executes.
 | `BleConnected`, `BleDisconnected`, `BleSubscribed` | Bluetooth host callbacks | connection id; characteristic (CSC, CPS, Battery) and on/off | implemented |
 | `BatterySample` | power adapter work item, the reply to `SampleBattery` | mV, USB present, charging | implemented |
 | `Boot` | `main()`, before any radio | reset reason, previous uptime, boot battery, restored level, crash history, journal bytes, settings flags, crash fingerprint, pulses per revolution, `matter_enabled` (false in the product; the flag of the optional track); since FW3.4 also the buttons held at boot (`up_held`, `down_held`: such a button stays silent until released, U15, U16), the firmware version and the Bluetooth address tail (INFO screen) | implemented |
-| `ButtonEdge` | button GPIO ISR | `button` (Up, Down; a Mode button is not modelled), `pressed`, time (the event's `ticks`); raw edges, the core debounces | implemented (core, FW3.4); adapter FW3.5 (`buttons_null.cpp` until then) |
+| `ButtonEdge` | button GPIO ISR | `button` (Up, Down; a Mode button is not modelled), `pressed`, time (the event's `ticks`); raw edges, the core debounces | implemented (core, FW3.4); adapter `buttons_gpio.cpp` (FW3.5) |
 | `HomeSetpointWritten`, `HomeModeWritten`, `ThreadState`, `MatterState` | CHIP thread | — | in the core, never posted by the product build: optional track, appendix A.1 |
 
 | Command | To | Status |
@@ -125,7 +125,7 @@ which keeps "cadence is untouchable" true for display faults by construction.
 
 | Thread | What it does | Note |
 |---|---|---|
-| GPIO PORT ISR (reed today; reed and buttons from FW3.5) | takes `now_ticks()` first, then `post_from_isr` (`K_NO_WAIT`), one event per changed pin | a full queue drops the event and counts it (`events lost` in diagnostics); never blocks. Planned for buttons: after posting an edge a button pin's interrupt is masked for 5 ms and its current level is posted when it is unmasked, so a noisy button posts at most about 200 events per second (U30) |
+| GPIO PORT ISR (reed today; reed and buttons from FW3.5) | takes `now_ticks()` first, then `post_from_isr` (`K_NO_WAIT`), one event per changed pin | a full queue drops the event and counts it (`events lost` in diagnostics); never blocks. Buttons: no mask and no rate limit: a chattering line posts every edge (up to about 1000 events per second from a 1 kHz chatter), the queue drops the overflow and counts it, the core debounces (U30). An edge whose post failed is re-posted from a work item (about 50 ms) with the pin's current level, so a lost release cannot leave the core believing the button is held |
 | `k_timer` expiry (ISR) | `ArmTick` / `ArmTimer` → `Tick` event | implemented |
 | `app` (ours) | event → `AppCore::handle` → execute commands → feed the watchdog; waits at most 20 s for an event (`CONFIG_XBIKE_WDT_FEED_INTERVAL_MS`) | priority −9 (`K_PRIO_COOP(7)`): cooperative, above the Bluetooth host RX thread (−8) and the system work queue (−1), below the SoftDevice Controller RX thread (−10). Stack 3 kB. Calls `bt_gatt_notify` and settings writes. The only place with logic |
 | Bluetooth host RX, system work queue | callbacks → events; advertising (re)start in `adv_work`; the battery burst (5 conversions 3 ms apart) | implemented |
@@ -290,7 +290,7 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
 - Pin D0 (P0.02), active low, **no internal pull** (`CONFIG_XBIKE_REED_PULLUP=n`): the console keeps about 3 V on the
   line even while it sleeps (3.055 V and 3.038 V measured, Variant A) [M]. A 1 kΩ series resistor limits the current
   if anything goes wrong. Variant B (internal pull-up) stays selectable in Kconfig.
-- Edges through the **PORT/SENSE** event (`sense-edge-mask` bit 2 on `gpio0`), not a GPIOTE IN channel: about 2.4 µA
+- Edges through the **PORT/SENSE** event (`sense-edge-mask` on `gpio0`: bits 2, 3 and 28 = reed, UP, DOWN), not a GPIOTE IN channel: about 2.4 µA
   instead of 17 µA idle [P]. Both edges are posted; the core debounces (`debounce`, 100 ms dead time).
 - **One pulse per crank revolution** [M] (`CONFIG_XBIKE_PULSES_PER_REV=1`, passed to the core in `Boot`).
 - Timestamp: `k_uptime_ticks()` (64 bit, 30.5 µs), taken first in the ISR. Not `k_cycle_get_32()`: it wraps in 36 h.
@@ -425,7 +425,7 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 - Adapter: the same pattern as the reed adapter (own devicetree node, both edges, timestamp in the ISR, events to the
   queue). Not Zephyr's input subsystem: debouncing and timing stay in the tested core.
 - Debounce 20 ms and gestures in `button` (section 4); the timing of repeats and chords is in 3.4.1.
-- Wake: the button pins join the reed in `sense-edge-mask` (bits 2, 3 and 28 = `0x1000000C`, planned). A PORT event
+- Wake: the button pins join the reed in `sense-edge-mask` (bits 2, 3 and 28 = `0x1000000C`, one statement in the overlay's `gpio sense mask` block; each adapter asserts its own pin at build time). A PORT event
   wakes the CPU from System ON sleep; nothing is polled. A button does not wake the device from LOW_BATTERY (System
   OFF clears every GPIO wake source): only USB or RESET does (U24).
 
@@ -638,7 +638,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | U27 | Press while IDLE, nobody pedalling | the display wakes; Bluetooth stays off; off 60 s after the last press | U |
 | U28 | Pixel-shift counter over a month | cycles and wraps; no overflow (64-bit time) | U |
 | U29 | Any screen at any pixel offset | nothing drawn outside the 128 × 64 buffer (sanitizers) | U |
-| U30 | A noisy button (1 kHz chatter) | at most about 200 events per second from that pin (5 ms mask); reed pulses and notifications are not lost | S |
+| U30 | A noisy button (1 kHz chatter) | no rate limit: every edge is posted (about 1000 per second), the queue drops the overflow and counts it, the core debounces; the app thread keeps running and reed pulses and notifications are not lost | S |
 | U31 | The knob is turned without pressing a button | the device does not know; covered by the prompt, the cap and the coast check (P5–P8) | — |
 | U32 | INFO screen left alone | back to the previous screen after 10 s (proposed) | U |
 | U33 | CHECK LEVEL shown | any press sets the level again (±1) → ASSUMED → power resumes; a rider whose level was right presses + then − | U |
@@ -822,7 +822,7 @@ firmware/
 │   │                              # usb_bootloader_touch, *_null stubs (buttons and display until
 │   │                              # FW3.5 / FW3.6); planned: buttons_gpio.cpp, display_ssd1306.cpp
 │   ├── src/adapters/{ble,store,usb,watchdog}/     # Zephyr-free halves, tested on the host
-│   ├── boards/xiao_ble.overlay    # layout, reed sense-edge-mask, P0.14 hog, SAADC, pwm0 off, retained RAM
+│   ├── boards/xiao_ble.overlay    # layout, the `gpio0` sense-edge-mask (reed, UP, DOWN), P0.14 hog, SAADC, pwm0 off, retained RAM
 │   │                              # planned: i2c1 + SSD1306 node, button nodes, sense bits 3 and 28
 │   ├── dts/bindings/xbike,reed.yaml               # planned: a binding for the buttons
 │   ├── prj.conf, ble_only.conf, release.conf, debug.conf, bench.conf, Kconfig.xbike

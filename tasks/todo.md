@@ -260,11 +260,12 @@ stays in the core for the optional track but is not wired in.
 **What:** two GPIO inputs (D1, D2; D3 reserved) with internal pull-ups, both edges, the low-power SENSE mechanism,
 ISR timestamps, events to the queue. Same pattern as the reed adapter.
 **Acceptance:**
-- [ ] Simulator test (`gpio_emul`): 500 presses with bounce on each button arrive in order with ISR timestamps; a
+- [x] Simulator test (`gpio_emul`): 500 presses with bounce on each button arrive in order with ISR timestamps; a
       button held for a simulated hour produces no further edges; both buttons together are seen as two edges.
-- [ ] The generated devicetree shows pull-ups and the SENSE mask for both pins; release and debug builds pass the UF2
+- [x] The generated devicetree shows pull-ups and the SENSE mask for both pins; release and debug builds pass the UF2
       check; the pin-safety check (P0.14) still passes.
 **Verification:** `firmware/scripts/test_zephyr.sh`, `firmware/scripts/build.sh ble_only release` · **Dependencies:** FW3.4 · **Size:** S
+> Deviation from U30: the adapter does not rate-limit; a chattering line is bounded by the event queue (overflow dropped and counted) and a work item re-posts the level after a dropped edge.
 
 #### FW3.6 🤖 Adapter: display
 **What:** SSD1306 over I2C (`i2c1`, D4/D5) through Zephyr's display driver: write the core's framebuffer, set
@@ -311,9 +312,9 @@ DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
 > main board at a socket marked `− O E +`; a separate single black wire runs from pin `O` towards the FitShow module.
 **Acceptance:**
 - [x] Photos of both sides of the pulse board and of the console socket.
-- [ ] Continuity with the board unpowered: the single black wire's far end to pin `O` (expected: beeps, so it is only a
-      copy of the output for the stock Bluetooth module and is not needed); `E` to `−` (beeps → `E` is ground; no beep
-      → `E` is an input, probably "enable"); `+` to `−` must not beep.
+- [x] Continuity with the board unpowered (2026-11-29): the single black wire is soldered directly to pin `O` (a copy of
+      the output for the stock Bluetooth module, not needed); `E` to `−` silent, so `E` is not ground but an input
+      (probably enable); `+` to `−` silent (no short).
 - [ ] On the device (female jumper wires, USB power): `+` to 3V3, `−` to GND, `O` to D6, `E` per the result above;
       the debug build logs every edge on D6; current measured in series with `+` with hands off and on.
 **Dependencies:** none · **Size:** S · **Risk:** R14

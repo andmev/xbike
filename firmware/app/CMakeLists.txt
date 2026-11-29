@@ -43,8 +43,8 @@ target_sources(app PRIVATE src/adapters/led_gpio.cpp)
 # display (FW3.6): the SSD1306 adapter (display_null.cpp stays for builds without a panel).
 target_sources(app PRIVATE src/adapters/display_ssd1306.cpp src/adapters/display/display_engine.cpp
   src/adapters/display/zephyr_panel.cpp)
-# buttons (FW3.5): null stub until its package replaces it.
-target_sources(app PRIVATE src/adapters/buttons_null.cpp)
+# buttons (FW3.5): the GPIO adapter.
+target_sources(app PRIVATE src/adapters/buttons_gpio.cpp)
 # The UF2 bootloader restart: EnterBootloader (both buttons 10 s, every build) and the USB touch.
 target_sources(app PRIVATE src/adapters/bootloader.cpp)
 target_sources(app PRIVATE src/adapters/power_nrf.cpp src/adapters/power_hw_nrf.cpp)
@@ -82,6 +82,21 @@ if(CONFIG_XBIKE_BENCH_FAKE_REED)
   target_sources(app PRIVATE src/adapters/reed_fake.cpp)
 else()
   target_sources(app PRIVATE src/adapters/reed_gpio.cpp)
+endif()
+# pulse probe (bench): grip heart-rate board diagnostics. Same rule as the fake reed: a release image
+# must never contain it, so an attempt is an error, not a silent drop.
+if(NOT CONFIG_XBIKE_DEBUG_BUILD)
+  foreach(xbike_conf ${merge_config_files})
+    file(STRINGS ${xbike_conf} xbike_probe_hit REGEX "^CONFIG_XBIKE_PULSE_PROBE=y")
+    if(xbike_probe_hit)
+      message(FATAL_ERROR "CONFIG_XBIKE_PULSE_PROBE=y in ${xbike_conf}, but this is not a debug-class "
+                          "build (CONFIG_XBIKE_DEBUG_BUILD=n): the pulse probe is for the bench "
+                          "variant only, never for a release image")
+    endif()
+  endforeach()
+endif()
+if(CONFIG_XBIKE_PULSE_PROBE)
+  target_sources(app PRIVATE src/adapters/pulse_probe.cpp)
 endif()
 # store (FW2.7): settings on NVS (store_null.cpp remains as the stub for builds without flash).
 target_sources(app PRIVATE src/adapters/store_settings.cpp src/adapters/store/store_codec.cpp

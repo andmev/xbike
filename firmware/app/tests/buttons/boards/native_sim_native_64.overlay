@@ -1,0 +1,13 @@
+/* The same nodes as boards/xiao_ble.overlay, on the emulated GPIO port of native_sim. */
+/ {
+	xbike_reed: xbike-reed {
+		compatible = "xbike,reed";
+		gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+	};
+
+	xbike_buttons: xbike-buttons {
+		compatible = "xbike,buttons";
+		up-gpios = <&gpio0 3 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		down-gpios = <&gpio0 28 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+	};
+};

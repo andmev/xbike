@@ -43,6 +43,15 @@ config XBIKE_BENCH_FAKE_REED
 	  bench.conf. CMakeLists.txt stops the configuration if it is y without XBIKE_DEBUG_BUILD, so a
 	  release image can never contain the fake.
 
+config XBIKE_PULSE_PROBE
+	bool "Bench: probe of the grip heart-rate board on D6/D7 (never in a release image)"
+	depends on XBIKE_DEBUG_BUILD
+	default n
+	help
+	  y: pulse_probe.cpp records every edge of the board's O output (D6) and cycles the E line (D7)
+	  through input / driven high / driven low, logging "pulse:" and "probe:" lines. Set only by
+	  bench.conf. CMakeLists.txt stops the configuration if it is y without XBIKE_DEBUG_BUILD.
+
 config XBIKE_USB_BOOTLOADER_TOUCH
 	bool "Bench: restart into the UF2 bootloader on the 1200 baud touch (never in a release image)"
 	depends on XBIKE_DEBUG_BUILD && USB_DEVICE_STACK_NEXT

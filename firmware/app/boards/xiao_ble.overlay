@@ -31,12 +31,6 @@
 		gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
 	};
 };
-
-/* P0.02 uses the SENSE/PORT-event path for edges, not a GPIOTE IN channel (about 2.4 uA instead
- * of 17 uA idle). Bit 2 = pin 2 of port 0. */
-&gpio0 {
-	sense-edge-mask = <0x00000004>;
-};
 /* --- reed adapter end --- */
 /* --- power adapter begin --- (FW2.5, docs/firmware-architecture.md 5.6; power and led adapters)
  *
@@ -145,6 +139,46 @@
 	};
 };
 /* --- watchdog adapter end --- */
+
+/* --- buttons adapter begin --- */
+/* UP = D1 = P0.03, DOWN = D2 = P0.28 (docs/build-guide.md). Each button connects the pin to GND:
+ * active low, internal pull-up, pressed = LOW. D3 = P0.29 is reserved and NOT configured.
+ * A pressed button draws about 3 V / 13 kOhm = 230 uA through the pull-up, only while held. */
+/ {
+	xbike_buttons: xbike-buttons {
+		compatible = "xbike,buttons";
+		up-gpios = <&gpio0 3 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+		down-gpios = <&gpio0 28 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+	};
+};
+/* --- buttons adapter end --- */
+
+/* --- gpio sense mask begin --- */
+/* The ONE place that sets `sense-edge-mask` of &gpio0. A pin in the mask uses the SENSE/PORT-event
+ * path for edges, not a GPIOTE IN channel (about 2.4 uA instead of 17 uA idle). When a pin is
+ * added, add its bit here; each adapter static_asserts its own pin (src/adapters/sense_mask.h).
+ *
+ *   bit  pin    owner                                       value
+ *     2  P0.02  reed adapter (reed_gpio.cpp)                0x00000004
+ *     3  P0.03  buttons adapter, UP (buttons_gpio.cpp)      0x00000008
+ *    28  P0.28  buttons adapter, DOWN (buttons_gpio.cpp)    0x10000000
+ */
+&gpio0 {
+	sense-edge-mask = <0x1000000c>;
+};
+/* --- gpio sense mask end --- */
+
+/* --- pulse probe begin --- (bench diagnostics, src/adapters/pulse_probe.cpp; debug-class builds only)
+ * Grip pulse board: O -> D6 = P1.11, E -> D7 = P1.12. Nothing else uses these pins. The node alone
+ * creates no code: only pulse_probe.cpp (CONFIG_XBIKE_PULSE_PROBE) refers to it. */
+/ {
+	xbike_pulse_probe: xbike-pulse-probe {
+		compatible = "xbike,pulse-probe";
+		out-gpios = <&gpio1 11 GPIO_ACTIVE_HIGH>;
+		en-gpios = <&gpio1 12 GPIO_ACTIVE_HIGH>;
+	};
+};
+/* --- pulse probe end --- */
 
 /* --- display adapter begin --- (FW3.6, docs/firmware-architecture.md 5.4)
  *
