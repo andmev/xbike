@@ -334,6 +334,8 @@ pulse board. The grip wires on `CN2` stay soldered. Tape a flag on each `CN1` wi
 - [ ] All console parts are kept in a bag (main board, Bluetooth module, button strip, display glass, battery box).
 **Dependencies:** FW3.10 · **Size:** S
 
+> **Reverse engineering in progress:** `tasks/pulse-re.md` (started 2026-11-29, owner's request).
+>
 > **Parked 2026-11-29 (owner's decision):** FW3.12–FW3.14 wait until the pulse board's signal is decoded. Findings so
 > far: `docs/findings.md`, sections "Grip pulse board on the bench" and "Pulse board driven by the stock console".
 > The way forward: put the console's LCD glass back and record `O` while the console shows its pulse reading.

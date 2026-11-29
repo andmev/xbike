@@ -1,0 +1,85 @@
+# Reverse engineering the grip pulse board (SH601-M1)
+
+Goal: a heart rate from the bike's grips that is roughly right (within about ±5 bpm of the Watch while the rider holds
+still), so the grip plates are not dead parts. Started 2026-11-29 at the owner's request; until it succeeds, FW3.12–FW3.14
+stay parked. Background: `docs/findings.md` (sections "Grip pulse board on the bench", "Pulse board driven by the stock
+console", "What the pulse board looks like").
+
+## What is known
+
+- Header `+ E O −`: `E` is an active-high enable, `O` an open-collector output (needs a pull-up). Grip side `R C C L`.
+- The chip is under epoxy (no marking, no crystal). No datasheet exists publicly.
+- With `E` high and hands on the grips, `O` sends a steady train of short low pulses every ~100 ms (about 2.3 ms low).
+  Nothing with hands off. On the device's 3.3 V the spacing is fixed (jitter 0.06 ms); on the console's ≈3 V it wanders
+  between 100 and 111 ms.
+- At wake the console sends ~30 bursts on `E` (12 pulses at 50 Hz, once a second), then holds `E` high.
+- The FitShow module reported 158–160 bpm at rest, which matches the strongest rhythm in the spacing wander: probably
+  noise. The owner remembers the console's own display showing a roughly normal pulse — **not yet checked against
+  the Watch**.
+- Every documented grip board elsewhere sends one pulse per heartbeat (width 1–200 ms). A fixed 10 Hz train is unusual.
+- Our own BLE advertising disturbs `O` (long lows every 1022.5 ms): record with the radio silent.
+
+## Hypotheses (what could carry the beat)
+
+- **H1 spacing:** the beat shifts the spacing of the 100 ms pulses (one longer or shorter gap per beat).
+- **H2 width:** the beat changes the width of some pulses (a width code, like the Tectrix patent's 278 µs units). The
+  console recording could not show it: with only the console's weak pull-up the edges were slow and the widths random.
+- **H3 gaps:** one pulse is missing, or one long low appears, per beat.
+- **H4 serial:** the train is serial data (bit lengths would be multiples of e.g. 104 µs at 9600 baud) carrying a number.
+- **H5 start-up:** the board only reports beats after the console's burst pattern on `E`; our bench never sent it.
+- **H0 none:** the board's output does not carry a usable beat at all; the console's display is also guessing.
+
+## Step 0 — tools (before session 1)
+
+- [ ] **Listen build with a stiff pull-up on `O`.** Probe listen mode (drives nothing, radio silent) but with a pull-up
+      on `O`, so widths are sharp. Preferred: an external 4.7 kΩ from `O` to the board's `+` (the console's supply).
+      Fallback if no resistor is at hand: the device's internal pull-up (to 3.3 V; the console runs at ≈3 V, so this
+      is only for a short session). Log every edge of `O` and `E` with its tick (30.5 µs resolution).
+- [ ] **Analysis script** `tools/hil/pulse_analyze.py` (stdlib, host tests): reads the console log and prints, per hold
+      and per 10 s window: the spacing series, a histogram of low and high widths (to 30 µs), counts of missing pulses
+      and long lows, a check for bit-length clusters (H4), and the rhythm in the spacing and widths near a given
+      reference bpm (H1–H3). Output: for each hypothesis, the bpm it would give against the reference.
+- [ ] **E-pattern replay** in the bench probe: drive `E` with the console's start-up pattern (30 bursts of 12 pulses at
+      50 Hz, then high), so H5 can be tested on the bench without the console.
+
+## Session 1 — the console as reference (owner, with the LCD glass back)
+
+Goal: find out whether the console's display is right at all (H0), and record `O` cleanly next to it.
+
+1. Owner: put the LCD glass back on the console; the pulse board plugged into the console as stock; console on its
+   batteries.
+2. Owner: the device listens in parallel, as last time: device GND → board `−`, D6 → `O`, D7 → `E`. Add the 4.7 kΩ
+   from `O` to `+` if available.
+3. Claude: flash the listen build (`flash.sh`, no button needed), start the live view with a clock on the Mac screen.
+4. Owner: start an "Indoor Cycle" workout on the Watch (dense heart-rate samples). Film with the phone, in one frame:
+   the console display, the Watch, the Mac screen with the clock.
+5. Protocol: 30 s hands off → hold 2 min at rest → 30 s off → 20 squats → hold 2 min (pulse falling from ~110) →
+   30 s off → hold 2 min. The changing pulse in the second hold is the key: noise does not follow it.
+6. Claude: read the video frames (one per second, ffmpeg in a container) into a table of time, console value, Watch
+   value; run `pulse_analyze.py` on the log.
+
+**Decision after session 1:**
+- Console display differs from the Watch by more than ~10 bpm most of the time → H0: the board itself is the
+  problem. Go to "If it fails".
+- Console display follows the Watch → find which of H1–H4 gives the same numbers as the display. A match within
+  ±3 bpm over all three holds means the encoding is found.
+
+## Session 2 — only if needed
+
+- Bench, no console: replay the `E` pattern (H5), hands on, record, compare with the Watch.
+- Longer holds (5 min) if session 1 showed a weak rhythm that needs more data.
+
+## When the encoding is found
+
+- Unpark FW3.12 (core `heart_rate`: decoder plus plausibility filter, tests from the recordings), FW3.13 (adapter),
+  FW3.14 (bench check against the Watch).
+- Filter defaults from the research: one value per beat, accept intervals 300–2000 ms, drop an interval more than 15%
+  off the running median, show a value after 4–8 consistent beats, hands off after a few seconds without one. These
+  numbers are our choice, not from a source.
+
+## If it fails
+
+Stop after session 2 at the latest. Options, the owner decides:
+- replace the board with an ECG front-end module (AD8232 or similar) on the same grip plates, beats detected in our
+  firmware (a purchase; more firmware work);
+- keep the grips without heart rate (the Watch records it in Health anyway).
