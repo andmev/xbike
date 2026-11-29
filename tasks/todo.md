@@ -241,19 +241,20 @@ and Bluetooth symbols, short messages. Built-in fonts as constant tables. No Zep
 "rider" decision for `level_trust`; Cycling Power is sent in the product build without Matter; the Home mapping
 stays in the core for the optional track but is not wired in.
 **Acceptance:**
-- [ ] Scenario tests: full workout with the level changed by buttons mid-ride (power follows from the next
+- [x] Scenario tests: full workout with the level changed by buttons mid-ride (power follows from the next
       notification); start of ride with a stored level (power from the first second, prompt shown); first boot with no
       level (no power until a press); 12-minute pause; battery draining; crash loop → safe mode (cadence only,
       display shows a notice).
-- [ ] "Cadence is never blocked" holds in every scenario, including: display commands failing, button events flooding
+- [x] "Cadence is never blocked" holds in every scenario, including: display commands failing, button events flooding
       the queue, a button stuck pressed for an hour.
-- [ ] Level persistence unchanged: stored 10 s after the last change, only above 3.4 V.
-- [ ] The plausibility cap default moves from 350 W to 500 W for 30 s (level 16 at 90 rpm is already 330 W), and a
+- [x] Level persistence unchanged: stored 10 s after the last change, only above 3.4 V.
+- [x] The plausibility cap default moves from 350 W to 500 W for 30 s (level 16 at 90 rpm is already 330 W), and a
       press while a prompt is shown confirms the level without changing it.
 **Verification:** `firmware/scripts/test.sh` (coverage gate) · **Dependencies:** FW3.1–FW3.3 · **Size:** M
 
 #### ✅ Checkpoint FW3-core
 - [ ] Core tests green with the coverage gate; the owner has seen the screen images and agreed (or asked for changes).
+      Core side done 2026-11-29 (FW3.1–FW3.4 merged, each independently reviewed). Waiting for the owner's view on the screens.
 
 #### FW3.5 🤖 Adapter: buttons
 **What:** two GPIO inputs (D1, D2; D3 reserved) with internal pull-ups, both edges, the low-power SENSE mechanism,
