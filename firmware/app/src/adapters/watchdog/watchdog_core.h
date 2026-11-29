@@ -45,6 +45,9 @@ class WatchdogCore final : public Watchdog {
 	// logging, no flash. Safe from any context.
 	void on_fatal(std::uint32_t reason, std::uint32_t pc, std::uint32_t lr);
 
+	// Stops the 1 Hz uptime refresh (tests only: the firmware never destroys the adapter).
+	void cancel_ticker();
+
  private:
 	static void tick(k_work *work);
 	void refresh_uptime();

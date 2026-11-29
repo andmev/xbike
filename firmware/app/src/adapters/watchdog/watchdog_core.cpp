@@ -21,6 +21,11 @@ void WatchdogCore::refresh_uptime()
 	retained_seal(*hal_.retained);
 }
 
+void WatchdogCore::cancel_ticker()
+{
+	k_work_cancel_delayable(&tick_.work);
+}
+
 void WatchdogCore::tick(k_work *work)
 {
 	auto *self = reinterpret_cast<TickCtx *>(k_work_delayable_from_work(work))->self;
