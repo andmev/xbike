@@ -70,7 +70,13 @@ const bt_data kAd[] = {
 	{BT_DATA_FLAGS, sizeof(kAdFlags), kAdFlags},
 	{BT_DATA_UUID16_ALL, sizeof(kAdUuids), kAdUuids},
 	{BT_DATA_GAP_APPEARANCE, sizeof(kAdAppearance), kAdAppearance},
+	// The name is in the advertising packet itself, not only in the scan response: a passive scanner
+	// (Apple Watch's Health Devices list showed plain "Accessory") never asks for the scan response.
+	// Size: flags 3 + UUIDs 6 + appearance 4 + name 2+5 = 20 of 31 bytes.
+	{BT_DATA_NAME_COMPLETE, sizeof(CONFIG_BT_DEVICE_NAME) - 1,
+	 reinterpret_cast<const std::uint8_t *>(CONFIG_BT_DEVICE_NAME)},
 };
+static_assert(3 + 6 + 4 + 2 + (sizeof(CONFIG_BT_DEVICE_NAME) - 1) <= 31, "advertising data must fit in 31 bytes");
 const bt_data kSd[] = {
 	{BT_DATA_NAME_COMPLETE, sizeof(CONFIG_BT_DEVICE_NAME) - 1,
 	 reinterpret_cast<const std::uint8_t *>(CONFIG_BT_DEVICE_NAME)},
