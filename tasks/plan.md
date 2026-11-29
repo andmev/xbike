@@ -34,7 +34,9 @@ separate, optional track (section 11) and is not on the way to the first release
 - The device wakes on the first pedal turn or a button press and sleeps by itself. At least a month per charge.
 - The bike is not damaged and can be restored: the console is unplugged, no bike cable is cut, the console
   boards are kept.
-- The hand-grip heart-rate sensor keeps working: its pulse is shown on the display.
+- The hand-grip heart-rate sensor keeps working: its pulse is shown on the display. **Parked 2026-11-29**: the
+  pulse board is wired and switched on by the device, but its signal is not decoded yet (`docs/findings.md`); the
+  Watch records heart rate in Health meanwhile.
 - Works with two watches used in turn.
 
 **Not doing (deliberately)**

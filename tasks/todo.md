@@ -334,6 +334,11 @@ pulse board. The grip wires on `CN2` stay soldered. Tape a flag on each `CN1` wi
 - [ ] All console parts are kept in a bag (main board, Bluetooth module, button strip, display glass, battery box).
 **Dependencies:** FW3.10 · **Size:** S
 
+> **Parked 2026-11-29 (owner's decision):** FW3.12–FW3.14 wait until the pulse board's signal is decoded. Findings so
+> far: `docs/findings.md`, sections "Grip pulse board on the bench" and "Pulse board driven by the stock console".
+> The way forward: put the console's LCD glass back and record `O` while the console shows its pulse reading.
+> D6/D7 stay reserved for the pulse board; `uart0` stays disabled.
+
 #### FW3.12 🤖 Core: `heart_rate`
 **What:** turns pulse-board output edges into a heart rate that is only shown when it is believable. Pure, test-first.
 **Acceptance:**
@@ -387,6 +392,7 @@ per second until it opens. Core logic for the switching decision, adapter for th
 #### ✅ Checkpoint FW3 = the whole interaction works on the desk
 - [ ] Level from buttons, screens, cadence and power on the Watch, all from USB power without the bike.
 - [ ] The grip heart rate shows on the display while both hands are on the grips, and nothing otherwise.
+      Parked 2026-11-29 (see FW3.12): not required for this checkpoint until the pulse board is decoded.
 - [ ] The owner has used it for a simulated ride and agrees with the behaviour (brightness, timeouts, prompt).
 
 ### Stage FW4. On the bike (USB power first)
