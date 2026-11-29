@@ -1,0 +1,56 @@
+#pragma once
+// What is on the screen right now: the contract between `ui_model` (which decides it) and
+// `screen_render` (which draws it). Plain data, no behavior. Architecture 3.4.1 and 5.4.
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+namespace xbike {
+
+// Display geometry: SSD1306, 128 x 64, one bit per pixel.
+inline constexpr int kDisplayWidth = 128;
+inline constexpr int kDisplayHeight = 64;
+// Framebuffer layout: row-major, 16 bytes per row, most significant bit = leftmost pixel, 1 = lit.
+// (The display adapter converts to the controller's own layout.)
+inline constexpr std::size_t kFramebufferBytes = (kDisplayWidth / 8) * kDisplayHeight;
+using Framebuffer = std::array<std::uint8_t, kFramebufferBytes>;
+
+enum class UiScreen : std::uint8_t {
+  Off,          // nothing drawn, display asleep
+  Ride,         // level, cadence, power, battery, connection
+  LevelPrompt,  // "LEVEL?" at the start of a ride: the level inverted
+  Info,         // firmware version, battery voltage, reset reason, address tail
+  LowBattery,   // "LOW BATTERY"
+  CheckLevel,   // "CHECK LEVEL": the trust machine is in CONFLICT
+};
+
+enum class UiBrightness : std::uint8_t { Off, Dim, Full };
+
+// Everything `screen_render` needs. `ui_model` fills it; the renderer never looks elsewhere.
+struct UiView {
+  UiScreen screen = UiScreen::Off;
+  UiBrightness brightness = UiBrightness::Off;
+
+  std::uint8_t level = 0;          // 1..16, or 0 = no level stored (drawn as "--")
+  std::uint16_t cadence_rpm = 0;   // 0..250
+  std::uint16_t power_w = 0;       // valid only when power_valid
+  bool power_valid = false;        // false: draw "--" instead of a number
+  bool safe_mode = false;          // draw "SAFE" where power would be
+
+  std::uint8_t battery_percent = 0;  // 0..100
+  bool charging = false;
+  bool ble_connected = false;
+
+  // Burn-in protection: the whole picture is moved by this offset (each 0 or 1).
+  std::uint8_t shift_x = 0;
+  std::uint8_t shift_y = 0;
+
+  // Info screen only.
+  std::array<char, 16> fw_version{};   // NUL-terminated, may be cut
+  std::uint16_t battery_mv = 0;
+  std::uint8_t reset_reason = 0;       // raw code, drawn as a number
+  std::uint16_t address_tail = 0;      // last two bytes of the Bluetooth address
+  std::uint8_t bootloader_countdown_s = 0;  // > 0: "UPDATE IN n" while both buttons stay held
+};
+
+}  // namespace xbike
