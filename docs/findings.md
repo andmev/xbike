@@ -296,3 +296,20 @@ device only listened on `O` and `E` (probe listen mode, radio silent).
   now.
 - Decision pending with the owner: park the grip heart rate (the Watch records heart rate in Health anyway) or
   continue the research with longer recordings against the Watch's own heart-rate samples.
+
+## Firmware with display and button support on the board, nothing soldered yet (2026-11-29, evening)
+
+Bench build from develop 781c888 (core UI, buttons adapter, display adapter, pulse probe), flashed from the Mac
+with `firmware/scripts/flash.sh` and **no button press**: the 1200 baud touch put the board into the UF2
+bootloader, the drive appeared, the file was copied and the board restarted by itself.
+
+- Boot log: `buttons: up pin 3, down pin 28, both edges, internal pull-ups`; the display driver reports
+  `Failed to initialize device`, and the adapter logs once `display: not found (-5), running without it`.
+  Everything else runs: the absent display does not disturb the rest (corner case D1).
+- Reset reason is reported as `software` after a flash through the touch, as expected.
+- From the Mac (`XbikeCheck`): found as "Xbike"; subscribed with the battery characteristic present; one Battery
+  Level record at connect; 31 cadence notifications in 30 s at exactly 60 rpm.
+- **No Cycling Power notifications**, which is correct here: no level is stored and no button has been pressed
+  (corner case P1). The battery value itself means nothing yet: no cell is connected.
+
+Not yet observed: the display showing anything, a button press, power on the Watch.

@@ -290,6 +290,9 @@ DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
 **Dependencies:** none (can be done while FW3.1–FW3.6 are written) · **Size:** S
 
 #### FW3.8 🤖🧑 First light: bench build with the real display and buttons (experiment X8)
+> 2026-11-29: the bench build with the display and button adapters runs on the board with nothing soldered: flashed
+> without the RESET button, the absent display is reported once and ignored, cadence over Bluetooth is unaffected,
+> no power is sent while no level is set. The items below need the display and buttons.
 **What:** flash the bench build (simulated pedalling, real display and buttons).
 **Acceptance:**
 - [ ] The display shows the ride screen from the 3V3 rail without flicker; contrast full/dim is visible; it blanks
