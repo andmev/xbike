@@ -45,7 +45,8 @@ Nothing else. We do not buy any handlebar sensors.
 This decides whether the 1 MΩ resistor is needed.
 
 1. Find the **red 2-pin plug** between the console and the frame (the one that was continuity-tested earlier). Unplug it.
-2. Set the multimeter to **V⎓ (DC voltage), 20 V**.
+2. Set the multimeter to **DC voltage**. On a meter with a dial choose the 20 V range. An auto-ranging meter
+   (such as the ZL128B) has no ranges to choose: when the **V** symbol is lit and the screen says **DC**, it is ready.
 3. Press any button on the console to wake it.
 4. Put the probes on the **two pins of the half that goes to the console**. Write down the number (for example "3.01 V").
    - If the number is negative, swap the probes. The pin where the **black probe** sits when the number is
