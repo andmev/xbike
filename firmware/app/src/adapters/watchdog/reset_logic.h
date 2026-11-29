@@ -13,14 +13,13 @@ namespace xbike::app::wdt {
 // Bit values of Zephyr's hwinfo reset-cause flags (zephyr/drivers/hwinfo.h). hwinfo_nrf.c
 // translates the nRF52 RESETREAS bits into these. watchdog_nrf.cpp static_asserts the values.
 constexpr std::uint32_t kCausePin = 1u << 0;            // RESET_PIN       RESETREAS.RESETPIN
-constexpr std::uint32_t kCauseWatchdog = 1u << 1;       // RESET_WATCHDOG  RESETREAS.DOG
-constexpr std::uint32_t kCauseDebug = 1u << 2;          // RESET_DEBUG     RESETREAS.DIF
-constexpr std::uint32_t kCauseSoftware = 1u << 3;       // RESET_SOFTWARE  RESETREAS.SREQ
-constexpr std::uint32_t kCausePor = 1u << 4;            // RESET_POR
-constexpr std::uint32_t kCauseBrownout = 1u << 5;       // RESET_BROWNOUT
-constexpr std::uint32_t kCauseLowPowerWake = 1u << 10;  // RESET_LOW_POWER_WAKE: OFF / LPCOMP / NFC
-constexpr std::uint32_t kCauseCpuLockup = 1u << 11;     // RESET_CPU_LOCKUP RESETREAS.LOCKUP
-constexpr std::uint32_t kCauseUsb = 1u << 14;           // RESET_USB: wake by VBUS
+constexpr std::uint32_t kCauseSoftware = 1u << 1;       // RESET_SOFTWARE  RESETREAS.SREQ
+constexpr std::uint32_t kCauseBrownout = 1u << 2;       // RESET_BROWNOUT
+constexpr std::uint32_t kCausePor = 1u << 3;            // RESET_POR       (nRF52840: also VBUS)
+constexpr std::uint32_t kCauseWatchdog = 1u << 4;       // RESET_WATCHDOG  RESETREAS.DOG
+constexpr std::uint32_t kCauseDebug = 1u << 5;          // RESET_DEBUG     RESETREAS.DIF
+constexpr std::uint32_t kCauseLowPowerWake = 1u << 7;   // RESET_LOW_POWER_WAKE: OFF/LPCOMP/NFC
+constexpr std::uint32_t kCauseCpuLockup = 1u << 8;      // RESET_CPU_LOCKUP RESETREAS.LOCKUP
 
 // Maps the hwinfo cause to the core's reset reason. `fault_recorded` = the retained record holds
 // a fingerprint the fatal-error handler stored just before its own reboot (a software reset).
@@ -33,7 +32,7 @@ constexpr ResetReason map_reset_cause(std::uint32_t cause, bool fault_recorded)
 	if (fault_recorded && (cause & kCauseSoftware) != 0) return ResetReason::Fault;
 	if ((cause & kCausePin) != 0) return ResetReason::Pin;
 	if ((cause & kCauseSoftware) != 0) return ResetReason::Software;
-	if ((cause & (kCauseLowPowerWake | kCauseUsb)) != 0) return ResetReason::WakeUp;
+	if ((cause & kCauseLowPowerWake) != 0) return ResetReason::WakeUp;
 	if ((cause & (kCausePor | kCauseBrownout)) != 0) return ResetReason::PowerOn;
 	if (cause == 0) return ResetReason::PowerOn;  // nRF52: RESETREAS == 0 is power-on
 	return ResetReason::Unknown;                  // e.g. a debugger reset only

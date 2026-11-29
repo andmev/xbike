@@ -16,6 +16,12 @@ namespace xbike::app {
 struct ResetInfo {
 	ResetReason reason = ResetReason::Unknown;
 	std::uint32_t previous_uptime_s = 0;  // how long the previous boot ran (retained RAM)
+	// Fault fingerprint stored by the fatal-error handler just before its reboot (5.7).
+	// Valid only when fault_valid; zeros otherwise.
+	bool fault_valid = false;
+	std::uint32_t fault_pc = 0;
+	std::uint32_t fault_lr = 0;
+	std::uint32_t fault_reason = 0;  // Zephyr K_ERR_* value
 };
 
 class Watchdog {
@@ -25,6 +31,10 @@ class Watchdog {
 	// Starts the watchdog (60 s, keeps running in sleep). 0 or -errno.
 	virtual int start() = 0;
 	virtual void feed() = 0;
+	// RESET-pin resets in a row that each ended a boot lasting 2..10 s (the "5 slow RESETs"
+	// gesture, 5.5), as counted at this boot. Detection only: nothing acts on it yet. Valid after
+	// reset_info(). 0 for the null stub.
+	virtual std::uint8_t consecutive_short_resets() { return 0; }
 
  protected:
 	~Watchdog() = default;

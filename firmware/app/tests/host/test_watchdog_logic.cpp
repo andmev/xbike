@@ -23,7 +23,6 @@ TEST_CASE("reset cause: every hardware reason maps to the core's enum")
 	CHECK(map_reset_cause(kCauseSoftware, false) == ResetReason::Software);
 	CHECK(map_reset_cause(kCauseCpuLockup, false) == ResetReason::Fault);
 	CHECK(map_reset_cause(kCauseLowPowerWake, false) == ResetReason::WakeUp);
-	CHECK(map_reset_cause(kCauseUsb, false) == ResetReason::WakeUp);
 	CHECK(map_reset_cause(kCausePor, false) == ResetReason::PowerOn);
 	CHECK(map_reset_cause(kCauseBrownout, false) == ResetReason::PowerOn);
 	CHECK(map_reset_cause(0, false) == ResetReason::PowerOn);  // nRF52 RESETREAS == 0
@@ -101,7 +100,7 @@ TEST_CASE("boot: a warm reset keeps the previous uptime")
 
 TEST_CASE("boot: valid RAM after power-on or System OFF wake is discarded")
 {
-	for (std::uint32_t cause : {kCausePor, kCauseBrownout, kCauseLowPowerWake, kCauseUsb}) {
+	for (std::uint32_t cause : {kCausePor, kCauseBrownout, kCauseLowPowerWake}) {
 		Retained r = fresh();
 		r.uptime_s = 500;
 		r.short_resets = 3;

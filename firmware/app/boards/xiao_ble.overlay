@@ -123,3 +123,25 @@
 	regulator-initial-mode = <NRF5X_REG_MODE_DCDC>;
 };
 /* --- power adapter end --- */
+
+/* --- watchdog adapter begin --- (FW2.8, docs/firmware-architecture.md 5.7)
+ *
+ * 64 bytes at the very top of RAM that no reset except a loss of power clears: the previous
+ * uptime, the fault fingerprint and the slow-RESET counter (src/adapters/watchdog_nrf.cpp). A
+ * region of its own, cut off sram0, so that it is never part of .bss/.noinit and the UF2
+ * bootloader (which keeps its double-reset marker at 0x20007F7C and writes it on every pin
+ * reset) can never overlap it. The record is 28 bytes; the rest is spare.
+ */
+&sram0 {
+	reg = <0x20000000 0x3ffc0>;
+	ranges = <0x0 0x20000000 0x3ffc0>;
+};
+
+/ {
+	xbike_retained: memory@2003ffc0 {
+		compatible = "zephyr,memory-region", "mmio-sram";
+		reg = <0x2003ffc0 0x40>;
+		zephyr,memory-region = "XBIKE_RETAINED";
+	};
+};
+/* --- watchdog adapter end --- */
