@@ -183,6 +183,13 @@ protection of an empty battery. To be revisited with the measured idle current (
 
 #### 3.4.1 UI states (planned FW3.2, module `ui_model`)
 
+> **Decided 2026-11-29 (`tasks/plan.md` §5), replacing the matching "proposed" values below:** while a prompt
+> ("LEVEL?" or "CHECK LEVEL") is shown, the first press of either button only confirms the level and closes the
+> prompt; with no stored level the screen shows "LEVEL –" and the first press selects level 1; two presses within
+> 150 ms count as "both"; the information screen closes after 10 s; the display turns off 60 s after pedalling
+> stops, or 60 s after the last press when nobody is pedalling.
+
+
 Screens and brightness are two variables of one state machine. All values come from the plan's user-interface
 specification (plan section 5) unless marked "proposed".
 
@@ -341,7 +348,8 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 - **A level change mid-ride** takes effect from the next notification (the app thread handles one event at a time,
   so a notification never mixes two levels). The level is stored 10 s after the last change (no more often) and only
   while flash writes are allowed (≥ 3.40 V); otherwise the write waits (E6). Implemented in `app_core`.
-- **Plausibility cap.** Sustained power strictly above 350 W for longer than 30 s (a sample gap over 5 s restarts the
+- **Plausibility cap.** Sustained power strictly above 350 W (the value in the code today; **500 W from FW3.4**,
+  `tasks/plan.md` §9) for longer than 30 s (a sample gap over 5 s restarts the
   timer) → CONFLICT. It is active from the start, not in shadow mode. Both numbers are `LevelTrustConfig` parameters.
   Known limit: at level 16 the model gives 330 W at 90 rpm (`docs/findings.md`), so a rider above about 95 rpm at
   level 16 trips it legitimately (P12).
@@ -538,7 +546,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | P9 | NaN / overflow, going beyond `sint16` | clamped, never NaN | U |
 | P10 | A warm brake (10–14 % weaker) | not compensated; a known error | — |
 | P11 | The level is changed with a button during a coast-down | the coast result is discarded (the knob probably moved) | U (planned FW3.4) |
-| P12 | A strong rider at levels 15–16 legitimately above 350 W for 30 s | CONFLICT (known limit of the cap); the threshold is revisited with X7 data | U, X7 |
+| P12 | A strong rider at levels 15–16 legitimately above the cap for 30 s | CONFLICT and "CHECK LEVEL"; one press confirms the level and power resumes. The cap moves from 350 W to 500 W in FW3.4 and is revisited with X7 data | U, X7 |
 
 ### 7.5 Battery and power supply
 | # | Case | Expected behavior | Level |

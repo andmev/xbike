@@ -116,4 +116,4 @@ level." (Regression floors in the study test.) For a flywheel sensor with >= 4 p
 - Declare `CONFLICT` after 2 disagreeing results in a row (no agreeing one in between), as 5.3
   says; a single result never changes anything. Do not auto-correct from heavy-only results.
 - Log every result (kind, reason, level, lo, hi, intervals, quality, start rpm) in shadow mode
-  (FW4.2) to re-check these thresholds on real rides.
+  (task FW4.6) to re-check these thresholds on real rides.

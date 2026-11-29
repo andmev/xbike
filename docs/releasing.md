@@ -4,7 +4,7 @@
 
 Semantic Versioning, `vMAJOR.MINOR.PATCH`:
 
-- **MAJOR** — a change that forces users to do something: re-pair in Apple Home, re-pair the Watch, or a new
+- **MAJOR** — a change that forces users to do something: re-pair the Watch, set the level again, or a new
   flash layout (which should never happen).
 - **MINOR** — new behavior that keeps existing pairings and settings.
 - **PATCH** — fixes only.
@@ -26,8 +26,7 @@ tag `v*` and attaches to the GitHub release:
 
 | File | What |
 |---|---|
-| `xbike-<version>-ble_only.uf2` | "Bluetooth only" firmware: cadence on the Watch |
-| `xbike-<version>-full.uf2` | Full firmware with Matter (from the stage where it exists) |
+| `xbike-<version>-ble_only.uf2` | the product firmware: cadence and power for the Watch, display and buttons |
 | `SHA256SUMS` | Checksums of the files above |
 
 Every UF2 has passed `tools/fw/check_uf2.py`: it cannot touch the bootloader.
@@ -47,7 +46,7 @@ Every UF2 has passed `tools/fw/check_uf2.py`: it cannot touch the bootloader.
 - [ ] Cadence appears on an Apple Watch in an Indoor Cycle workout; a 12-minute pause is survived
 - [ ] Battery level is shown; the low-battery path was exercised at least once on this hardware revision
 - [ ] Sleep current measured after the last firmware change (target: 30 µA or less when idle)
-- [ ] From the Matter stage on: pairing in Apple Home survives the update; the level persists
+- [ ] The level and the settings survive the update; the display and both buttons work
 
 ## Installing a release (users)
 

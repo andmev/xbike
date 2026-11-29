@@ -97,7 +97,8 @@ Every task: a module in `core/src`, a header in `core/include/xbike`, tests in `
 #### FW1.3 🤖 `csc_codec` + `cps_codec`
 - [x] Reference bytes from the specification tables (CSC 5 bytes `0x02`; CPS 8 bytes `0x0020`); Feature and Sensor Location.
 - [x] 60 pulses over 1000 ms → the receiver formula gives 60 rpm from both packets; `sint16` is clamped.
-- [x] The fuzzing target builds and finds no failures in 60 s.
+- [ ] The fuzzing target builds and finds no failures in 60 s.
+      Not done: the phasing property tests exist, a real fuzzing target does not. Carried into FW5.4.
 
 #### FW1.4 🤖 `power_model`
 - [x] All vectors from FW0.5 within ±0.5 W; 0 rpm → 0 W; > 130 rpm clamped; never NaN (P2, P3, P9).
@@ -246,6 +247,8 @@ stays in the core for the optional track but is not wired in.
 - [ ] "Cadence is never blocked" holds in every scenario, including: display commands failing, button events flooding
       the queue, a button stuck pressed for an hour.
 - [ ] Level persistence unchanged: stored 10 s after the last change, only above 3.4 V.
+- [ ] The plausibility cap default moves from 350 W to 500 W for 30 s (level 16 at 90 rpm is already 330 W), and a
+      press while a prompt is shown confirms the level without changing it.
 **Verification:** `firmware/scripts/test.sh` (coverage gate) · **Dependencies:** FW3.1–FW3.3 · **Size:** M
 
 #### ✅ Checkpoint FW3-core
@@ -382,6 +385,7 @@ bridge the plug halves; a branch wire soldered mid-way on each; signal through 1
 - [ ] Storage: the level survives a power cycle and a firmware update.
 - [ ] Start below 3.30 V goes straight to power-off without starting the radio (bench supply or a drained cell).
 - [ ] Test bench: 10 000 revolutions at varying cadence from the pulse generator: 0 lost or extra.
+- [ ] A fuzzing target for the Bluetooth codecs and the coast estimator runs 60 s in CI without a failure.
 **Dependencies:** FW5.1 · **Size:** M
 
 #### FW5.5 🧑🤖 Two weeks of real use

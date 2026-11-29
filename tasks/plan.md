@@ -186,15 +186,20 @@ RESET button. On the real board: boots, advertises as "Xbike", an Apple Watch sh
 
 - **Buttons.** Short press of UP / DOWN: level +1 / −1, limited to 1…16. Holding a button repeats 4 times per
   second after 0.6 s. If the display is off, the first press only wakes it and does not change the level.
-  Both buttons held 2 s: information screen. Both held 10 s: restart into the firmware-update mode.
+  Both buttons held 2 s: information screen (closes by itself after 10 s). Both held 10 s: restart into the
+  firmware-update mode. Two presses within 150 ms of each other count as "both".
+- **Confirming without changing.** While a prompt is on the screen ("LEVEL?" or "CHECK LEVEL"), the first press of
+  either button only confirms the level shown and closes the prompt; further presses change the level.
+- **No stored level** (first start, or after the settings were reset): the screen shows "LEVEL –"; the first press
+  selects level 1 and further presses change it. No power is sent until then.
 - **Ride screen.** The level in large digits; cadence (rpm) and power (W) in smaller digits; a battery symbol and a
   Bluetooth symbol (connected or not).
 - **Start of a ride.** When pedalling starts, the level is shown inverted with the word "LEVEL?" for 15 s or until a
   button is pressed. Power is sent from the first second with the remembered level (state "assumed").
   After a firmware reset with no stored level, no power is sent until the rider presses a button.
 - **Brightness and sleep.** Full brightness for 30 s after a button press, then dimmed. While riding the display
-  stays on, dimmed (default; can be changed to "off after 30 s"). 60 s after pedalling stops it turns off. A pedal
-  turn or a button press wakes it. The picture shifts by a pixel every minute to avoid burn-in.
+  stays on, dimmed (default; can be changed to "off after 30 s"). 60 s after pedalling stops, or 60 s after the last
+  press when nobody is pedalling, it turns off. A pedal turn or a button press wakes it. The picture shifts by a pixel every minute to avoid burn-in.
 - **Messages.** "LOW BATTERY" below 3.50 V; "CHECK LEVEL" when the coast-down check or the plausibility cap
   disagrees with the level (in the first weeks this is only logged, not shown).
 - **Level memory.** The level is stored 10 s after the last change and restored at boot.
@@ -278,8 +283,9 @@ Power at the crank: `P = I·(a + b·g(ω))·ω`, with one pair (a, b) per level 
    reveals the level. With one pulse per revolution this works only for long coasts at levels 1–8 and gives a
    coarse "heavy" result at 14–16 (`docs/coast-accuracy.md`). It starts in shadow mode: results are logged, not
    acted on, until a month of real rides shows how reliable it is.
-3. **Plausibility cap.** Sustained power above a threshold (350 W for 30 s by default) stops power being sent
-   until the level is set again.
+3. **Plausibility cap.** Sustained power above a threshold (500 W for 30 s by default) stops power being sent
+   and shows "CHECK LEVEL" until the rider confirms or changes the level. The earlier default of 350 W was too
+   close to real values: level 16 at 90 rpm is already 330 W.
 4. **Memory.** The last level is stored in flash; the mechanical knob also stays where it was between rides.
 
 **Data collection (owner's plan).** For the first month the owner sets the level carefully on every ride. The
