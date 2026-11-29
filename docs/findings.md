@@ -215,5 +215,14 @@ Measured across the two pins of the console half of the red plug, plug open, aut
 **3.055 V DC with the console asleep.** The console therefore keeps its pull-up on the reed line while it
 sleeps: wiring **Variant A**. The bridge needs no pull-up of its own (`CONFIG_XBIKE_REED_PULLUP=n`, no 1 MΩ
 resistor), and the level is safely below the 3.4 V limit for a direct connection through 1 kΩ.
-The ground pin is the one under the black probe when the reading is positive. Still to record: the reading with
-the console awake, and the number of pulses per pedal revolution.
+The ground pin is the one under the black probe when the reading is positive. A second reading a few minutes later was 3.038 V; swapping the probes shows the same value with a minus sign.
+
+**Pulses per pedal revolution: 1** (5 continuity beeps in 5 slow revolutions on the reed-switch half).
+
+Consequences of one pulse per revolution:
+
+- Cadence needs nothing more: one pulse is one crank revolution (`CONFIG_XBIKE_PULSES_PER_REV=1`).
+- The coast-down level check is limited, as measured in [coast-accuracy.md](coast-accuracy.md): it gives an
+  estimate only for long coasts at levels 1–8, and a coarse "heavy" result at levels 14–16. Levels 9–13 cannot
+  be checked this way, so for those the level the rider sets in Apple Home is trusted (with the plausibility cap
+  on sustained power as the only safeguard).

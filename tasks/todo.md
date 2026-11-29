@@ -30,6 +30,8 @@ in the console compartment. Touch the red probe, through a paper clip at the bac
 4. Record the voltage of the console batteries themselves.
 **Acceptance:**
 - [ ] It is known which pin is ground and which is signal (a photo with a marking).
+      2026-11-29: the method works (the meter shows a minus sign next to "DC" when the probes are swapped);
+      the marking on the plug is still to be made.
 - [x] It is known whether the console holds ~3 V on the signal pin while asleep → Variant A or B.
       2026-11-29: **Variant A.** 3.055 V across the two pins of the console half with the console asleep
       (plug open, ZL128B). No 1 MΩ resistor and no internal pull-up. The awake reading is still to be written down.
@@ -48,7 +50,8 @@ Along with them, if you do not have it yet, get 3M VHB double-sided tape or hook
 **How:** the plug is **disconnected**, the multimeter in continuity mode on the half that goes to the flywheel (through paper clips).
 Very slowly, counting, turn the pedals exactly **5 full revolutions** and count the beeps.
 **Acceptance:**
-- [ ] The number of beeps per 5 revolutions is recorded (we expect 5).
+- [x] The number of beeps per 5 revolutions is recorded (we expect 5).
+      2026-11-29: **5 beeps in 5 revolutions = 1 pulse per pedal revolution.** `CONFIG_XBIKE_PULSES_PER_REV=1`.
 **Dependencies:** none · **Size:** XS
 
 ### ✅ Checkpoint 0
