@@ -1,0 +1,9 @@
+tests:
+  # tests/reed with CONFIG_XBIKE_REED_PULLUP=n: a bike that still has its console holding the line.
+  xbike.app.reed_console:
+    tags: xbike
+    harness: ztest
+    platform_allow:
+      - native_sim/native/64
+    integration_platforms:
+      - native_sim/native/64

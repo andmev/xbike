@@ -1,4 +1,6 @@
 tests:
+  # The product: the device provides the reed pull-up (CONFIG_XBIKE_REED_PULLUP=y, the default).
+  # The same suite with =n (a bike that keeps its console) is tests/reed_console.
   xbike.app.reed:
     tags: xbike
     harness: ztest

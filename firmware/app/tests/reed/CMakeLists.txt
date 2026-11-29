@@ -10,6 +10,7 @@ project(xbike_app_reed_test LANGUAGES C CXX)
 target_sources(app PRIVATE
   src/main.cpp
   ${XBIKE_APP}/src/adapters/reed_gpio.cpp
+  ${XBIKE_APP}/src/adapters/reed/pullup_policy.cpp
   ${XBIKE_APP}/src/event_queue.cpp
   ${XBIKE_APP}/src/app_thread.cpp
 )

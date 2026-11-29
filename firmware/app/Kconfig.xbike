@@ -18,13 +18,17 @@ config XBIKE_PULSES_PER_REV
 	  Passed to the core in the Boot event (T0.5). The bike measured so far gives one pulse.
 
 config XBIKE_REED_PULLUP
-	bool "Internal pull-up on the reed input (wiring variant B)"
-	default n
+	bool "The device provides the reed pull-up (parked while the magnet rests on the reed)"
+	default y
 	help
-	  y: the reed switch shorts the input to GND and the nRF52840 internal pull-up (about 13 kOhm)
-	  holds it high. n: the bike's own circuit drives the line (variant A). Read by the reed adapter.
-	  Cost: while the magnet rests on the reed (line held low) the internal pull-up draws about 230 uA.
-	  For battery use prefer n with the external 1 MOhm resistor from the build guide (about 3 uA).
+	  y (the product, the stock console removed): the reed switch shorts the input to GND and the
+	  nRF52840 internal pull-up (about 13 kOhm) holds it high. A line held low draws about 230 uA
+	  through it, so when the line has been closed for 5 s (the magnet resting on the reed) the
+	  adapter switches the pull-up and the edge interrupt off and samples the line once per second
+	  (pull-up on for 100 us, read); the first sample that reads open restores normal operation.
+	  Average cost while parked: about 0.4 uA (estimate; docs/firmware-architecture.md 5.1).
+	  n: no pull of our own, for a bike that still has its console holding the line at about 3 V
+	  (wiring variant A). Read by the reed adapter (src/adapters/reed_gpio.cpp).
 
 config XBIKE_DEBUG_BUILD
 	bool "Debug-class build (set by debug.conf, and so by the bench variant)"

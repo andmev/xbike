@@ -81,7 +81,7 @@ endif()
 if(CONFIG_XBIKE_BENCH_FAKE_REED)
   target_sources(app PRIVATE src/adapters/reed_fake.cpp)
 else()
-  target_sources(app PRIVATE src/adapters/reed_gpio.cpp)
+  target_sources(app PRIVATE src/adapters/reed_gpio.cpp src/adapters/reed/pullup_policy.cpp)
 endif()
 # pulse probe (bench): grip heart-rate board diagnostics. Same rule as the fake reed: a release image
 # must never contain it, so an attempt is an error, not a silent drop.
