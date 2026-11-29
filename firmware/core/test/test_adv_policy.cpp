@@ -246,3 +246,54 @@ TEST_CASE("adv_policy: time going backwards never crashes or transitions") {
   CHECK(p.on_disconnected(kT0 - 40).mode == AdvMode::Fast);
   CHECK(p.on_activity_stopped(0).mode == AdvMode::Off);
 }
+
+// ---- Mutation campaign (docs/mutation-report.md) ---------------------------------------------------
+
+// B11: CONFIG_BT_MAX_CONN is 3, so a third link can arrive while advertising is already off.
+TEST_CASE("adv_policy: a link beyond the limit changes nothing; dropping back to the limit stays Off") {
+  AdvPolicy p;
+  p.on_activity_started(kT0);
+  p.on_connected(kT0);
+  REQUIRE(p.on_connected(kT0).changed);  // 2 links: Off
+  REQUIRE(p.mode() == AdvMode::Off);
+  CHECK_FALSE(p.on_connected(kT0).changed);  // the third: still Off, no second AdvStop
+  CHECK(p.connections() == 3);
+  const AdvUpdate u = p.on_disconnected(kT0 + 1);  // back to 2: still full
+  CHECK_FALSE(u.changed);
+  CHECK(p.mode() == AdvMode::Off);
+  CHECK(p.on_disconnected(kT0 + 2).mode == AdvMode::Fast);  // 1 link: room again
+}
+
+TEST_CASE("adv_policy: DisconnectAll is asked once per set of links, again for new links or a new ride") {
+  AdvPolicy p;
+  p.on_activity_started(kT0);
+  p.on_connected(kT0);
+  p.on_connected(kT0);
+  REQUIRE(p.on_activity_stopped(kT0 + 1).disconnect_all);
+  p.on_disconnected(kT0 + 2);  // one link left: the request still stands
+  CHECK_FALSE(p.on_activity_stopped(kT0 + 3).disconnect_all);
+  // The links stayed through a new ride: its end asks again.
+  p.on_activity_started(kT0 + 4);
+  CHECK(p.on_activity_stopped(kT0 + 5).disconnect_all);
+  // All links gone, then a new one while idle: it is asked to go too.
+  p.on_disconnected(kT0 + 6);
+  REQUIRE(p.connections() == 0);
+  CHECK_FALSE(p.on_activity_stopped(kT0 + 7).disconnect_all);  // nothing to drop
+  p.on_connected(kT0 + 8);
+  CHECK(p.on_activity_stopped(kT0 + 9).disconnect_all);
+}
+
+TEST_CASE("adv_policy: the connection count saturates at 255") {
+  AdvPolicy p;
+  for (int i = 0; i < 300; ++i) p.on_connected(kT0);
+  CHECK(p.connections() == 255);
+  p.on_disconnected(kT0);
+  CHECK(p.connections() == 254);
+}
+
+TEST_CASE("adv_policy: the deadline is 0 once the Fast window is over, until poll() moves on") {
+  AdvPolicy p;
+  p.on_activity_started(kT0);
+  CHECK(p.ticks_until_deadline(kT0 + sec(30)) == 0);
+  CHECK(p.ticks_until_deadline(kT0 + sec(31)) == 0);
+}

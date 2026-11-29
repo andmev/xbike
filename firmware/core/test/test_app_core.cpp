@@ -1021,3 +1021,16 @@ TEST_CASE("app_core: a restored suppressed counter is reported in the first wind
   while (s.core.journal().at(i).type != static_cast<std::uint8_t>(JournalType::JournalSuppressed)) ++i;
   CHECK(s.core.journal().at(i).arg16 == 0xFFFF);
 }
+
+// Mutation campaign: a MatterState record holds the phase in arg8 and nothing in arg16.
+TEST_CASE("app_core: a MatterState journal record is the phase, arg16 zero") {
+  Sim s;
+  s.boot(default_boot());
+  s.send(MatterState{MatterPhase::Commissioning});
+  const Journal& j = s.core.journal();
+  REQUIRE(j.size() > 0);
+  const JournalRecord r = j.at(j.size() - 1);
+  CHECK(r.type == static_cast<std::uint8_t>(JournalType::MatterState));
+  CHECK(r.arg8 == static_cast<std::uint8_t>(MatterPhase::Commissioning));
+  CHECK(r.arg16 == 0);
+}

@@ -91,3 +91,22 @@ TEST_CASE("display_link: what does not fit the queue is sent with the next flush
   d.flush(ride(UiBrightness::Full), q);
   CHECK(q.size() == 0);
 }
+
+// Mutation campaign: power_off reports whether the panel has really been told Off (D14: the
+// bootloader waits for it), and returns true at once when it already was.
+TEST_CASE("display_link: power_off on a full queue is not done and is tried again") {
+  DisplayLink d;
+  CommandQueue q;
+  d.flush(ride(UiBrightness::Full), q);
+  REQUIRE(d.told() == UiBrightness::Full);
+  CommandQueue full(0);
+  CHECK_FALSE(d.power_off(full));
+  CHECK(d.told() == UiBrightness::Full);
+  CHECK(full.overflows() == 1);
+  q.clear();
+  CHECK(d.power_off(q));
+  CHECK(q.size() == 1);
+  CHECK(d.told() == UiBrightness::Off);
+  CHECK(d.power_off(full));  // already Off: nothing to send, nothing dropped
+  CHECK(full.overflows() == 1);
+}
