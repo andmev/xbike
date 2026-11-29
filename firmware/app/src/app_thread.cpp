@@ -105,6 +105,16 @@ void AppThread::handle(const Event &e)
 	}
 }
 
+// D14: the core queued DisplayPower{Off} just before a shutdown command. This thread is
+// cooperative, so the display thread runs only while this one blocks here. Bounded: on a timeout
+// (a slow or failing bus) the shutdown goes on with the panel possibly lit.
+void AppThread::wait_for_display()
+{
+	if (adapters_.display != nullptr && !adapters_.display->wait_idle(kDisplayShutdownWaitMs)) {
+		LOG_WRN("display: not idle after %d ms, shutting down anyway", kDisplayShutdownWaitMs);
+	}
+}
+
 void AppThread::execute(const Command &c)
 {
 	switch (c.type) {
@@ -152,6 +162,7 @@ void AppThread::execute(const Command &c)
 		adapters_.power->sample_battery();
 		break;
 	case CommandType::EnterLowBattery:
+		wait_for_display();  // D14: the panel is blank before System OFF
 		adapters_.power->enter_low_battery();
 		break;
 	case CommandType::PersistLevel:
@@ -196,6 +207,7 @@ void AppThread::execute(const Command &c)
 		break;
 	case CommandType::EnterBootloader:
 		if (adapters_.enter_bootloader != nullptr) {
+			wait_for_display();  // D14: the panel is blank before the restart
 			adapters_.enter_bootloader();  // does not return
 		}
 		LOG_WRN("EnterBootloader: no bootloader adapter");

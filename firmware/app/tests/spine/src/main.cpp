@@ -88,6 +88,7 @@ class RecDisplay final : public Display {
 		last = frame;  // copied during the call, as the real adapter must
 		record(CommandType::DisplayFrame);
 	}
+	bool wait_idle(std::int32_t) override { return true; }
 	void set_power(UiBrightness level) override
 	{
 		power = level;

@@ -19,6 +19,7 @@
 #include <xbike/ticks.h>
 
 #include "adapters/display/display_engine.h"
+#include "adapters/display/display_stats.h"
 #include "adapters/display/zephyr_panel.h"
 #include "app_thread.h"
 #include "event_queue.h"
@@ -60,7 +61,11 @@ class FakeDevice final : public DisplayDevice {
 	int blanking_off() override { return record(Op::BlankOff, 0, next_rc()); }
 	int set_contrast(std::uint8_t c) override { return record(Op::Contrast, c, next_rc()); }
 	void recover() override { atomic_inc(&recovers); }
-	void idle() override { atomic_inc(&idles); }
+	void idle() override
+	{
+		atomic_inc(&idles);
+		suspended = true;
+	}
 
 	int count() const { return static_cast<int>(atomic_get(&ncalls)); }
 	const PageFrame &last_frame() const { return frames[(written - 1) % kKeptFrames]; }
@@ -74,6 +79,7 @@ class FakeDevice final : public DisplayDevice {
 	atomic_t ncalls = ATOMIC_INIT(0);
 	atomic_t recovers = ATOMIC_INIT(0);
 	atomic_t idles = ATOMIC_INIT(0);
+	bool suspended = false;  // idle() since the last call
 	PageFrame frames[kKeptFrames] = {};
 	int written = 0;
 
@@ -88,6 +94,7 @@ class FakeDevice final : public DisplayDevice {
 	}
 	int record(Op op, std::uint8_t arg, int rc)
 	{
+		suspended = false;  // every call wakes the bus
 		const int i = count();
 		if (i < kMaxCalls) {
 			calls[i] = Call{op, arg, k_uptime_get(), rc};
@@ -112,7 +119,7 @@ constexpr EngineConfig kConfig{kFull, kDim, CONFIG_XBIKE_DISPLAY_BACKOFF_MS,
 			       CONFIG_XBIKE_DISPLAY_ERRORS_BEFORE_BACKOFF,
 			       CONFIG_XBIKE_DISPLAY_THREAD_PRIORITY};
 
-constexpr int kEngines = 12;
+constexpr int kEngines = 20;
 K_THREAD_STACK_ARRAY_DEFINE(g_stacks, kEngines, 4096);
 alignas(DisplayEngine) unsigned char g_engine_mem[kEngines][sizeof(DisplayEngine)];
 int g_engines;
@@ -129,7 +136,7 @@ DisplayEngine &make_engine(DisplayDevice &device)
 int ready(DisplayEngine &e, FakeDevice &dev)
 {
 	zassert_ok(e.init());
-	zassert_true(e.wait_idle(K_SECONDS(1)), "never idle after init");
+	zassert_true(e.wait_idle(1000), "never idle after init");
 	zassert_equal(dev.count(), 3);
 	return dev.count();
 }
@@ -187,10 +194,10 @@ ZTEST(display, test_init_leaves_the_panel_asleep_and_cleared)
 {
 	static FakeDevice dev;
 	DisplayEngine &e = make_engine(dev);
-	zassert_false(e.wait_idle(K_MSEC(10)), "idle before init");
+	zassert_false(e.wait_idle(10), "idle before init");
 	e.set_power(UiBrightness::Dim);  // queued before init: applied only after the panel is up
 	zassert_ok(e.init());
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	expect_ops(dev, 0, {Op::Start, Op::BlankOn, Op::Write, Op::Contrast, Op::BlankOff});
 	for (std::uint8_t b : dev.frames[0].bytes) {
 		zassert_equal(b, 0);
@@ -214,7 +221,7 @@ ZTEST(display, test_frames_arrive_byte_exact_after_a_wake)
 	e.set_power(UiBrightness::Dim);
 	e.write_frame(g_frames[0]);
 	g_frames[0][0] = 0;  // the adapter copied the frame during the call
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	expect_ops(dev, n, {Op::Contrast, Op::BlankOff, Op::Write});
 	zassert_equal(dev.calls[n].arg, kDim);
 	zassert_true(same(dev.last_frame(), pages_of(pattern(1))), "frame differs");
@@ -225,14 +232,14 @@ ZTEST(display, test_frames_arrive_byte_exact_after_a_wake)
 	n = dev.count();
 	e.set_power(UiBrightness::Full);
 	e.write_frame(pattern(2));
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	expect_ops(dev, n, {Op::Contrast, Op::Write});
 	zassert_equal(dev.calls[n].arg, kFull);
 	zassert_true(same(dev.last_frame(), pages_of(pattern(2))));
 
 	n = dev.count();
 	e.set_power(UiBrightness::Off);
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	expect_ops(dev, n, {Op::BlankOn});
 
 	const DisplayStats s = e.stats();
@@ -249,7 +256,7 @@ ZTEST(display, test_the_newest_of_a_burst_of_100_frames_wins)
 	DisplayEngine &e = make_engine(dev);
 	ready(e, dev);
 	e.set_power(UiBrightness::Dim);
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	const int writes_before = dev.written;
 	dev.bus_ms = 25;  // about one full frame at 400 kHz
 
@@ -260,7 +267,7 @@ ZTEST(display, test_the_newest_of_a_burst_of_100_frames_wins)
 		e.write_frame(pattern(i));
 	}
 	zassert_equal(k_uptime_ticks(), t0, "write_frame waited");
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 
 	zassert_equal(dev.written - writes_before, 2);
 	zassert_true(same(dev.frames[(dev.written - 2) % kKeptFrames], pages_of(pattern(100))));
@@ -277,7 +284,7 @@ ZTEST(display, test_power_and_frames_keep_their_order)
 	DisplayEngine &e = make_engine(dev);
 	ready(e, dev);
 	e.set_power(UiBrightness::Dim);
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	dev.bus_ms = 25;
 
 	int n = dev.count();
@@ -285,7 +292,7 @@ ZTEST(display, test_power_and_frames_keep_their_order)
 	k_sleep(K_MSEC(5));        // frame 1 is on the bus
 	e.write_frame(pattern(2));  // queued ...
 	e.set_power(UiBrightness::Off);  // ... and discarded
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	expect_ops(dev, n, {Op::Write, Op::BlankOn});
 	zassert_true(same(dev.last_frame(), pages_of(pattern(1))));
 	zassert_equal(e.stats().frames_dropped, 1u);
@@ -295,7 +302,7 @@ ZTEST(display, test_power_and_frames_keep_their_order)
 	n = dev.count();
 	e.set_power(UiBrightness::Full);
 	e.write_frame(pattern(3));
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	expect_ops(dev, n, {Op::Contrast, Op::BlankOff, Op::Write});
 	zassert_true(same(dev.last_frame(), pages_of(pattern(3))));
 
@@ -305,7 +312,7 @@ ZTEST(display, test_power_and_frames_keep_their_order)
 	e.set_power(UiBrightness::Off);
 	e.set_power(UiBrightness::Dim);
 	e.write_frame(pattern(5));
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	expect_ops(dev, n, {Op::Contrast, Op::Write});
 	zassert_equal(dev.calls[n].arg, kDim);
 	zassert_true(same(dev.last_frame(), pages_of(pattern(5))));
@@ -319,13 +326,13 @@ ZTEST(display, test_one_failed_write_drops_only_that_frame)
 	DisplayEngine &e = make_engine(dev);
 	ready(e, dev);
 	e.set_power(UiBrightness::Dim);
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 
 	dev.fail_next = 1;
 	e.write_frame(pattern(1));
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	e.write_frame(pattern(2));
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 
 	const DisplayStats s = e.stats();
 	zassert_equal(s.errors, 1u);
@@ -361,7 +368,7 @@ ZTEST(display, test_every_call_failing_backs_off)
 		k_sleep(K_MSEC(100));
 	}
 	zassert_equal(dev.count(), n, "the bus was used during the pause");
-	zassert_false(e.wait_idle(K_MSEC(10)), "idle while frames wait");
+	zassert_false(e.wait_idle(10), "idle while frames wait");
 
 	// One attempt per pause from now on.
 	k_sleep(K_MSEC(paused_at + 4 * kBackoffMs + 100 - k_uptime_get()));
@@ -379,11 +386,34 @@ ZTEST(display, test_every_call_failing_backs_off)
 	e.write_frame(pattern(99));
 	k_sleep(K_MSEC(10));
 	zassert_equal(dev.count(), before, "the pause was cut short by a new frame");
-	zassert_true(e.wait_idle(K_MSEC(kBackoffMs + 100)));
+	zassert_true(e.wait_idle(static_cast<std::int32_t>(kBackoffMs + 100)));
 	expect_ops(dev, before, {Op::Contrast, Op::BlankOff, Op::Write});
 	zassert_true(same(dev.last_frame(), pages_of(pattern(99))));
 	zassert_equal(e.stats().backoffs, pauses);
 	zassert_equal(e.stats().frames_written, 1u);
+}
+
+// A pause that ends with an empty mailbox ends the run of errors' consequences: no further pause,
+// no further bus recovery; the thread goes idle and lets the bus sleep (review finding).
+ZTEST(display, test_a_pause_with_nothing_left_to_do_ends)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	zassert_true(e.wait_idle(1000));
+
+	dev.fail_next = 3;
+	for (std::uint32_t i = 1; i <= 3; ++i) {
+		e.write_frame(pattern(i));
+		k_sleep(K_MSEC(10));
+	}
+	zassert_equal(e.stats().backoffs, 1u);
+	k_sleep(K_SECONDS(60));
+	zassert_equal(e.stats().backoffs, 1u, "paused again with nothing to do");
+	zassert_equal(atomic_get(&dev.recovers), 1);
+	zassert_true(e.wait_idle(0), "not idle after the pause");
+	zassert_true(dev.suspended, "the bus was left awake");
 }
 
 // D12, D13: a failed blank is retried after the back-off time even with no new request.
@@ -393,13 +423,13 @@ ZTEST(display, test_a_failed_blank_is_retried_by_itself)
 	DisplayEngine &e = make_engine(dev);
 	ready(e, dev);
 	e.set_power(UiBrightness::Dim);
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 
 	const int n = dev.count();
 	dev.fail_next = 1;
 	e.set_power(UiBrightness::Off);
-	zassert_false(e.wait_idle(K_MSEC(100)), "idle with the panel still lit");
-	zassert_true(e.wait_idle(K_MSEC(kBackoffMs + 100)));
+	zassert_false(e.wait_idle(100), "idle with the panel still lit");
+	zassert_true(e.wait_idle(static_cast<std::int32_t>(kBackoffMs + 100)));
 	expect_ops(dev, n, {Op::BlankOn, Op::BlankOn});
 	zassert_equal(dev.calls[n].rc, -EIO);
 	zassert_equal(dev.calls[n + 1].rc, 0);
@@ -416,7 +446,7 @@ ZTEST(display, test_an_absent_display_disables_the_adapter)
 	dev.start_rc = -EIO;
 	DisplayEngine &e = make_engine(dev);
 	zassert_ok(e.init());
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	const DisplayStats s = e.stats();
 	zassert_true(s.disabled);
 	zassert_equal(s.errors, 1u);
@@ -430,7 +460,7 @@ ZTEST(display, test_an_absent_display_disables_the_adapter)
 	k_sleep(K_SECONDS(1));
 	zassert_equal(dev.count(), 1, "the device was called again");
 	zassert_equal(e.stats().frames_dropped, 0u);
-	zassert_true(e.wait_idle(K_NO_WAIT));
+	zassert_true(e.wait_idle(0));
 }
 
 // Low power: asleep with nothing pending, the display thread does not wake up at all.
@@ -442,7 +472,7 @@ ZTEST(display, test_an_idle_display_thread_never_wakes)
 	e.set_power(UiBrightness::Dim);
 	e.write_frame(pattern(1));
 	e.set_power(UiBrightness::Off);
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	const int n = dev.count();
 	const long idles = atomic_get(&dev.idles);
 	k_sleep(K_SECONDS(600));
@@ -460,7 +490,7 @@ ZTEST(display, test_zephyr_panel_on_the_dummy_display)
 	static ZephyrPanel panel(dummy, nullptr);
 	DisplayEngine &e = make_engine(panel);
 	zassert_ok(e.init());
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	zassert_true(device_is_ready(dummy));
 	display_capabilities caps{};
 	display_get_capabilities(dummy, &caps);
@@ -471,7 +501,7 @@ ZTEST(display, test_zephyr_panel_on_the_dummy_display)
 	e.set_power(UiBrightness::Off);
 	e.set_power(UiBrightness::Dim);
 	e.write_frame(pattern(2));
-	zassert_true(e.wait_idle(K_SECONDS(1)));
+	zassert_true(e.wait_idle(1000));
 	const DisplayStats s = e.stats();
 	zassert_false(s.disabled);
 	zassert_equal(s.errors, 0u);
@@ -646,4 +676,222 @@ ZTEST(display, test_a_ride_with_a_failing_display)
 	bad.cpu_us = 0;
 	k_sleep(K_MSEC(kBackoffMs + 1500));
 	zassert_true(display.stats().frames_written >= 1, "the display never recovered");
+}
+
+// ---- shutdown (D14) and wake through the real AppCore -----------------------------------------
+//
+// The app thread's dispatcher (AppThread::handle -> execute) runs here on the test thread, which is
+// cooperative like the app thread: the display thread runs only while the dispatcher waits.
+
+namespace {
+
+struct Shutdown {
+	bool called = false;
+	std::int64_t at_ms = 0;
+	int device_calls = 0;     // fake calls recorded when System OFF was entered
+	bool bus_asleep = false;  // fake.suspended at that moment
+	Op last_op = Op::Start;
+	int last_rc = 0;
+};
+
+class RecPower final : public Power {
+ public:
+	explicit RecPower(FakeDevice &dev) : dev_(dev) {}
+	void init_early() override {}
+	BootPower measure_boot() override { return BootPower{3900, false, false}; }
+	int init(EventQueue &) override { return 0; }
+	void sample_battery() override {}
+	void enter_low_battery() override
+	{
+		off.called = true;
+		off.at_ms = k_uptime_get();
+		off.device_calls = dev_.count();
+		off.bus_asleep = dev_.suspended;
+		if (off.device_calls > 0) {
+			off.last_op = dev_.calls[off.device_calls - 1].op;
+			off.last_rc = dev_.calls[off.device_calls - 1].rc;
+		}
+	}
+	Shutdown off;
+
+ private:
+	FakeDevice &dev_;
+};
+
+// Timers armed by the core post into this queue; nobody reads it (the test drives the time).
+XBIKE_EVENT_MSGQ_DEFINE(g_side_msgq, 64);
+EventQueue g_side_queue(&g_side_msgq);
+
+struct Rig {
+	Rig(FakeDevice &dev, DisplayEngine &display) : power(dev)
+	{
+		static RecBle ble;
+		static NullStore store;
+		static NullLeds leds;
+		static CountingWatchdog watchdog;
+		Adapters a;
+		a.ble = &ble;
+		a.store = &store;
+		a.led = &leds;
+		a.power = &power;
+		a.watchdog = &watchdog;
+		a.display = &display;
+		app = new (app_mem) AppThread(core, g_side_queue, a);
+		app->init();
+	}
+	void boot(std::uint16_t mv)
+	{
+		app->handle(Event::of(now_ticks(), make_boot(ResetInfo{ResetReason::PowerOn, 0},
+							     BootPower{mv, false, false},
+							     StoredState{})));
+	}
+	// A short press of Up at `t`, with the debounce deadlines the core asks for.
+	void press(std::uint64_t t)
+	{
+		const std::uint64_t ms = kTicksPerSecond / 1000;
+		app->handle(Event::of(t, ButtonEdge{ButtonId::Up, true}));
+		app->handle(Event::of(t + 25 * ms, Tick{TickKind::Deadline}));
+		app->handle(Event::of(t + 100 * ms, ButtonEdge{ButtonId::Up, false}));
+		app->handle(Event::of(t + 125 * ms, Tick{TickKind::Deadline}));
+	}
+
+	AppCore core;
+	RecPower power;
+	AppThread *app = nullptr;
+	alignas(AppThread) unsigned char app_mem[sizeof(AppThread)];
+};
+
+int find_op(const FakeDevice &dev, int from, Op op)
+{
+	for (int i = from; i < dev.count(); ++i) {
+		if (dev.calls[i].op == op) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+} // namespace
+
+// D22 end to end: asleep, a button press wakes the display. The device sees the contrast, the
+// unblank and then a frame, and that frame is the core's current screen.
+ZTEST(display, test_a_button_wakes_the_panel_with_the_current_screen)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	static Rig rig(dev, e);
+	rig.boot(3900);
+	zassert_true(e.wait_idle(1000));
+	const int n = dev.count();
+
+	rig.press(now_ticks());
+	zassert_true(e.wait_idle(1000));
+	const int contrast = find_op(dev, n, Op::Contrast);
+	const int unblank = find_op(dev, n, Op::BlankOff);
+	const int write = find_op(dev, n, Op::Write);
+	zassert_true(contrast >= 0 && unblank > contrast && write > unblank,
+		     "order: contrast %d, unblank %d, write %d", contrast, unblank, write);
+	zassert_equal(dev.calls[contrast].arg, kFull, "a press wakes to full brightness");
+	zassert_true(same(dev.last_frame(), pages_of(rig.core.framebuffer())),
+		     "the panel does not show the current screen");
+	zassert_true(e.stats().frames_written >= 1);
+}
+
+// D14: the panel is lit and the battery runs out. The blank reaches the panel and the bus is
+// asleep BEFORE System OFF is entered.
+ZTEST(display, test_low_battery_blanks_the_panel_before_system_off)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	static Rig rig(dev, e);
+	rig.boot(3900);
+	rig.press(now_ticks());
+	zassert_true(e.wait_idle(1000));
+	zassert_true(find_op(dev, 3, Op::BlankOff) >= 0, "never lit");
+	dev.bus_ms = 25;
+
+	for (int i = 0; i < 20 && !rig.power.off.called; ++i) {
+		rig.app->handle(Event::of(now_ticks(), BatterySample{3200, false, false}));
+	}
+	zassert_true(rig.power.off.called, "no System OFF");
+	zassert_equal(rig.power.off.last_op, Op::BlankOn, "last display call before System OFF");
+	zassert_equal(rig.power.off.last_rc, 0);
+	zassert_true(rig.power.off.bus_asleep, "bus awake at System OFF");
+}
+
+// D14 bounded: every display call fails after 25 ms on the bus. The wait gives up after 300 ms
+// and System OFF is entered anyway.
+ZTEST(display, test_a_failing_display_never_holds_up_system_off)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	static Rig rig(dev, e);
+	rig.boot(3900);
+	rig.press(now_ticks());
+	zassert_true(e.wait_idle(1000));
+	dev.fail_rc = -EIO;
+	dev.bus_ms = 25;
+
+	std::int64_t t0 = 0;
+	for (int i = 0; i < 20 && !rig.power.off.called; ++i) {
+		t0 = k_uptime_get();
+		rig.app->handle(Event::of(now_ticks(), BatterySample{3200, false, false}));
+	}
+	zassert_true(rig.power.off.called, "no System OFF");
+	const std::int64_t waited = rig.power.off.at_ms - t0;
+	zassert_true(waited >= 300 && waited <= 330, "waited %lld ms", static_cast<long long>(waited));
+}
+
+// D14, D1: no display. The dispatcher does not wait at all, and the bus was left asleep.
+ZTEST(display, test_an_absent_display_does_not_delay_system_off)
+{
+	static FakeDevice dev;
+	dev.start_rc = -EIO;
+	DisplayEngine &e = make_engine(dev);
+	zassert_ok(e.init());
+	k_sleep(K_MSEC(10));
+	zassert_true(e.stats().disabled);
+	static Rig rig(dev, e);
+	const std::int64_t t0 = k_uptime_ticks();
+	rig.boot(3200);
+	zassert_true(rig.power.off.called);
+	zassert_equal(k_uptime_ticks(), t0, "System OFF was delayed");
+	zassert_true(rig.power.off.bus_asleep, "an absent display left the bus awake");
+}
+
+// D14 at boot: below 3.30 V the Boot event ends in System OFF while the display thread is still
+// bringing the panel up. The dispatcher waits until the panel is blank and the bus asleep.
+ZTEST(display, test_low_battery_at_boot_waits_for_the_starting_display)
+{
+	static FakeDevice dev;
+	dev.bus_ms = 25;
+	DisplayEngine &e = make_engine(dev);
+	zassert_ok(e.init());  // main() does this just before the Boot event
+	static Rig rig(dev, e);
+	const std::int64_t t0 = k_uptime_get();
+	rig.boot(3200);
+	zassert_true(rig.power.off.called);
+	zassert_true(rig.power.off.at_ms - t0 < 300, "waited too long");
+	const int blank = find_op(dev, 0, Op::BlankOn);
+	zassert_true(blank >= 0, "never blanked");
+	zassert_equal(dev.calls[blank].rc, 0);
+	zassert_equal(rig.power.off.device_calls, 3, "start, blank, clear");
+	zassert_true(rig.power.off.bus_asleep);
+}
+
+// The null adapter (builds without a panel) links with the whole interface: no wait, no counters.
+ZTEST(display, test_the_null_adapter_links_and_never_waits)
+{
+	Display &null_display = display_adapter();
+	zassert_ok(null_display.init());
+	const std::int64_t t0 = k_uptime_ticks();
+	null_display.set_power(UiBrightness::Off);
+	zassert_true(null_display.wait_idle(300));
+	zassert_equal(k_uptime_ticks(), t0);
+	const DisplayStats s = display_stats();
+	zassert_true(s.disabled);
+	zassert_equal(s.frames_written, 0u);
 }

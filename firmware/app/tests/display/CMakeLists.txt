@@ -13,6 +13,7 @@ target_sources(app PRIVATE
   ${XBIKE_APP}/src/app_thread.cpp
   ${XBIKE_APP}/src/adapters/display/display_engine.cpp
   ${XBIKE_APP}/src/adapters/display/zephyr_panel.cpp
+  ${XBIKE_APP}/src/adapters/display_null.cpp
 )
 target_include_directories(app PRIVATE ${XBIKE_APP}/src)
 

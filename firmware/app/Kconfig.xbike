@@ -125,12 +125,13 @@ config XBIKE_BATTERY_BURST_SPACING_MS
 # --- display adapter begin --- (FW3.6, architecture 3.3, 5.4)
 config XBIKE_DISPLAY_STACK_SIZE
 	int "Stack size of the display thread (bytes)"
-	default 1536
+	default 2048
 	help
 	  The display thread runs the deferred SSD1306 driver init, display_write and the I2C
 	  transfers (nrfx TWIM, logging in debug). The frame buffers are static, not on the stack.
-	  DECISION: 1536, a first estimate with margin (RAM is plentiful); measure with the thread
-	  analyzer in the debug build (S3) once the panel is fitted.
+	  DECISION: 2048 (the chain includes logging in the debug build), not measured; lower it only
+	  after the thread analyzer in the debug build (S3) has shown the high-water mark with the
+	  panel fitted.
 
 config XBIKE_DISPLAY_THREAD_PRIORITY
 	int "Priority of the display thread"

@@ -80,6 +80,11 @@ class AppThread {
 	static void run(void *self, void *, void *);
 	static void on_timer(k_timer *timer);
 	void execute(const Command &c);
+	void wait_for_display();
+
+	// D14: two I2C transactions at the 100 ms TWIM timeout (a frame on the bus, then the blank)
+	// plus margin.
+	static constexpr std::int32_t kDisplayShutdownWaitMs = 300;
 
 	AppCore &core_;
 	EventQueue &events_;

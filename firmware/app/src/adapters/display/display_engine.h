@@ -27,8 +27,9 @@
 // per pause. A power state that failed to apply is retried with the next request, or after
 // `backoff_ms` without one (D12, D13). If start() fails the adapter disables itself (D1).
 //
-// Idle: with nothing pending and nothing to retry the thread calls device.idle() and blocks on a
-// semaphore with no timeout: no periodic wake-ups.
+// Idle: with nothing pending and nothing to retry the thread calls device.idle() (outside the
+// mutex), then reports idle to wait_idle() and blocks on a semaphore with no timeout: no periodic
+// wake-ups. A pause that ends with nothing to do starts no new pause.
 #include <zephyr/kernel.h>
 
 #include <cstdint>
@@ -60,8 +61,9 @@ class DisplayEngine final : public Display {
 	void write_frame(const Framebuffer &frame) override;
 	void set_power(UiBrightness level) override;
 
+	bool wait_idle(std::int32_t timeout_ms) override;
+
 	DisplayStats stats() const;
-	bool wait_idle(k_timeout_t timeout);
 
  private:
 	enum class Panel : std::uint8_t { Unknown, Off, Dim, Full };
@@ -81,7 +83,8 @@ class DisplayEngine final : public Display {
 	k_thread thread_{};
 	bool started_ = false;
 
-	// Shared with the app thread, under lock_.
+	// Shared with the app thread, under lock_ (held only for these fields and the pointer swap,
+	// never across a device call).
 	mutable k_mutex lock_{};
 	k_condvar idle_cv_{};
 	k_sem wake_{};

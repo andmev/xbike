@@ -85,8 +85,8 @@ void ZephyrPanel::wake_bus()
 {
 #if defined(CONFIG_PM_DEVICE)
 	if (bus_suspended_) {
-		(void)pm_device_action_run(bus_, PM_DEVICE_ACTION_RESUME);
-		bus_suspended_ = false;
+		const int rc = pm_device_action_run(bus_, PM_DEVICE_ACTION_RESUME);
+		bus_suspended_ = rc != 0 && rc != -EALREADY;  // on failure the next call tries again
 	}
 #endif
 }

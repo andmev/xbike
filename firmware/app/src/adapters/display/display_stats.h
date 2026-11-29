@@ -13,13 +13,7 @@ struct DisplayStats {
 	bool disabled = false;             // no display at boot (D1): every call is a no-op
 };
 
-// The adapter linked into this build (display_ssd1306.cpp).
+// The adapter linked into this build (display_ssd1306.cpp; display_null.cpp: disabled, all 0).
 DisplayStats display_stats();
-
-// Waits until the display thread has applied every pending request (e.g. DisplayPower{Off} before
-// System OFF or the bootloader restart, D14), at most `timeout_ms`. Call from the app thread: it
-// blocks the caller, so the display thread can run. true = idle (or no display); false = timeout
-// (a slow or failing bus, or the adapter is backing off).
-bool display_wait_idle(std::int32_t timeout_ms);
 
 } // namespace xbike::app

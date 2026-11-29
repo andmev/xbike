@@ -1,6 +1,7 @@
 // Null stub of the `display` adapter: no panel; frames and power states are dropped (debug log
 // only), until FW3.6 replaces this file (swap it in firmware/app/CMakeLists.txt).
 #include "display.h"
+#include "display/display_stats.h"
 
 #include <zephyr/logging/log.h>
 
@@ -22,6 +23,7 @@ class NullDisplay final : public Display {
 	{
 		LOG_DBG("DisplayPower %u (null stub)", static_cast<unsigned>(level));
 	}
+	bool wait_idle(std::int32_t) override { return true; }
 };
 
 } // namespace
@@ -30,6 +32,13 @@ Display &display_adapter()
 {
 	static NullDisplay adapter;
 	return adapter;
+}
+
+DisplayStats display_stats()
+{
+	DisplayStats s;
+	s.disabled = true;  // no panel in this build
+	return s;
 }
 
 } // namespace xbike::app

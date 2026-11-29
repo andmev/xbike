@@ -66,9 +66,9 @@ DisplayStats DisplayEngine::stats() const
 	return s;
 }
 
-bool DisplayEngine::wait_idle(k_timeout_t timeout)
+bool DisplayEngine::wait_idle(std::int32_t timeout_ms)
 {
-	const k_timepoint_t end = sys_timepoint_calc(timeout);
+	const k_timepoint_t end = sys_timepoint_calc(K_MSEC(timeout_ms));
 	k_mutex_lock(&lock_, K_FOREVER);
 	while (!idle_ && atomic_get(&disabled_) == 0) {
 		if (k_condvar_wait(&idle_cv_, &lock_, sys_timepoint_timeout(end)) != 0) {
@@ -93,6 +93,7 @@ void DisplayEngine::thread_main()
 		atomic_inc(&errors_);
 		atomic_set(&disabled_, 1);
 		LOG_WRN("display: not found (%d), running without it", rc);
+		device_.idle();  // leave the bus asleep for good
 		k_mutex_lock(&lock_, K_FOREVER);
 		frame_pending_ = false;
 		k_condvar_broadcast(&idle_cv_);
@@ -111,14 +112,22 @@ void DisplayEngine::thread_main()
 		k_timeout_t wait = next_wait(now);
 		if (K_TIMEOUT_EQ(wait, K_FOREVER)) {
 			k_mutex_lock(&lock_, K_FOREVER);
-			if (nothing_to_do()) {
-				device_.idle();
-				idle_ = true;
-				k_condvar_broadcast(&idle_cv_);
+			const bool quiet = nothing_to_do();
+			k_mutex_unlock(&lock_);
+			if (quiet) {
+				device_.idle();  // not under lock_: the app thread never waits for the bus
+				// idle_ (what wait_idle() reports) only once the bus is asleep, and only if
+				// no request came in meanwhile (that one also gave wake_: the take below
+				// returns at once).
+				k_mutex_lock(&lock_, K_FOREVER);
+				if (nothing_to_do()) {
+					idle_ = true;
+					k_condvar_broadcast(&idle_cv_);
+				}
+				k_mutex_unlock(&lock_);
 			} else {
 				wait = K_NO_WAIT;
 			}
-			k_mutex_unlock(&lock_);
 		}
 		(void)k_sem_take(&wake_, wait);
 		if (k_uptime_get() < backoff_until_) {
@@ -146,6 +155,7 @@ k_timeout_t DisplayEngine::next_wait(std::int64_t now) const
 
 void DisplayEngine::pass()
 {
+	const atomic_val_t errors_before = atomic_get(&errors_);
 	bool have_frame = false;
 	k_mutex_lock(&lock_, K_FOREVER);
 	if (frame_pending_) {
@@ -172,7 +182,10 @@ void DisplayEngine::pass()
 		}
 	}
 
-	if (consecutive_errors_ >= config_.errors_before_backoff) {
+	// Only a pass that failed again starts a pause: a pass with nothing to do (the mailbox
+	// emptied during the pause) leaves the counter as it is and the thread goes idle.
+	const bool failed_now = atomic_get(&errors_) != errors_before;
+	if (failed_now && consecutive_errors_ >= config_.errors_before_backoff) {
 		atomic_inc(&backoffs_);
 		if (!backing_off_) {  // once per run of errors, not every pause
 			backing_off_ = true;

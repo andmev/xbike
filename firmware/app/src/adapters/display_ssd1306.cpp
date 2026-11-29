@@ -56,9 +56,4 @@ DisplayStats display_stats()
 	return engine().stats();
 }
 
-bool display_wait_idle(std::int32_t timeout_ms)
-{
-	return engine().wait_idle(K_MSEC(timeout_ms));
-}
-
 } // namespace xbike::app
