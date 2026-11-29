@@ -35,6 +35,8 @@ in the console compartment. Touch the red probe, through a paper clip at the bac
 
 ### T0.4 🧑 Buy and try the connector
 **What:** buy **2 pairs of JST-SM 2-pin (male+female) with wires**. One pair for the adapter, the second a spare.
+> 2026-11-29: not buying. The owner's male-to-female jumper wires fit the bike plug; the Y-adapter is made from
+> two of them (see `docs/build-guide.md` step 4).
 Along with them, if you do not have it yet, get 3M VHB double-sided tape or hook-and-loop.
 **Acceptance:**
 - [ ] The purchased female fits the bike's male firmly, with a click (and vice versa).
@@ -88,7 +90,8 @@ Replaced by the stages **FW0–FW2** below (the "Firmware (FW)" section).
 ## Stage 3. On the bike
 
 ### T3.1 🧑 Y-adapter
-**What:** a JST-SM "female" + a JST-SM "male" connected 1:1, and from the signal and ground wires a branch of ~15 cm to the board.
+**What:** two male-to-female jumper wires bridging the two halves of the bike plug, each with a branch wire
+soldered on mid-way (~15 cm) to the board. Black = GND (marked pin of the console half), red = signal.
 A 1 kΩ resistor in the signal wire closer to the board, everything under heat-shrink.
 **Acceptance:**
 - [ ] Continuity: console ↔ reed switch are connected the same way as without the adapter. There is no short between signal and ground.

@@ -22,7 +22,7 @@ Wiring diagram: [`wiring.svg`](wiring.svg).
 ### To buy (all cheap, one order)
 | Item | Quantity | Purpose |
 |---|---|---|
-| **JST-SM 2-pin "male + female" with wires** (for example SparkFun CAB-14574) | 2 pairs | Y-adapter spliced into the bike's red plug. The bike cable is not cut |
+| **2 jumper wires, male-to-female ("Dupont", 2.54 mm), one black and one red** | 2 (plus spares) | Y-adapter between the two halves of the bike's red plug. The bike cable is not cut. A matching JST-SM pair also works, but jumper wires fit the plug and are usually already at hand |
 | **Resistor assortment** (1/4 W, must include **1 MΩ**) | 1 | the 1 MΩ is needed only for "Variant B" (step 1) |
 | Flux (gel or pen) | 1 | clean soldering |
 | Heat-shrink tubing 2–3 mm and 5–6 mm | a few | insulating each joint |
@@ -59,7 +59,11 @@ This decides whether the 1 MΩ resistor is needed.
 | Awake ≈ 3 V, asleep ≈ 0 V | **Variant B** | the 1 MΩ resistor is needed (step 5.4) |
 | Number above 3.4 V | stop | ask for help, solder nothing |
 
-7. Try the JST-SM connectors you bought: the female must fit the bike's male plug firmly, with a click, and vice versa.
+7. **Mark the plug so the wires cannot be mixed up later.** On the console half, put a dot of permanent marker
+   (or a strip of tape) on the plastic right next to the **GND** pin you just found. From now on:
+   **black wire = GND = the marked pin; red wire = SIGNAL = the other pin.**
+8. Try the jumper wires: the male pin must sit firmly in the half with sockets, and the female end firmly on the
+   half with pins. If an end wobbles, squeeze the female contact slightly or use another wire.
 
 ---
 
@@ -97,32 +101,47 @@ The **BAT+** and **BAT−** pads are on the **back** of the board (small gold sq
 
 ---
 
-## 4. Y-adapter (the bike cable is not cut)
+## 4. Y-adapter from two jumper wires (the bike cable is not cut)
 
-Idea: we unplug the bike's red plug and insert a "tee" between the halves.
-The console still sees the reed switch as before, and a second pair of wires goes from the tee to our board.
+Idea: the bike's red plug stays unplugged, and two jumper wires bridge its two halves. In the middle of each
+jumper a branch wire is soldered on and goes to our board. The console still sees the reed switch as before.
 
 ```
- to console ──[bike plug]──►[our FEMALE]══╗              ╔══[our MALE]◄──[bike plug]── to reed switch
-                                           ║    joint     ║
-                                           ╚═════╦════════╝
-                                                 ║ branch ~15–20 cm
-                                                 ▼  to the board (SIGNAL and GND)
+ console half                                   reed-switch half
+  GND pin (marked) ───── black jumper ──┬────────── one pin
+  SIGNAL pin ─────────── red jumper ────│──┬─────── the other pin
+                                        │  │
+                              black branch  white/yellow branch (~15–20 cm)
+                                        ▼  ▼
+                                      to the board: GND and SIGNAL
 ```
 
-1. Take one **female** and one **male** JST-SM with wires. Shorten the wires to ~8 cm.
-2. Find which wire of the female connector goes to the pin you marked as **GND** (continuity test with the multimeter in 🔊 mode).
-   Do the same for the male one. Mark both GND wires with a piece of tape.
-3. Cut 2 wires of ~20 cm each for the branch (preferably different colors: **black = GND**, **white/yellow = SIGNAL**).
-4. Twist the **three GND wires** together: female GND + male GND + black branch wire. Solder, insulate with heat-shrink.
-5. Do the same with the **three SIGNAL wires**. Solder, insulate.
-6. Cover both joints together with wide heat-shrink.
+**Does polarity matter?**
 
-**Check (multimeter 🔊):**
-- GND of the female ↔ GND of the male ↔ black wire: it beeps.
-- SIGNAL the same way.
-- GND ↔ SIGNAL: **no beep** (no short).
-- Plug it into the bike: the console shows speed when you turn the pedals, as before.
+- **On the console half: yes.** The black jumper must be on the pin you marked as GND, the red one on the other
+  pin. If they are swapped, nothing burns, but the board will not see the pulses.
+- **On the reed-switch half: no.** The reed switch is a plain contact with no plus or minus. The two jumpers can go
+  on its two pins either way round. Just make sure each jumper sits on its own pin and the two do not touch.
+
+Steps:
+
+1. Take one **black** and one **red** male-to-female jumper wire.
+2. In the middle of the black jumper, remove about 5 mm of insulation **without cutting the copper**
+   (score the insulation all the way round in two places with a knife and peel the ring off).
+3. Cut a black branch wire of ~20 cm. Strip 5 mm at one end, wrap it around the bare spot, solder it, and cover the
+   joint with heat-shrink or tape. Put a flag of tape on the far end and write **GND** on it.
+4. Do the same with the red jumper and a white or yellow branch wire. Flag the far end **SIGNAL**.
+5. Plug in: black jumper onto the **marked GND pin** of the console half, its other end onto either pin of the
+   reed-switch half. Red jumper onto the two remaining pins.
+6. Wrap the whole joint (both halves and the jumper ends) with tape so vibration cannot pull a pin out and bare
+   metal cannot touch. Jumper pins have no latch; the tape is the latch.
+
+**Check (multimeter, continuity 🔊, board not connected yet):**
+- Black branch end ↔ the marked GND pin of the console half: it beeps.
+- White/yellow branch end ↔ the other pin of the console half: it beeps.
+- Black branch ↔ white/yellow branch with the pedals still: **no beep**. Turn the pedals slowly: it beeps once per
+  pass of the magnet. (That is the reed switch closing; it also tells you how many pulses one pedal turn gives.)
+- The console shows speed when you turn the pedals, as before.
 
 ---
 
@@ -151,4 +170,5 @@ Right pins from top to bottom: 5V, **GND**, **3V3**, D10, D9, D8, D7.
 
 ## What to report after step 1
 - The two voltages (awake / asleep) and a photo of the plug with the GND marking.
-- Whether the JST-SM connectors you bought fit.
+- Whether the jumper wires sit firmly in both halves of the plug.
+- How many beeps you count for one full turn of the pedals.

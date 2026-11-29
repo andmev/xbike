@@ -66,7 +66,7 @@ On Linux, use Docker with the same image; the CI workflow shows the exact comman
 
 - Seeed XIAO nRF52840 (the plain or the Sense variant)
 - Single-cell LiPo with a protection circuit (1500 mAh used here)
-- 1 kΩ resistor, a JST-SM 2-pin pair for the Y adapter, wire, heat-shrink
+- 1 kΩ resistor, two male-to-female jumper wires for the Y adapter, wire, heat-shrink
 
 Follow [`docs/build-guide.md`](docs/build-guide.md). **Read the battery safety rules first**: a reversed LiPo
 destroys the board instantly, and a shorted one is a fire hazard.
