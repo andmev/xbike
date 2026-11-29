@@ -257,7 +257,9 @@ Every task: a module in `core/src`, a header in `core/include/xbike`, tests in `
 **What:** a debug build: an LED flash, USB console, reset reason. Charge the battery first (it was 3.38 V).
 **Acceptance:**
 - [ ] The UF2 passed `check_uf2.py`, the board blinks, the console shows the version and the reset reason.
+      Done 2026-11-29: UF2 check, flash, boot, version on the console. Still open: the reset-reason line.
 - [ ] A double RESET returns to the bootloader after our firmware (checked twice).
+      Checked once on 2026-11-29; one more time needed.
 **Dependencies:** FW0.3, T1.1 · **Size:** S
 
 #### FW2.2 🤖 Reed-switch adapter

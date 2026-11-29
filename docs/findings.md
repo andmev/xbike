@@ -149,3 +149,31 @@ A virtual Matter device (`tools/x1-home/`, matter.js 0.18.1) on a Mac, added to 
 - **Half steps:** the Home dial moves in steps of 0.5 (1350 and 950 arrived). The firmware rounds to an integer and writes it back.
   Whether the dial then "sticks" to integers has not been checked yet (check on the virtual device before FW3.2).
 - **Not checked:** the look and the Digital Crown on Apple Watch; the Heat/Off mode switch; behavior with °F units.
+
+## First run on hardware (2026-11-29)
+
+Board: Seeed XIAO nRF52840 **Sense**; bootloader `UF2 Bootloader 0.6.1` (Nov 12 2021), `SoftDevice: S140 version 7.3.0`
+reported in `INFO_UF2.TXT`. Firmware: `ble_only` debug build, flashed by copying the UF2 after `check_uf2.py`.
+
+What was observed:
+
+- The board restarts into the firmware by itself and enumerates as a Zephyr USB serial device.
+- Boot log: `boot battery 3758 mV, usb 1, charging 0`; NVS mounted (8 sectors of 4096 bytes); reed input on
+  pin 2 with both edges; Bluetooth ready with a static random address; `xbike: running, ble_only`.
+- The periodic thread report shows every thread alive and the CPU about 99 % idle. Highest stack use seen:
+  thread analyzer 57 %, USB controller 56 %, USB device 47 %, main 35 % (during boot), logging 30 %.
+- A double press of RESET while our firmware was running brought back the bootloader drive (checked once).
+- Warning at boot: `Num of Controller's ACL packets != ACL bt_conn_tx contexts (3 != 6)` (a buffer-count mismatch
+  in the configuration; being fixed).
+
+Practical notes for flashing:
+
+- The bootloader's double-press window is about half a second: press RESET twice like a fast mouse
+  double-click. A slower second press simply restarts the board.
+- Opening the factory firmware's serial port at 1200 baud switches the board to the bootloader's **serial-only**
+  update mode: no drive appears, so this cannot replace the button for UF2 flashing.
+- Boot messages are printed before the host opens the USB serial port, so they are lost unless a listener
+  reconnects immediately; the firmware now repeats a boot summary for this reason (bench and debug builds).
+
+Not yet observed on hardware: the reset-reason line, Bluetooth on air, the reed input, sleep current, the
+battery reading compared with a multimeter.
