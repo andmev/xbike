@@ -231,3 +231,17 @@ def test_garbage_lines_are_ignored():
     s = sc.steady(80, 20)
     log = make_log(s.ticks) + [{"event": "connected"}, {"char": "2A5B", "hex": "zz"}, {"char": "2A5B"}]
     assert run(log, s).ok
+
+
+def test_battery_levels_come_from_records_not_from_the_subscribed_flag():
+    events = [
+        {"event": "connected", "t": 1.0},
+        {"char": "2A19", "hex": "5a", "battery": 90, "t": 1.1},        # the value read at connect time
+        {"event": "subscribed", "battery": False, "t": 1.2},           # the old tool wrote false here
+        {"char": "2A5B", "hex": "02", "t": 2.0},
+        {"char": "2a19", "hex": "59", "battery": 89, "t": 3.0},         # a notification
+        {"char": "2A19", "hex": "", "t": 4.0},                          # empty value: ignored
+        {"char": "2A19", "hex": "zz", "t": 5.0},                        # garbage: ignored
+    ]
+    assert cmp.battery_levels(events) == [90, 89]
+    assert cmp.battery_levels([{"event": "subscribed", "battery": True}]) == []

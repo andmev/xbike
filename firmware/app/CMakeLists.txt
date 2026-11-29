@@ -56,6 +56,21 @@ if(NOT CONFIG_XBIKE_DEBUG_BUILD)
     endif()
   endforeach()
 endif()
+# usb (bench): the 1200 baud touch into the UF2 bootloader. Same rule as the fake reed: a release image
+# (no debug-class build, no USB stack) must never contain it, so an attempt is an error, not a silent drop.
+if(NOT CONFIG_XBIKE_DEBUG_BUILD)
+  foreach(xbike_conf ${merge_config_files})
+    file(STRINGS ${xbike_conf} xbike_touch_hit REGEX "^CONFIG_XBIKE_USB_BOOTLOADER_TOUCH=y")
+    if(xbike_touch_hit)
+      message(FATAL_ERROR "CONFIG_XBIKE_USB_BOOTLOADER_TOUCH=y in ${xbike_conf}, but this is not a "
+                          "debug-class build (CONFIG_XBIKE_DEBUG_BUILD=n): the bootloader touch is for "
+                          "debug and bench images only, never for a release image")
+    endif()
+  endforeach()
+endif()
+if(CONFIG_XBIKE_USB_BOOTLOADER_TOUCH)
+  target_sources(app PRIVATE src/adapters/usb_bootloader_touch.cpp)
+endif()
 if(CONFIG_XBIKE_BENCH_FAKE_REED)
   target_sources(app PRIVATE src/adapters/reed_fake.cpp)
 else()

@@ -43,6 +43,18 @@ config XBIKE_BENCH_FAKE_REED
 	  bench.conf. CMakeLists.txt stops the configuration if it is y without XBIKE_DEBUG_BUILD, so a
 	  release image can never contain the fake.
 
+config XBIKE_USB_BOOTLOADER_TOUCH
+	bool "Bench: restart into the UF2 bootloader on the 1200 baud touch (never in a release image)"
+	depends on XBIKE_DEBUG_BUILD && USB_DEVICE_STACK_NEXT
+	select UART_LINE_CTRL
+	default y
+	help
+	  y: usb_bootloader_touch.cpp watches the USB CDC ACM port. When the host sets it to 1200 baud
+	  and then drops DTR (the Arduino "1200 bps touch", sent by firmware/scripts/flash.sh), the
+	  firmware writes 0x57 (DFU_MAGIC_UF2_RESET) to POWER.GPREGRET and resets, and the Adafruit
+	  bootloader comes up as the UF2 drive. Debug-class builds only (they have the USB stack);
+	  CMakeLists.txt stops the configuration if a release image asks for it.
+
 config XBIKE_EVENT_QUEUE_DEPTH
 	int "Event queue depth (events)"
 	default 32

@@ -99,6 +99,8 @@ class Check: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   var notifying = Set<CBUUID>()
   var subscribedSent = false
   var pendingDiscover = 0
+  var wanted = Set<CBUUID>()   // notify characteristics found so far (we asked the Mac to subscribe)
+  var graceStarted = false
   var finished = false
 
   override init() {
@@ -159,20 +161,44 @@ class Check: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
     for ch in s.characteristics ?? [] {
-      if ch.uuid == chCSC || ch.uuid == chCPS || ch.uuid == chBat { p.setNotifyValue(true, for: ch) }
-      if disNames[ch.uuid.uuidString] != nil { p.readValue(for: ch) }
+      if ch.uuid == chCSC || ch.uuid == chCPS || ch.uuid == chBat {
+        wanted.insert(ch.uuid)
+        p.setNotifyValue(true, for: ch)
+      }
+      // The battery level is read once as well: a notification comes only when the level changes.
+      if ch.uuid == chBat || disNames[ch.uuid.uuidString] != nil { p.readValue(for: ch) }
     }
     pendingDiscover -= 1
+    maybeSubscribed()
+  }
+
+  // `subscribed` goes out when every service is discovered and every subscription asked for is active.
+  // (It used to go out as soon as CSC and CPS were active; the battery service is discovered a little
+  // later, so the event said battery=false although the bridge has the Battery Service.) If a
+  // characteristic is still missing 3 s after CSC and CPS are active, it is reported as it is.
+  func maybeSubscribed() {
+    guard !subscribedSent, notifying.contains(chCSC), notifying.contains(chCPS) else { return }
+    if pendingDiscover > 0 || !wanted.isSubset(of: notifying) {
+      if !graceStarted {
+        graceStarted = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [self] in sendSubscribed() }
+      }
+      return
+    }
+    sendSubscribed()
+  }
+
+  func sendSubscribed() {
+    guard !subscribedSent, !finished else { return }
+    subscribedSent = true
+    emit(["event": "subscribed", "battery": notifying.contains(chBat), "t": Date().timeIntervalSince1970])
+    DispatchQueue.main.asyncAfter(deadline: .now() + optDuration) { [self] in finish(code: 0) }
   }
 
   func peripheral(_ p: CBPeripheral, didUpdateNotificationStateFor ch: CBCharacteristic, error: Error?) {
     if let e = error { fail("subscribe \(ch.uuid): \(e.localizedDescription)") }
     if ch.isNotifying { notifying.insert(ch.uuid) }
-    if !subscribedSent, notifying.contains(chCSC), notifying.contains(chCPS) {
-      subscribedSent = true
-      emit(["event": "subscribed", "battery": notifying.contains(chBat), "t": Date().timeIntervalSince1970])
-      DispatchQueue.main.asyncAfter(deadline: .now() + optDuration) { [self] in finish(code: 0) }
-    }
+    maybeSubscribed()
   }
 
   func peripheral(_ p: CBPeripheral, didUpdateValueFor ch: CBCharacteristic, error: Error?) {
@@ -184,7 +210,7 @@ class Check: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       emit(["event": "device_info", "field": key, "value": text, "hex": hex(data), "t": now])
       return
     }
-    guard ch.isNotifying else { return }
+    guard ch.isNotifying || ch.uuid == chBat else { return }  // a read value counts for the battery
     var rec: [String: Any] = ["t": now, "char": ch.uuid.uuidString, "hex": hex(data)]
     func crankFields(_ c: (revs: UInt16, evt: UInt16)?) {
       guard let c = c else { return }

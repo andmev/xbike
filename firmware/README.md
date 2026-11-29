@@ -21,7 +21,7 @@ Every compiler and tool runs in a Linux container started with [Apple Container]
 | `firmware/scripts/dev.sh --no-ncs pytest tools/fw/tests -q` | tests of the Python tools |
 | `firmware/scripts/build.sh ble_only [debug\|release\|bench]` | builds one configuration and variant (default `release`), checks the UF2, prints flash/RAM use, writes `firmware/out/ble_only-<variant>.uf2` (and `.dts`) |
 | `firmware/scripts/test_zephyr.sh [suite]` | Zephyr-level tests (L2): every ztest suite in `app/tests/` built for `native_sim/native/64` and run in the container |
-| `firmware/scripts/flash.sh firmware/out/ble_only-release.uf2` | re-checks the UF2 and copies it to the board (double-press RESET first) |
+| `firmware/scripts/flash.sh firmware/out/ble_only-release.uf2` | re-checks the UF2 and copies it to the board; see "Flashing" below for the automatic bootloader entry and `--wait` |
 | `firmware/scripts/dev.sh` | a shell inside the container, in the west workspace |
 
 The first `build.sh` or `test_zephyr.sh` fetches the SDK into the volume (several minutes). Only one container may use
@@ -74,6 +74,24 @@ board (recovery needs a debug probe). Three guards:
 2. [`tools/fw/check_uf2.py`](../tools/fw/check_uf2.py) rejects any UF2 with a block outside `0x27000`–`0xEAFFF`;
    `build.sh` and `flash.sh` always run it and have no skip flag.
 3. `tools/fw/tests/test_partitions.py` compares the built devicetree with the table in the architecture document.
+
+## Flashing
+
+`flash.sh [--wait N] [--port /dev/cu.usbmodemXXXX] <file.uf2>` always checks the UF2 first. Then:
+
+1. If the bootloader drive (XIAO-SENSE) is already mounted, it copies the file.
+2. Otherwise, if exactly one `/dev/cu.usbmodem*` port exists, it sends the Arduino "1200 baud touch" (open the port
+   at 1200 baud, raise and drop DTR; `tools/fw/usb_touch.py`, standard library only) and waits up to 15 s for the
+   drive. Our **debug and bench** firmware reacts by restarting into the UF2 bootloader
+   (`app/src/adapters/usb_bootloader_touch.cpp`, Kconfig `XBIKE_USB_BOOTLOADER_TOUCH`; it writes `0x57` to the
+   GPREGRET register and resets). With two or more ports it touches nothing (one may be another board): pass `--port`.
+3. If no drive appears, it says so: press RESET twice quickly, like a mouse double-click. `--wait N` makes the script
+   wait up to N seconds for the drive, so you can press RESET meanwhile.
+
+Caveat: the touch works **only while one of our debug/bench builds is running**. A release image has no USB stack, and
+the factory firmware answers the 1200 baud touch by entering the bootloader's serial-only mode, which has no drive
+(observed). In those cases use the double press of RESET. The bootloader keeps the watchdog fed while it waits, so
+there is no time limit for the copy.
 
 ## Layout
 

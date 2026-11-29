@@ -107,7 +107,8 @@ Expected output, one JSON object per line (values in `<>` vary):
 {"event":"device_info","field":"manufacturer","hex":"7862696b65","t":<t>,"value":"xbike"}
 {"event":"device_info","field":"model","hex":"...","t":<t>,"value":"XIAO nRF52840 bridge"}
 {"event":"device_info","field":"firmware","hex":"...","t":<t>,"value":"<version, e.g. 0.3.0>"}
-{"event":"subscribed","battery":true,"t":<t>}
+{"event":"subscribed","battery":true,"t":<t>}   after all services are discovered and every subscription is active
+{"battery":<percent>,"char":"2A19","hex":"<xx>","t":<t>}  the level read once at connect time
 {"cadence_rpm":null,"char":"2A5B","evt":<n>,"hex":"02<revs><evt>","revs":<n>,"t":<t>}
 {"cadence_rpm":<rpm>,"char":"2A5B",...}                  one line per second
 {"battery":<percent>,"char":"2A19","hex":"<xx>","t":<t>}  when the level changes

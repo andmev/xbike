@@ -76,10 +76,15 @@ This decides whether the 1 MΩ resistor is needed.
 
 1. Take the board out of the bag, connect USB-C to the Mac.
 2. The LED should flash. A drive named **XIAO-SENSE** or **XIAO BOOT** appears on the Mac
-   (if not, double-press the tiny RESET button next to the USB port quickly).
+   (if not, double-press the tiny RESET button next to the USB port quickly, like a mouse double-click).
 3. Flash the test program: the LED blinks once per second, and the Mac sees "Xbike test" over Bluetooth.
 
 **Check:** it blinks, so the board is alive. The second board stays in its bag.
+
+**Flashing later (no RESET presses needed in most cases).** Run `firmware/scripts/flash.sh <file.uf2>`. If the
+board is running one of our debug or bench programs, the script restarts it into flashing mode by itself and copies
+the file; it prints what it is doing. This does **not** work with the factory program or with a release build: then
+press RESET twice quickly, or run the script with `--wait 30` and press RESET twice while it waits.
 
 ---
 
