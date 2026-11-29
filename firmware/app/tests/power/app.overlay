@@ -1,0 +1,67 @@
+/*
+ * native_sim mirror of the "power adapter" block of firmware/app/boards/xiao_ble.overlay: the same
+ * node labels, pins and divider, on gpio_emul and an 8-channel adc_emul (channel 7 = AIN7).
+ * Keep both in step: the adapters read only these labels.
+ */
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+&gpio0 {
+	xbike_p014_hog: p014-low-hog {
+		gpio-hog;
+		gpios = <14 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "P0.14 battery divider return, always LOW";
+	};
+};
+
+/ {
+	xbike_adc: xbike-adc {
+		compatible = "zephyr,adc-emul";
+		nchannels = <8>;
+		ref-internal-mv = <600>;
+		#io-channel-cells = <1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+
+		channel@7 {
+			reg = <7>;
+			zephyr,gain = "ADC_GAIN_1_6";
+			zephyr,reference = "ADC_REF_INTERNAL";
+			zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)>;
+			zephyr,resolution = <12>;
+			zephyr,oversampling = <4>;
+		};
+	};
+
+	xbike_vbatt: xbike-vbatt {
+		compatible = "voltage-divider";
+		io-channels = <&xbike_adc 7>;
+		output-ohms = <510000>;
+		full-ohms = <1510000>;
+	};
+
+	zephyr,user {
+		xbike-charge-gpios = <&gpio0 17 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+	};
+
+	xbike-leds {
+		compatible = "gpio-leds";
+		xbike_led_r: led_r {
+			gpios = <&gpio0 26 GPIO_ACTIVE_LOW>;
+		};
+		xbike_led_g: led_g {
+			gpios = <&gpio0 30 GPIO_ACTIVE_LOW>;
+		};
+		xbike_led_b: led_b {
+			gpios = <&gpio0 6 GPIO_ACTIVE_LOW>;
+		};
+	};
+
+	aliases {
+		xbike-led-red = &xbike_led_r;
+		xbike-led-green = &xbike_led_g;
+		xbike-led-blue = &xbike_led_b;
+	};
+};

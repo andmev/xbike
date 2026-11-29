@@ -57,6 +57,33 @@ config XBIKE_WDT_FEED_INTERVAL_MS
 	  The app thread waits for an event at most this long, then feeds the watchdog anyway, so an
 	  IDLE device with no events does not trip the 60 s watchdog (5.7).
 
+# --- power adapter begin --- (FW2.5, architecture 5.6)
+config XBIKE_BATTERY_BOOT_SAMPLES
+	int "SAADC conversions of the boot battery measurement (median)"
+	default 7
+	range 1 15
+	help
+	  measure_boot() takes this many conversions 1 ms apart with the radio still off and uses
+	  their median.
+
+config XBIKE_BATTERY_BURST_SAMPLES
+	int "SAADC conversions per SampleBattery request (median)"
+	default 5
+	range 1 15
+	help
+	  sample_battery() takes this many conversions, XBIKE_BATTERY_BURST_SPACING_MS apart, on the
+	  system work queue and posts their median as one BatterySample. The core takes another
+	  median over its last 5 samples.
+
+config XBIKE_BATTERY_BURST_SPACING_MS
+	int "Spacing of the conversions in one battery burst (ms)"
+	default 3
+	range 1 50
+	help
+	  Spreads the burst over a few radio events, so a TX/RX current sag spoils at most one or two
+	  conversions and the median drops them.
+# --- power adapter end ---
+
 module = XBIKE
 module-str = xbike
 source "subsys/logging/Kconfig.template.log_config"

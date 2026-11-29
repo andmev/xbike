@@ -34,6 +34,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 -m pip install --user --break-system-packages pytest
       - run: python3 -m pytest tools/fw/tests -q
+      # E1: P0.14 is only ever output LOW (sources and overlays; the build job checks the generated DTS).
+      - name: P0.14 output-low only (sources)
+        run: python3 tools/fw/check_p014.py --sources
       - run: sh tools/fw/tests/test_flash.sh
       - name: Generated files are up to date
         run: |
@@ -62,6 +65,9 @@ jobs:
         run: docker run --rm -v "$RUNNER_TEMP/ncs:/ncs" -v "$PWD/firmware:/ncs/xbike" -v "$PWD:/repo" xbike-fw sh /ncs/xbike/scripts/build_inner.sh ble_only debug
       - name: Zephyr tests (ztest on native_sim/native/64)
         run: docker run --rm -v "$RUNNER_TEMP/ncs:/ncs" -v "$PWD/firmware:/ncs/xbike" -v "$PWD:/repo" xbike-fw sh /ncs/xbike/scripts/test_zephyr_inner.sh
+      # E1: the generated devicetree holds P0.14 output-low only, pwm0 disabled.
+      - name: P0.14 output-low only (generated devicetree, every built variant)
+        run: python3 tools/fw/check_p014.py --dts firmware/out/*.dts
       - name: Flash layout matches the architecture table (every built variant)
         run: |
           ls firmware/out/*.dts

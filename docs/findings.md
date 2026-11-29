@@ -56,6 +56,31 @@ Full log of the 14-stage guided session: [`log-2026-11-26-guided-session.txt`](l
   Wake-up from System OFF uses the SENSE mechanism on any GPIO.
 - The Arduino core's `systemOff(pin, wake_logic)` always enables its own pull and waits for a given level → we need our own version.
 
+## Charger safety timer (E8) (2026-11-29, datasheet and schematic, not yet observed on the board)
+
+**Result: a 1500 mAh cell does not finish charging before the BQ25101 safety timer, at either charge current.**
+
+| | default (P0.13 Hi-Z) | P0.13 LOW |
+|---|---|---|
+| R_ISET (schematic) | 2.7 kΩ (R18) | 2.7 kΩ ∥ 2.7 kΩ (R18, R12) = 1.35 kΩ |
+| Fast-charge current I = K_ISET / R_ISET, K_ISET 129 / 135 / 145 A·Ω (min/typ/max) | 47.8 / 50 / 53.7 mA | 95.6 / 100 / 107.4 mA |
+| Time a 1500 mAh cell needs (constant current only, the CV tail comes on top) | ≈ 30 h | ≈ 15 h |
+| Fast-charge safety timer t_MAXCH: 34 000 / 38 800 / 45 000 s | 9.4 / 10.8 / 12.5 h | 9.4 / 10.8 / 12.5 h |
+| Charge put in before the timer stops it (current × timer, worst to best case) | ≈ 450–670 mAh (30–45 %) | ≈ 900–1340 mAh (60–90 %) |
+
+- The timer is active on this board: TS goes to GND through R20 = 10 kΩ, so V_TS ≈ 50 µA × 10 kΩ ≈ 0.5 V. That is the normal
+  window. The timer would only be held in reset in TTDM, which needs TS ≥ 1.6 V.
+- When the timer runs out, charging stops and /CHG (P0.17) goes high-impedance. The firmware then sees "USB present, not charging"
+  below 4.1 V. Only a new charge cycle restarts the timer: unplugging and replugging USB, a TS disable or TTDM.
+- The timer clock runs at half speed during thermal regulation or input DPM. The 30-minute pre-charge timer applies only
+  below 2.5 V.
+- Consequence for E8: an empty cell needs about 3 USB plug-ins at 50 mA, or 2 at 100 mA. Choosing between 100 mA (drive P0.13 LOW)
+  and a "replug USB" hint is a product decision; the firmware does not drive P0.13 yet.
+- Sources: TI bq2510x datasheet SLUSBV8C (Aug 2014, revised Nov 2014): §7.5 Electrical Characteristics (K_ISET, t_MAXCH, t_PRECHG),
+  §8.3.6 ISET, §8.3.9 Timers, TTDM; Seeed "Seeed Studio XIAO nRF52840 v1.2" KiCad schematic (260828), sheet "02 XIAO Header &
+  nRF52840": U2 = BQ25101YFPT, ISET = R18 2.7 kΩ to GND plus R12 2.7 kΩ to P0.13, TS = R20 10 kΩ to GND, /CHG to P0.17.
+- To check on the board: charge an empty cell from USB and log the time at which P0.17 goes HIGH and the voltage at that moment.
+
 ## Resistance knob: magnet test (2026-11-26, iPhone 18 Pro Max + phyphox)
 - Scripts: `tools/mac/experiments/knob_phyphox.py` (guides through the levels by voice, reads phyphox remote access),
   `locate_sensor.py`. Data: `tools/mac/experiments/data/`.

@@ -38,3 +38,88 @@
 	sense-edge-mask = <0x00000004>;
 };
 /* --- reed adapter end --- */
+/* --- power adapter begin --- (FW2.5, docs/firmware-architecture.md 5.6; power and led adapters)
+ *
+ * Board facts from the Seeed schematic "Seeed Studio XIAO nRF52840 v1.2" (KiCad project
+ * 260828_Seeed_Studio_XIAO_nRF52840_v1.2.zip, sheet "02 XIAO Header & nRF52840"):
+ *   VBAT --R16 1M 1%-- P0.31/AIN7 --R17 510k 1%-- P0.14 (READ_BAT)
+ *   BQ25101 /CHG -> P0.17 (open drain; CHG LED + 2.2k to 3V3), ISET 2.7k to GND + 2.7k to P0.13,
+ *   TS 10k to GND; LEDs red P0.26, green P0.30, blue P0.06 (anodes on 3V3: active low).
+ *
+ * SAFETY (E1): P0.14 is ALWAYS an output LOW. With P0.14 high the full battery voltage reaches
+ * AIN7, above the pin's rating. The gpio-hog below holds it low (and, earlier,
+ * xbike_p014_early_low() in src/adapters/power_hw_nrf.cpp). The divider node deliberately has NO
+ * `power-gpios`: Zephyr's voltage-divider sensor driver drives that pin to its inactive level
+ * (= HIGH for an active-low switch) when it suspends. tools/fw/check_p014.py enforces all this.
+ */
+#include <zephyr/dt-bindings/adc/adc.h>
+#include <zephyr/dt-bindings/adc/nrf-saadc.h>
+#include <zephyr/dt-bindings/gpio/gpio.h>
+
+&gpio0 {
+	xbike_p014_hog: p014-low-hog {
+		gpio-hog;
+		gpios = <14 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "P0.14 battery divider return, always LOW";
+	};
+};
+
+&adc {
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	/* Battery: AIN7, internal 0.6 V reference, gain 1/6 (3.6 V full scale), 40 us acquisition
+	 * (source impedance 1M || 510k = 338k, inside the 800k limit for 40 us), 12 bit,
+	 * oversampling 2^4.
+	 */
+	channel@7 {
+		reg = <7>;
+		zephyr,gain = "ADC_GAIN_1_6";
+		zephyr,reference = "ADC_REF_INTERNAL";
+		zephyr,acquisition-time = <ADC_ACQ_TIME(ADC_ACQ_TIME_MICROSECONDS, 40)>;
+		zephyr,input-positive = <NRF_SAADC_AIN7>;
+		zephyr,resolution = <12>;
+		zephyr,oversampling = <4>;
+	};
+};
+
+/ {
+	/* The ratio only (read by src/adapters/power_nrf.cpp through voltage_divider.h). */
+	xbike_vbatt: xbike-vbatt {
+		compatible = "voltage-divider";
+		io-channels = <&adc 7>;
+		output-ohms = <510000>;
+		full-ohms = <1510000>;
+	};
+
+	zephyr,user {
+		/* BQ25101 /CHG: LOW = charging. The pull-up gives a clean HIGH while /CHG is open (the
+		 * CHG LED alone would leave the pin near 1.6 V); it draws current only while charging,
+		 * i.e. from USB.
+		 */
+		xbike-charge-gpios = <&gpio0 17 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+	};
+
+	aliases {
+		xbike-led-red = &led0;
+		xbike-led-green = &led1;
+		xbike-led-blue = &led2;
+	};
+
+	/* pwm_led0 drives P0.17 (the charge status line) through pwm0: never instantiate it. */
+	pwmleds {
+		status = "disabled";
+	};
+};
+
+/* P0.17 is the charge status input, not a PWM output. */
+&pwm0 {
+	status = "disabled";
+};
+
+/* DC/DC on REG1: the board default, restated so this block documents every power measure. */
+&reg1 {
+	regulator-initial-mode = <NRF5X_REG_MODE_DCDC>;
+};
+/* --- power adapter end --- */
