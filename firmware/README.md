@@ -44,7 +44,8 @@ A build is a configuration plus a variant, merged over the common `app/prj.conf`
 | `app/debug.conf` | USB CDC console and log (`CONFIG_XBIKE_LOG_LEVEL_DBG`), asserts, thread analyzer every 60 s; not for the battery (USB CDC alone costs about 140 uA) |
 
 Application options live in `app/Kconfig.xbike` (also used by the tests): `CONFIG_XBIKE_MATTER`,
-`CONFIG_XBIKE_PULSES_PER_REV` (default 1), `CONFIG_XBIKE_REED_PULLUP` (internal pull-up, wiring variant B),
+`CONFIG_XBIKE_PULSES_PER_REV` (default 1), `CONFIG_XBIKE_REED_PULLUP` (default y: the device's own pull-up, switched off while the magnet rests on the reed;
+n for a bike that keeps its console),
 `CONFIG_XBIKE_EVENT_QUEUE_DEPTH` (32), `CONFIG_XBIKE_APP_STACK_SIZE` (2048), `CONFIG_XBIKE_APP_THREAD_PRIORITY`
 (-9: cooperative, above the Bluetooth host RX thread and the CHIP thread, below the SoftDevice Controller RX thread),
 `CONFIG_XBIKE_WDT_FEED_INTERVAL_MS` (20000).

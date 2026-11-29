@@ -4,10 +4,13 @@
 //
 // Posts (from the GPIO ISR: EventQueue::post_from_isr, K_NO_WAIT, never blocks):
 //   ReedEdge{closed} with now_ticks() taken first thing in the ISR. `closed` is the logical
-//   contact state: the adapter translates the line polarity (CONFIG_XBIKE_REED_PULLUP selects
-//   wiring variant B with the internal pull-up). No debounce here: the core debounces.
+//   contact state: the adapter translates the line polarity. No debounce here: the core debounces.
+//   With CONFIG_XBIKE_REED_PULLUP=y (the device's own pull-up, FW3.15) also, from a k_timer
+//   expiry (ISR context): ReedEdge{false} stamped with the sample's time when a parked line is
+//   found open again, and ReedEdge{true} if it is already closed once the interrupt is back.
 // Executes: no commands.
-// Threading: only the ISR touches the queue; nothing runs on the app thread.
+// Threading: only interrupts (the GPIO ISR, the pull-up k_timer) touch the queue; nothing runs on
+// the app thread.
 namespace xbike::app {
 
 class EventQueue;

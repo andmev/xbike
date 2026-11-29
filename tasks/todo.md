@@ -376,9 +376,12 @@ otherwise; plan §5); the heart rate goes to the journal. No Heart Rate service 
 resting on the reed) for more than a few seconds, the pull-up is switched off and the line is sampled briefly once
 per second until it opens. Core logic for the switching decision, adapter for the pin.
 **Acceptance:**
-- [ ] Core tests: normal pulses unaffected up to 250 rpm; a parked magnet leads to "sampling" mode; the first
-      revolution after leaving it is counted (seen at most 1 s late) and cadence has no spike.
-- [ ] Simulator test with `gpio_emul`; documented average current with the magnet parked (estimate, measured in FW5.3).
+- [x] Core tests: normal pulses unaffected up to 250 rpm; a parked magnet leads to "sampling" mode; the first
+      revolution after leaving it is counted (seen at most 1 s late) and cadence has no spike. (Host tests of
+      `src/adapters/reed/pullup_policy.h` in `firmware/app/tests/host`, fed through the core's debounce, crank and
+      cadence.)
+- [x] Simulator test with `gpio_emul`; documented average current with the magnet parked (estimate, measured in FW5.3).
+      (`tests/reed` with the pull-up, `tests/reed_console` without; about 0.4–0.5 µA, architecture 5.1, R14–R17.)
 **Dependencies:** none · **Size:** S · **Risk:** R16
 
 #### FW3.16 🤖 Documents and wiring for the console-free design

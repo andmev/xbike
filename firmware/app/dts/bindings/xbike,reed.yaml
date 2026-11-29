@@ -10,4 +10,5 @@ properties:
     description: |
       The input pin. Use GPIO_ACTIVE_LOW: the reed switch pulls the line to GND when it is closed,
       so the logical level is "closed" (the adapter posts ReedEdge{closed = logical level}).
-      The internal pull-up is not set here: CONFIG_XBIKE_REED_PULLUP controls it (wiring variant B).
+      The internal pull-up is not set here: CONFIG_XBIKE_REED_PULLUP controls it (default y: the
+      device's own pull-up, switched off while the magnet rests on the reed).

@@ -40,7 +40,7 @@ working sensor that the rider cannot see. Everything else degrades step by step:
 | No MCUboot, no OTA | updates only as UF2 over USB (section 5.5); settings in `storage` survive as long as the layout is unchanged |
 | The board has one RESET button; a double press within about 0.5 s opens the UF2 bootloader drive [M] | the two buttons add a firmware-update gesture for the release build (5.5) |
 | An erased bootloader can be restored only with an SWD programmer [P] | layout checks are mandatory; a spare board exists |
-| Pin absolute maximum VDD + 0.3 V [P]; the reed line carries 3.055 V with the console asleep (wiring Variant A) [M] | 1 kΩ series resistor on D0, no pull-up of our own (`CONFIG_XBIKE_REED_PULLUP=n`) |
+| Pin absolute maximum VDD + 0.3 V [P]; the reed line carried 3.055 V from the console's pull-up (wiring Variant A) [M]; the console is removed (plan section 1) | 1 kΩ series resistor on D0; the device provides the pull-up itself and parks it while the magnet rests on the reed (`CONFIG_XBIKE_REED_PULLUP=y`, 5.1); `=n` remains for a bike that keeps its console |
 | P0.14 HIGH puts the full battery voltage on AIN7 [P] | P0.14 is an output LOW from the first line of `main`, held by a devicetree gpio-hog, enforced by `tools/fw/check_p014.py` in CI (E1) |
 | The display and both buttons share the board's **3V3 and GND**. The 3V3 rail comes from the board's SGM2040 regulator (250 mA) [P]; the display module has its own 3.3 V regulator (marking 662K) and 4.7 kΩ bus pull-ups to that regulator's output (plan section 3) | the display cannot be switched off electrically: it is put to sleep by command and its sleep current counts in the battery budget (X8); VCC never from 5V or BAT |
 | The display is on **I2C `i2c1`, SDA P0.04 (D4), SCL P0.05 (D5)**, 400 kHz, address `0x3C` (plan 4.1) [H: confirm the pinctrl of the `xiao_ble` board in FW3.6] | no internal pull-ups on these pins (the module has them) |
@@ -290,16 +290,52 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
 ## 5. Key decisions
 
 ### 5.1 Reed switch
-- Pin D0 (P0.02), active low, **no internal pull** (`CONFIG_XBIKE_REED_PULLUP=n`): the console keeps about 3 V on the
-  line even while it sleeps (3.055 V and 3.038 V measured, Variant A) [M]. A 1 kΩ series resistor limits the current
-  if anything goes wrong. Variant B (internal pull-up) stays selectable in Kconfig.
+- Pin D0 (P0.02), active low, **the device's own internal pull-up** (`CONFIG_XBIKE_REED_PULLUP=y`, the default since
+  FW3.15): the stock console that held about 3 V on the line (3.055 V and 3.038 V measured, Variant A) [M] is removed
+  (plan section 1). A 1 kΩ series resistor limits the current if anything goes wrong. `=n` (no pull of our own) is
+  kept for a bike that still has its console.
+- **Parked magnet (FW3.15).** The internal pull-up is about 13 kΩ [P]: a magnet resting on the reed would draw
+  3 V / 13 kΩ ≈ 230 µA for as long as the bike stands. A Zephyr-free state machine
+  (`src/adapters/reed/pullup_policy.h`, host-tested) decides, the adapter (`reed_gpio.cpp`) applies:
+
+  | Mode | Pin | Leaves when |
+  |---|---|---|
+  | Normal | pull-up on, interrupt on both edges (PORT/SENSE), the unchanged ISR path | a check finds the line closed and continuously closed (since its closing edge) for **5 s** or more → Parked |
+  | Parked | edge interrupt off (the driver sets the pin to NOSENSE), then pull-up off | once per **1 s**: pull-up on, wait **100 µs**, read; open → Normal, closed → pull-up off again |
+
+  Leaving Parked posts a synthetic `ReedEdge{closed = false}` stamped with the sample's time, keeps the pull-up on,
+  re-enables the edge interrupt and reads the line once more (a closure between the sample and arming SENSE is
+  posted, not missed; a duplicate "closed" is ignored by the debounce). The core sees an ordinary opening: the next
+  closure is the next revolution, and because a parked stop lasts more than the 3 s cadence stop timeout the cadence
+  restarts instead of spiking. The ISR drops anything that reaches it while Parked.
+  The numbers (`// DECISION:` in the header):
+  - **5 s**: one closure per revolution; the slowest pedalling, about 20 rpm, is 3 s per revolution and the reed
+    is closed only while the magnet passes (a small arc, well under half a turn: < 1.5 s). 5 s is more than a whole
+    revolution at 20 rpm, so a turning pedal never parks.
+  - **1 s**: the delay before a release is seen; the cost grows with the rate.
+  - **100 µs settle**: the pull-up (11–16 kΩ) charges the pin directly and a 1–2 m cable (about 50–100 pF/m) through
+    the 1 kΩ series resistor: R ≤ 17 kΩ, C ≈ 250 pF, τ ≈ 4.3 µs; the input reads high after about 1.2 τ = 5 µs.
+    100 µs is 23 τ, and still 5.9 τ for a 1 nF line.
+  - **Average current with the magnet parked (estimate, to be measured in FW5.3):** the pull-up conducts 230 µA for
+    about 0.1 ms per second = 0.02 µA; the CPU is awake for the sample (timer interrupt, two pin reconfigurations,
+    100 µs busy wait) about 0.12 ms per second at about 3.3 mA = 0.4 µA. In all about **0.4–0.5 µA** instead of
+    230 µA, on top of the System ON idle. Entering Parked costs 230 µA × 5 s once per stop.
+  - Limitations: a revolution completed entirely between the magnet leaving and the next sample (a first turn faster
+    than 60 rpm from a standstill) is not counted; while pedalling, a sample that lands inside a closure reads
+    "closed" and the line stays parked until a sample lands in the open part of a revolution (R17). Between the
+    release and that sample the line floats with the input buffer connected (at most 1 s; its current is not
+    measured).
+  - Glitch-free: the pin is never an output; every change is `GPIO_INPUT` with or without `GPIO_PULL_UP`. System OFF
+    clears SENSE on every pin by itself (5.6).
 - Edges through the **PORT/SENSE** event (`sense-edge-mask` on `gpio0`: bits 2, 3 and 28 = reed, UP, DOWN), not a GPIOTE IN channel: about 2.4 µA
   instead of 17 µA idle [P]. Both edges are posted; the core debounces (`debounce`, 100 ms dead time).
 - **One pulse per crank revolution** [M] (`CONFIG_XBIKE_PULSES_PER_REV=1`, passed to the core in `Boot`).
 - Timestamp: `k_uptime_ticks()` (64 bit, 30.5 µs), taken first in the ISR. Not `k_cycle_get_32()`: it wraps in 36 h.
 - The reed switch does not see the direction: pedalling backwards counts as forwards (known limitation).
-- Status: implemented and tested in the simulator with `gpio_emul` (1000 pulses → 1000 events). On hardware only the
-  bench build with the fake reed has run; the real reed input is FW4.2.
+- Status: implemented and tested in the simulator with `gpio_emul` (1000 pulses → 1000 events; FW3.15: 20–250 rpm
+  with the pull-up, a 10 s hold parks the line, the release is seen within 1 s, the suite also runs with `=n` as
+  `tests/reed_console`). On hardware only the bench build with the fake reed has run; the real reed input is FW4.2,
+  the parked current FW5.3.
 
 ### 5.2 Bluetooth for Apple Watch
 - Services declared by hand (`BT_GATT_SERVICE_DEFINE`, `gatt_tables.c`): there is no CSC/CPS library in Zephyr/NCS [P].
@@ -537,10 +573,14 @@ Note: the case family **U** (7.7) and the level code **U** share a letter; case 
 | R7 | The first pulse after a long pause | no jump in cadence or power | U |
 | R8 | A single pulse (the pedal was bumped) | no Bluetooth advertising; the display wakes dimmed and turns off after 60 s; 2 pulses within 10 s start a ride | U |
 | R9 | The event queue overflowed | the event is lost, counted, the ISR does not block | S |
-| R10 | Console asleep, or the console's AAA cells flat (no pull-up on the line) | asleep: the pull-up stays on (3.055 V) [M]; flat cells: no edges, no cadence → Variant B (internal pull-up) is the fallback | HW |
+| R10 | Console asleep, or the console's AAA cells flat (no pull-up on the line); only with `CONFIG_XBIKE_REED_PULLUP=n` (console kept) | asleep: the pull-up stays on (3.055 V) [M]; flat cells: no edges, no cadence → `=y` (the device's pull-up, the product default) is the fallback | HW |
 | R11 | Several pulses per revolution | `pulses_per_rev` from Kconfig; 1 on this bike [M] | U |
 | R12 | Our battery is flat while the console holds 3 V on the pin | current limited by 1 kΩ and the console's pull-up; safe | review |
 | R13 | A reed edge and a button edge in the same PORT interrupt | both events posted with the same timestamp; neither lost | S |
+| R14 | The magnet rests on the reed with the device's pull-up (line LOW 5 s or more) | Parked: edge interrupt (SENSE) off, then pull-up off; sampled once per second (pull-up on for 100 µs); no event, 0 revolutions; about 0.4–0.5 µA instead of 230 µA (estimate, 5.1) | U, S, HW (FW5.3) |
+| R15 | Leaving Parked: the magnet moves off the reed | seen at the first sample that reads open (≤ 1 s): synthetic opening at the sample's time, pull-up and interrupt back; the next closure counts once; cadence restarts (gap > 3 s), no spike; a closure right after arming SENSE is re-read and posted | U, S |
+| R16 | Pull-up settle before a sample | 100 µs ≥ 23 τ of the estimated line (17 kΩ × 250 pF), 5.9 τ for 1 nF; never an output, only the pull changes | review, HW |
+| R17 | A revolution while Parked: completed before the first sample, or a sample that lands inside a closure | not seen (documented limitation): at most the turns before the first sample in the open part of a revolution; at a cadence locked to the 1 s sample rate (60, 120 rpm) with an unlucky phase, a few. Probability per sample = the reed's closure duty (to be measured on the bike, FW4.2) | — |
 
 ### 7.2 Bluetooth and Watch
 | # | Case | Expected behavior | Level |
