@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 enable_testing()
 
 set(APP_SRC ${CMAKE_CURRENT_LIST_DIR}/../../src)
+set(CORE_SRC ${CMAKE_CURRENT_LIST_DIR}/../../../core/src)
 set(HOST_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -O0 -g)
 
 add_executable(xbike_app_host_tests
@@ -19,8 +20,15 @@ add_executable(xbike_app_host_tests
   test_pulse_probe_math.cpp
   test_watchdog_logic.cpp
   test_frame_convert.cpp
+  test_reed_pullup_policy.cpp
   ${APP_SRC}/adapters/ble/ble_logic.cpp
   ${APP_SRC}/adapters/ble/diagnostics.cpp
+  ${APP_SRC}/adapters/reed/pullup_policy.cpp
+  # The core's reed chain, for the end-to-end policy tests.
+  ${CORE_SRC}/debounce.cpp
+  ${CORE_SRC}/crank.cpp
+  ${CORE_SRC}/cadence.cpp
+  ${CORE_SRC}/ticks.cpp
 )
 target_include_directories(xbike_app_host_tests PRIVATE
   ${APP_SRC}/adapters/ble
@@ -34,7 +42,7 @@ add_test(NAME app_host COMMAND xbike_app_host_tests)
 
 # The files under test must stay Zephyr-free.
 add_test(NAME no_zephyr_includes COMMAND sh -c
-  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h")
+  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h ${APP_SRC}/adapters/reed/pullup_policy.h ${APP_SRC}/adapters/reed/pullup_policy.cpp")
 # The display adapter's pure parts (FW3.6) likewise.
 add_test(NAME display_no_zephyr_includes COMMAND sh -c
   "! grep -nE '<zephyr/' ${APP_SRC}/adapters/display/frame_convert.h ${APP_SRC}/adapters/display/display_device.h ${APP_SRC}/adapters/display/display_stats.h")
