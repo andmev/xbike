@@ -181,7 +181,7 @@ struct ReportHomeMode {
   std::uint8_t mode;
 };
 struct ReportHomeLocalTemperature {
-  std::int16_t centi_degrees;  // = level * 100 (5.4)
+  std::int16_t centi_degrees;  // = level * 100 (architecture appendix A.2)
 };
 struct StartMatter {};    // boot only, never in ble_only, safe mode or low battery
 struct SampleBattery {};  // measure now (radio quiet) and reply with BatterySample

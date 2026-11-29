@@ -95,7 +95,7 @@ TEST_CASE("app_core: normal boot starts BLE side first, then Matter, and restore
   const Logged* matter = s.first(CommandType::StartMatter);
   REQUIRE(batt != nullptr);
   REQUIRE(matter != nullptr);
-  CHECK(batt < matter);  // BLE services before Matter (5.4 start order)
+  CHECK(batt < matter);  // BLE services before Matter (architecture appendix A.2 start order)
   CHECK(batt->c.battery_level.percent == Battery::percent_from_millivolts(3900));
   // M4: the restored level is reported back to Home.
   REQUIRE(s.last(CommandType::ReportHomeSetpoint) != nullptr);
@@ -162,7 +162,8 @@ TEST_CASE("app_core: a single bump does not wake advertising; two pulses within 
 TEST_CASE("app_core scenario (a): full workout") {
   Sim s;
   s.boot();
-  // Level 8 set in Home before the ride (5.4: Home must accept the level before the first turn).
+  // Level 8 set in Home before the ride (architecture appendix A.2: Home must accept the level
+  // before the first turn).
   s.at(5 * kSec, HomeSetpointWritten{800, LevelSource::Home});
   CHECK(s.count(CommandType::ReportHomeSetpoint) == 0);  // exact value: no write-back
   REQUIRE(s.last(CommandType::ReportHomeLocalTemperature) != nullptr);
@@ -308,7 +309,7 @@ TEST_CASE("app_core scenario (c): level change mid-ride, half step, own write-ba
   const auto w12 = s.watts_between(t12 + 1, s.now + 1);
   REQUIRE(!w12.empty());
   CHECK(w12.front() == power_watts(12, 80.0F));
-  // Half step from the Home dial: 950 -> level 10, written back as 1000 (5.4).
+  // Half step from the Home dial: 950 -> level 10, written back as 1000 (architecture appendix A.2).
   const std::size_t mh = s.mark();
   s.home(950);
   const std::uint64_t t10 = s.now;
@@ -475,7 +476,7 @@ TEST_CASE("app_core scenario (e): Thread detaches and Matter changes state mid-r
 
 TEST_CASE("app_core scenario (f): Matter factory reset clears the level (7.3 M7, 5.3 NO_LEVEL)") {
   // docs/firmware-architecture.md 7.3 M7: after removal from Home / 5 slow RESETs Matter is erased
-  // and the state is NO_LEVEL; 5.3: NO_LEVEL = "level never set or after a reset"; 5.5: the reset
+  // and the state is NO_LEVEL; 5.3: NO_LEVEL = "level never set or after a reset"; appendix A.3: the reset
   // does not touch the BLE address, the power table or the journal.
   Sim s;
   Boot b = default_boot();

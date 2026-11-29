@@ -1,6 +1,6 @@
 #pragma once
 // Adapter `home`: Matter over Thread, the Thermostat endpoint Apple Home shows
-// (docs/firmware-architecture.md 3.2, 5.4). Only in the full build: everything that uses it is
+// (docs/firmware-architecture.md appendix A.1, A.2). Only in the full build: everything that uses it is
 // compiled under CONFIG_XBIKE_MATTER; the ble_only build neither links nor calls it.
 //
 // Posts (from the CHIP thread, thread context: EventQueue::post):

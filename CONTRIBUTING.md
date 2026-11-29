@@ -4,13 +4,14 @@ Thanks for looking. Bug reports, measurements from other bikes, documentation fi
 
 ## Ground rules
 
-1. **Cadence must never break.** Whatever a change does to Matter, Thread, power or battery handling, a reed
-   pulse must still reach the Watch. The scenario tests check this property; keep it that way.
+1. **Cadence must never break.** Whatever a change does to the display, the buttons, power or battery
+   handling, a reed pulse must still reach the Watch. The scenario tests check this property; keep it that way.
 2. **Never touch the bootloader region.** The flash layout in `firmware/app/boards/xiao_ble.overlay` and
    `tools/fw/check_uf2.py` protect the UF2 bootloader at `0xF4000`. A board with a wiped bootloader needs a
    debug probe to recover. Changes to the layout are not accepted without a very good reason.
-3. **The SDK version is pinned.** nRF Connect SDK v3.4.2 is the last line with Thread and Matter on the
-   nRF52840. Do not bump `firmware/west.yml` above v3.4.x.
+3. **The SDK version is pinned.** nRF Connect SDK v3.4.2 is what the firmware is built and tested on, and
+   the last line with Thread and Matter on the nRF52840 (needed only by the optional Apple Home track).
+   Do not bump `firmware/west.yml` above v3.4.x.
 4. **Logic lives in `firmware/core`**, which has no Zephyr includes and is developed test-first. Zephyr code in
    `firmware/app` only translates hardware to events and executes commands.
 5. **Tests first.** A bug found on hardware becomes a failing test before it is fixed.

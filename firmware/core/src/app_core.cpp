@@ -14,8 +14,8 @@ namespace {
 bool valid_level(std::uint8_t level) { return level >= kMinLevel && level <= kMaxLevel; }
 
 // DECISION: only watchdog and fault resets are crashes. The RESET button (including the
-// "5 slow RESETs" Matter reset gesture, 5.5), our own clean reboot, power-on and System OFF
-// wake-up clear the streak; otherwise the reset gesture itself would trip safe mode.
+// "5 slow RESETs" Matter reset gesture, architecture appendix A.3), our own clean reboot,
+// power-on and System OFF wake-up clear the streak; otherwise the reset gesture itself would trip safe mode.
 bool abnormal(ResetReason r) { return r == ResetReason::Watchdog || r == ResetReason::Fault; }
 
 TrustCoastKind trust_kind(CoastKind k) {
@@ -152,7 +152,7 @@ void AppCore::on_boot(const Boot& b, std::uint64_t now, CommandQueue& out) {
   persisted_level_ = restored;
   level_to_persist_ = restored;
 
-  // BLE side first (5.4 start order): the battery level for the Battery Service.
+  // BLE side first (architecture appendix A.2 start order): the battery level for the Battery Service.
   reported_percent_ = battery_.percent();
   out.push(Command::of(SetBatteryLevel{static_cast<std::uint8_t>(reported_percent_)}));
   service_flash(now, out);

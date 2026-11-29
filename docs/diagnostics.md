@@ -75,7 +75,8 @@ this characteristic after each event, so a read never sees a half-updated journa
 - Record types (fixed forever): 1 Boot (arg8 = reset reason), 2 SafeModeEntered, 3 LevelSet (arg8 level, arg16
   source), 4 TrustStateChanged (arg8 state, arg16 reason), 5 CoastEstimate (arg8 level, arg16 packed estimate),
   6 BatteryState (arg8 state, arg16 mV), 7 LowBatteryShutdown (arg16 mV), 8 FlashWriteDeferred,
-  9 PulseQueueOverflow (arg16 count), 10 ThreadState, 11 MatterState, 12 PowerClampHigh (arg16 cadence),
+  9 PulseQueueOverflow (arg16 count), 10 ThreadState and 11 MatterState (optional Apple Home track only; never
+  written by the product build), 12 PowerClampHigh (arg16 cadence),
   13 WatchdogReset, 14 SettingsProblem, 15 CrashPc, 16 CrashLr, 17 CrashFaultHigh, 18 JournalSuppressed (all
   described below). Show any other type as "unknown", never fail on it: an old tool must still decode a journal
   written by newer firmware.
@@ -134,9 +135,10 @@ browser, for example **LightBlue** (Mac App Store) or **nRF Connect** (iPhone):
 
 ## Bluetooth address
 
-The bridge's address never changes: not after a reboot, a reflash, a settings wipe or a Matter factory reset
-(architecture 5.2, edge case B7). It is a static random address computed at every start from the chip's factory
-device ID (FICR DEVICEID, 8 bytes, read through Zephyr's hwinfo driver) and is never stored:
+The bridge's address never changes: not after a reboot, a reflash, a settings wipe or (on the optional Apple Home
+track) a Matter factory reset (architecture 5.2, edge case B7). It is a static random address computed at
+every start from the chip's factory device ID (FICR DEVICEID, 8 bytes, read through Zephyr's hwinfo driver) and is
+never stored:
 
 ```
 h = FNV-1a-64("xbike-ble-addr-v1" + device_id)       # offset basis 0xcbf29ce484222325, prime 0x100000001b3
