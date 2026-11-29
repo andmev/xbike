@@ -4,6 +4,8 @@
 
 #include <xbike/ticks.h>  // kNoDeadline
 
+#include "perf_stats.h"  // bench counters; empty in release
+
 LOG_MODULE_REGISTER(xbike_app, CONFIG_XBIKE_LOG_LEVEL);
 
 namespace xbike::app {
@@ -70,6 +72,7 @@ void AppThread::start()
 	k_thread_create(&thread_, app_stack, K_THREAD_STACK_SIZEOF(app_stack), run, this, nullptr,
 			nullptr, CONFIG_XBIKE_APP_THREAD_PRIORITY, 0, K_NO_WAIT);
 	k_thread_name_set(&thread_, "app");
+	perf::watch_app_thread(&thread_, K_THREAD_STACK_SIZEOF(app_stack));
 }
 
 void AppThread::run(void *self_ptr, void *, void *)
@@ -78,6 +81,7 @@ void AppThread::run(void *self_ptr, void *, void *)
 	for (;;) {
 		Event e;
 		if (self->events_.take(e, K_MSEC(CONFIG_XBIKE_WDT_FEED_INTERVAL_MS))) {
+			perf::queue_depth(self->events_);
 			self->handle(e);
 		}
 		self->adapters_.watchdog->feed();
@@ -95,10 +99,14 @@ void AppThread::handle(const Event &e)
 		lost_seen_ = lost;
 	}
 	out_.clear();
+	const perf::Stamp handle_start = perf::begin();
 	core_.handle(e, out_);
+	perf::handled(e, handle_start, out_.size());
+	const perf::Stamp execute_start = perf::begin();
 	for (std::size_t i = 0; i < out_.size(); ++i) {
 		execute(out_[i]);
 	}
+	perf::executed(execute_start);
 	out_.clear();
 	if (post_handler_ != nullptr) {  // FW2.7: diagnostics snapshot
 		post_handler_(core_, out_.overflows());
@@ -196,6 +204,7 @@ void AppThread::execute(const Command &c)
 		}
 		break;
 	case CommandType::DisplayFrame:
+		perf::frame(core_);  // bench only: times a render of this view, even with no display
 		if (adapters_.display != nullptr) {
 			adapters_.display->write_frame(core_.framebuffer());
 		}
