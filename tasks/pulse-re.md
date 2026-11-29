@@ -23,7 +23,9 @@ console", "What the pulse board looks like").
 
 - **H1 spacing:** the beat shifts the spacing of the 100 ms pulses (one longer or shorter gap per beat).
 - **H2 width:** the beat changes the width of some pulses (a width code, like the Tectrix patent's 278 µs units). The
-  console recording could not show it: with only the console's weak pull-up the edges were slow and the widths random.
+  console recording could not show it: the widths were random (0.2–8 ms low, while the high time stayed ≈100 ms).
+  Correction: that listen build still had the device's internal pull-up on `O` (a bug, fixed since), so the slow-edge
+  explanation is doubtful; a stiff 4.7 kΩ pull-up will tell.
 - **H3 gaps:** one pulse is missing, or one long low appears, per beat.
 - **H4 serial:** the train is serial data (bit lengths would be multiples of e.g. 104 µs at 9600 baud) carrying a number.
 - **H5 start-up:** the board only reports beats after the console's burst pattern on `E`; our bench never sent it.
@@ -31,15 +33,15 @@ console", "What the pulse board looks like").
 
 ## Step 0 — tools (before session 1)
 
-- [ ] **Listen build with a stiff pull-up on `O`.** Probe listen mode (drives nothing, radio silent) but with a pull-up
+- [x] **Listen build with a stiff pull-up on `O`.** (`CONFIG_XBIKE_PULSE_PROBE_LISTEN_PULLUP`; listen alone now has no pull.) Probe listen mode (drives nothing, radio silent) but with a pull-up
       on `O`, so widths are sharp. Preferred: an external 4.7 kΩ from `O` to the board's `+` (the console's supply).
       Fallback if no resistor is at hand: the device's internal pull-up (to 3.3 V; the console runs at ≈3 V, so this
       is only for a short session). Log every edge of `O` and `E` with its tick (30.5 µs resolution).
-- [ ] **Analysis script** `tools/hil/pulse_analyze.py` (stdlib, host tests): reads the console log and prints, per hold
+- [x] **Analysis script** `tools/hil/pulse_analyze.py` (stdlib, host tests): reads the console log and prints, per hold
       and per 10 s window: the spacing series, a histogram of low and high widths (to 30 µs), counts of missing pulses
       and long lows, a check for bit-length clusters (H4), and the rhythm in the spacing and widths near a given
       reference bpm (H1–H3). Output: for each hypothesis, the bpm it would give against the reference.
-- [ ] **E-pattern replay** in the bench probe: drive `E` with the console's start-up pattern (30 bursts of 12 pulses at
+- [x] **E-pattern replay** in the bench probe (`CONFIG_XBIKE_PULSE_PROBE_E_REPLAY`): drive `E` with the console's start-up pattern (30 bursts of 12 pulses at
       50 Hz, then high), so H5 can be tested on the bench without the console.
 
 ## Session 1 — the console as reference (owner, with the LCD glass back)
