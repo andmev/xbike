@@ -1,6 +1,7 @@
 name: firmware
 
 on:
+  workflow_dispatch:
   push:
     paths: ['firmware/**', 'tools/fw/**', '.github/workflows/firmware.yml']
   pull_request:
