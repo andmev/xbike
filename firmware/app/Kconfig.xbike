@@ -113,6 +113,61 @@ config XBIKE_BATTERY_BURST_SPACING_MS
 	  conversions and the median drops them.
 # --- power adapter end ---
 
+# --- display adapter begin --- (FW3.6, architecture 3.3, 5.4)
+config XBIKE_DISPLAY_STACK_SIZE
+	int "Stack size of the display thread (bytes)"
+	default 1536
+	help
+	  The display thread runs the deferred SSD1306 driver init, display_write and the I2C
+	  transfers (nrfx TWIM, logging in debug). The frame buffers are static, not on the stack.
+	  DECISION: 1536, a first estimate with margin (RAM is plentiful); measure with the thread
+	  analyzer in the debug build (S3) once the panel is fitted.
+
+config XBIKE_DISPLAY_THREAD_PRIORITY
+	int "Priority of the display thread"
+	default 10
+	help
+	  Preemptible and below every other thread that matters: the app thread (-9), the Bluetooth
+	  host RX thread (-8), the system work queue (-1) and main (0). A frame write never delays a
+	  reed event or a 1 Hz notification (3.3, D6, D7). DECISION: 10, below main and above only
+	  the logging thread (debug) and idle.
+
+config XBIKE_DISPLAY_CONTRAST_FULL
+	int "SSD1306 contrast for DisplayPower{Full}"
+	default 255
+	range 0 255
+	help
+	  DECISION: 255, because 5.4 says full = the panel maximum. The bench (FW3.8 / X8) may lower
+	  it (current, burn-in).
+
+config XBIKE_DISPLAY_CONTRAST_DIM
+	int "SSD1306 contrast for DisplayPower{Dim}"
+	default 16
+	range 0 255
+	help
+	  5.4: the lowest value that stays readable in the room, chosen on the bench (FW3.8 / X8).
+	  DECISION: 16 until then (a guess; 5.4 gives no number).
+
+config XBIKE_DISPLAY_ERRORS_BEFORE_BACKOFF
+	int "Display errors in a row before the adapter pauses"
+	default 3
+	range 1 100
+	help
+	  D3: after this many failed display calls in a row the adapter recovers the bus and leaves it
+	  alone for XBIKE_DISPLAY_BACKOFF_MS.
+
+config XBIKE_DISPLAY_BACKOFF_MS
+	int "Pause after repeated display errors (ms)"
+	default 5000
+	range 100 600000
+	help
+	  D3, D4, D13: the pause after XBIKE_DISPLAY_ERRORS_BEFORE_BACKOFF errors in a row, and the
+	  retry interval of a power state (blank, contrast) that failed. A dead display costs one
+	  attempt per pause. DECISION: 5 s. 5.4 and D3 propose 60 s; 5 s brings a display back
+	  within seconds after a glitch during a ride, and a failed attempt costs at most two bus
+	  timeouts (2 x 100 ms) of the lowest-priority thread.
+# --- display adapter end ---
+
 module = XBIKE
 module-str = xbike
 source "subsys/logging/Kconfig.template.log_config"

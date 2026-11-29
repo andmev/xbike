@@ -40,8 +40,11 @@ message(STATUS "xbike firmware version: ${XBIKE_FW_VERSION}")
 set_property(SOURCE src/adapters/ble_cycling_zephyr.cpp src/main.cpp APPEND PROPERTY
   COMPILE_DEFINITIONS "XBIKE_FW_VERSION=\"${XBIKE_FW_VERSION}\"")
 target_sources(app PRIVATE src/adapters/led_gpio.cpp)
-# display (FW3.6) and buttons (FW3.5): null stubs until their packages replace them.
-target_sources(app PRIVATE src/adapters/display_null.cpp src/adapters/buttons_null.cpp)
+# display (FW3.6): the SSD1306 adapter (display_null.cpp stays for builds without a panel).
+target_sources(app PRIVATE src/adapters/display_ssd1306.cpp src/adapters/display/display_engine.cpp
+  src/adapters/display/zephyr_panel.cpp)
+# buttons (FW3.5): null stub until its package replaces it.
+target_sources(app PRIVATE src/adapters/buttons_null.cpp)
 # The UF2 bootloader restart: EnterBootloader (both buttons 10 s, every build) and the USB touch.
 target_sources(app PRIVATE src/adapters/bootloader.cpp)
 target_sources(app PRIVATE src/adapters/power_nrf.cpp src/adapters/power_hw_nrf.cpp)

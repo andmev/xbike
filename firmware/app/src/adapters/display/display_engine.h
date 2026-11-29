@@ -1,0 +1,112 @@
+#pragma once
+// The display adapter's logic (docs/firmware-architecture.md 3.3, 5.4, family D): a one-slot mailbox
+// filled by the app thread and a display thread that does every bus operation through a
+// DisplayDevice. The board wires it to the SSD1306 (display_ssd1306.cpp); the simulator tests wire it
+// to a fake (firmware/app/tests/display).
+//
+// App thread side (Display interface): write_frame copies the 1024 bytes into the mailbox and
+// returns; set_power replaces the wanted power state and returns. Neither waits for the bus: they
+// hold a mutex only while the display thread swaps two pointers. The newest frame wins; a frame
+// replaced before it was written is counted as dropped.
+//
+// Display thread, one pass per wake-up:
+//   1. take the wanted power state and the pending frame (pointer swap, under the mutex);
+//   2. apply the power state if it differs from the panel's: Off = blanking on; Dim/Full = contrast,
+//      then blanking off (so a wake never flashes at the wrong brightness);
+//   3. write the frame (converted to page layout here, not on the app thread), unless the panel
+//      is to be Off.
+// Order: the power state goes first, so a frame queued before Off is never written to the blanked
+// panel (it is dropped), and a frame sent after a wake is written after the unblank. A frame already
+// on the bus when Off arrives finishes first (a transfer cannot be aborted). Off and on again before
+// the thread ran collapse into "on": the panel never blinks.
+//
+// Failures: a failed call is counted and its frame dropped; the next request is tried normally.
+// After `errors_before_backoff` failures in a row the bus is recovered and the thread leaves the
+// bus alone for `backoff_ms`; requests keep replacing each other in the mailbox meanwhile. Until a
+// call succeeds again, each later failure starts another pause: a dead display costs one attempt
+// per pause. A power state that failed to apply is retried with the next request, or after
+// `backoff_ms` without one (D12, D13). If start() fails the adapter disables itself (D1).
+//
+// Idle: with nothing pending and nothing to retry the thread calls device.idle() and blocks on a
+// semaphore with no timeout: no periodic wake-ups.
+#include <zephyr/kernel.h>
+
+#include <cstdint>
+
+#include "adapters/display.h"
+#include "display_device.h"
+#include "display_stats.h"
+#include "frame_convert.h"
+
+namespace xbike::app::display {
+
+struct EngineConfig {
+	std::uint8_t contrast_full;
+	std::uint8_t contrast_dim;
+	std::uint32_t backoff_ms;
+	std::uint32_t errors_before_backoff;
+	int thread_priority;
+};
+
+class DisplayEngine final : public Display {
+ public:
+	// `stack` must stay valid for ever; one engine per stack.
+	DisplayEngine(DisplayDevice &device, k_thread_stack_t *stack, std::size_t stack_size,
+		      const EngineConfig &config);
+
+	// Starts the display thread, which brings the panel up asleep (blanked, RAM cleared) before it
+	// takes the first request (D22). Returns at once; a missing panel shows up as stats().disabled.
+	int init() override;
+	void write_frame(const Framebuffer &frame) override;
+	void set_power(UiBrightness level) override;
+
+	DisplayStats stats() const;
+	bool wait_idle(k_timeout_t timeout);
+
+ private:
+	enum class Panel : std::uint8_t { Unknown, Off, Dim, Full };
+
+	static void run(void *self, void *, void *);
+	void thread_main();
+	void pass();
+	bool apply_power(UiBrightness target);
+	bool check(int rc, const char *what);
+	k_timeout_t next_wait(std::int64_t now) const;
+	bool nothing_to_do() const;  // caller holds lock_
+
+	DisplayDevice &device_;
+	k_thread_stack_t *stack_;
+	std::size_t stack_size_;
+	EngineConfig config_;
+	k_thread thread_{};
+	bool started_ = false;
+
+	// Shared with the app thread, under lock_.
+	mutable k_mutex lock_{};
+	k_condvar idle_cv_{};
+	k_sem wake_{};
+	Framebuffer slots_[2]{};
+	Framebuffer *pending_ = &slots_[0];
+	Framebuffer *work_ = &slots_[1];
+	bool frame_pending_ = false;
+	UiBrightness want_ = UiBrightness::Off;
+	bool idle_ = false;
+
+	// Display thread only.
+	PageFrame pages_{};
+	Panel panel_ = Panel::Unknown;
+	UiBrightness target_ = UiBrightness::Off;
+	std::uint32_t consecutive_errors_ = 0;
+	bool backing_off_ = false;  // since the last success (logs once per run of errors)
+	std::int64_t backoff_until_ = 0;  // k_uptime_get() ms
+	std::int64_t retry_at_ = 0;       // a failed power state is retried from then on
+
+	// Any thread.
+	atomic_t written_ = ATOMIC_INIT(0);
+	atomic_t dropped_ = ATOMIC_INIT(0);
+	atomic_t errors_ = ATOMIC_INIT(0);
+	atomic_t backoffs_ = ATOMIC_INIT(0);
+	atomic_t disabled_ = ATOMIC_INIT(0);
+};
+
+} // namespace xbike::app::display
