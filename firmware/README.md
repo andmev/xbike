@@ -24,6 +24,9 @@ Every compiler and tool runs in a Linux container started with [Apple Container]
 | `firmware/scripts/flash.sh firmware/out/ble_only-release.uf2` | re-checks the UF2 and copies it to the board; see "Flashing" below for the automatic bootloader entry and `--wait` |
 | `firmware/scripts/dev.sh` | a shell inside the container, in the west workspace |
 
+Screen golden images (`core/test/data/screens/*.pbm`): after an intended change of the look, rewrite them with `firmware/scripts/dev.sh --no-ncs env XBIKE_UPDATE_GOLDEN=1 sh /repo/firmware/scripts/test_core.sh`,
+then `firmware/scripts/dev.sh --no-ncs python3 tools/fw/pbm_to_png.py` redraws the contact sheet `docs/screens.png` (and 4x PNGs in `build/screens/`) for review.
+
 The first `build.sh` or `test_zephyr.sh` fetches the SDK into the volume (several minutes). Only one container may use
 the `xbike-ncs` volume at a time; `--no-ncs` runs do not mount it and can run in parallel. To work beside another
 session, give each its own volume and fewer CPUs: `XBIKE_FW_VOLUME=xbike-ncs-mine XBIKE_FW_CPUS=4 firmware/scripts/build.sh ...`.
