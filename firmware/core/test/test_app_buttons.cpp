@@ -197,6 +197,7 @@ TEST_CASE("app_buttons: the buttons' and the display's deadlines arm the timer, 
   CHECK(s.deadline_ticks - wakes <= 4);
   CHECK(s.display == UiBrightness::Off);
   CHECK(s.core.next_deadline() == 3600 * kSec);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
 
 TEST_CASE("app_buttons: CHECK LEVEL after the cap trips; one press confirms and power resumes (P8, P12)") {
@@ -419,6 +420,7 @@ TEST_CASE("app_buttons: the optional Home track hears about a button level") {
   CHECK(s.core.trust().level() == 9);
   REQUIRE(s.last(CommandType::ReportHomeSetpoint, m) != nullptr);
   CHECK(s.last(CommandType::ReportHomeSetpoint, m)->c.home_setpoint.centi_degrees == 900);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
 
 TEST_CASE("app_buttons: a press during a coast discards the coast result (P11, U22)") {
@@ -533,6 +535,7 @@ TEST_CASE("app_buttons: edges before Boot are counted, a held button at boot sta
   s.press(ButtonId::Down);
   CHECK(s.display == UiBrightness::Full);
   CHECK(s.core.trust().level() == 8);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
 
 TEST_CASE("app_buttons: a lost timer Tick: the next edge settles the gesture first (U20)") {
@@ -552,6 +555,7 @@ TEST_CASE("app_buttons: a lost timer Tick: the next edge settles the gesture fir
     }
     s.send(ButtonEdge{ButtonId::Up, false});
     s.idle(kSec);
+    CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
     return s.core.trust().level();
   };
   CHECK(level_after_press(false) == 9);
@@ -574,4 +578,5 @@ TEST_CASE("app_buttons: a contact glitch on both buttons held since boot starts 
   CHECK_FALSE(s.bootloader);
   CHECK(s.display == UiBrightness::Off);
   CHECK(s.journal_count(JournalType::BootloaderRequested) == 0);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }

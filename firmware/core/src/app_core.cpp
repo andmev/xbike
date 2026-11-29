@@ -47,16 +47,15 @@ AppCore::AppCore(const AppConfig& config)
 void AppCore::handle(const Event& e, CommandQueue& out) {
   const std::uint64_t now = e.ticks;
   if (state_ == DeviceState::LowBattery) return;  // System OFF: nothing runs any more
+  // DECISION: the adapter sends Boot first; anything earlier has no configuration to run with.
+  if (state_ == DeviceState::Booting && e.type != EventType::Boot) {
+    ++pre_boot_events_;
+    return;
+  }
+  now_ = now;
   if (state_ == DeviceState::Booting) {
-    // DECISION: the adapter sends Boot first; anything earlier has no configuration to run with.
-    if (e.type != EventType::Boot) {
-      ++pre_boot_events_;
-      return;
-    }
-    now_ = now;
     on_boot(e.boot, now, out);
   } else {
-    now_ = now;
     dispatch(e, now, out);
   }
   if (state_ == DeviceState::LowBattery) return;  // shut down while handling this event
@@ -236,7 +235,7 @@ void AppCore::notify(std::uint64_t now, CommandQueue& out) {
     out.push(Command::of(NotifyCsc{encode_csc_measurement(crank_.revolutions(), crank_.last_event_time())}));
   }
   const float rpm = cadence_.rpm(now);
-  ride_rpm_ = static_cast<std::uint16_t>(std::lround(std::fmin(rpm, 999.0F)));
+  ride_rpm_ = static_cast<std::uint16_t>(std::lround(rpm));  // cadence gives at most 250 rpm
   ride_watts_ = 0;
   if (rpm > static_cast<float>(cfg_.clamp_warn_rpm)) {
     if (!clamp_logged_) log(JournalType::PowerClampHigh, 0, static_cast<std::uint16_t>(rpm), now, out);
