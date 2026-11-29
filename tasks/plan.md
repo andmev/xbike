@@ -1,34 +1,46 @@
-# Plan: a cadence bridge for the inSPORTline Xbike Max → Apple Watch
+# Plan: xbike — an exercise bike in Apple Health, with a display and buttons on the device
 
-> Status: **draft for approval** · created 2026-11-26
-> Tasks with statuses: [`tasks/todo.md`](todo.md)
+> Status: **replanned 2026-11-29** around an on-device display and buttons. Awaiting the owner's approval before
+> implementation of stage FW3 starts.
+> Tasks with statuses: [`tasks/todo.md`](todo.md) · Architecture: [`docs/firmware-architecture.md`](../docs/firmware-architecture.md)
+> · Build guide: [`docs/build-guide.md`](../docs/build-guide.md)
 
 ## 1. What we are building and why
 
-A small box on the frame under the bike's console. It reads the **real cadence** from the bike's
-reed switch and passes it to the **Apple Watch** as a standard Bluetooth speed and cadence sensor
-(Cycling Speed & Cadence, service `0x1816`). Any Indoor Cycle workout on the Watch
-(and Fitness+ classes) records cadence in **Apple Health** together with the workout. Heart rate,
-calories, Effort and Training Load are computed by the Watch itself.
+A small box on the bike, within reach of the resistance knob. Inside: a Seeed XIAO nRF52840, a 0.96" OLED display,
+two buttons and a LiPo cell. It taps the bike's reed switch through a Y adapter (the bike's own console keeps
+working) and presents itself to an **Apple Watch** as a standard Bluetooth cycling sensor. Every Indoor Cycle
+workout then records **cadence and power** in Apple Health.
+
+The bike has no sensor for its resistance level (1–16), and power depends on it. The rider therefore tells the
+device the level **with two buttons**, and the display shows it: turn the knob on the bike, press "+" or "−" to
+match. This replaces the earlier plan of setting the level through Apple Home.
+
+**Why the change (decided 2026-11-29).** Entering the level through Apple Home needs Matter over Thread on the same
+chip as Bluetooth. That was the riskiest part of the project: it was unknown whether it fits, whether it coexists
+with a Bluetooth connection, and it costs the most battery when idle. A display and two buttons are simple, need
+no hub and no pairing, work anywhere, and show the rider what the device believes. The Apple Home path is kept as a
+separate, optional track (section 11) and is not on the way to the first release.
 
 **Goals**
-- Cadence appears on the Watch and in the Health workout without any iPhone app.
-- The bridge wakes up by itself on the first pedal turn and goes to sleep by itself. Charging once every few months.
-- We do not damage the bike: we connect with an adapter spliced into the connector, and the cable is not cut.
-- Works with two watches, used in turn: Apple Watch Ultra 2 and Apple Watch 10.
-- An "Apple-like" look: unobtrusive, no buttons, only a short LED flash.
+- Cadence and power appear on the Watch and in the Health workout without any iPhone app.
+- The level is set on the device in one press; the display always shows which level the device is using.
+- The device wakes on the first pedal turn or a button press and sleeps by itself. At least a month per charge.
+- The bike is not damaged: an adapter in the plug, no cut cable.
+- Works with two watches used in turn.
 
 **Not doing (deliberately)**
-- We do not transmit speed, distance and power: the bike does **not measure** them, it computes them from cadence.
-  Made-up data would spoil the statistics in Health.
-- We do not transmit heart rate from the grips: it is unreliable (it showed 160 bpm at rest).
-- We do not build an iPhone app, auto-resistance, GymKit (technically impossible) or NFC.
-- We do **not** fit a resistance-knob sensor yet (see section 9, "Next stage").
+- No speed or distance: the bike does not measure them.
+- No heart rate from the grips: unreliable.
+- No iPhone app, no automatic resistance, no GymKit.
+- No sensor on the resistance knob.
+- No Apple Home / Siri in the main line (optional track, section 11).
 
-**What we count as a failure, even if it "technically works"**
-- The bridge drains the battery faster than in a few weeks.
-- Cadence in Health differs noticeably from the real one.
-- A damaged console or bike cable, or a lost warranty because of irreversible changes.
+**What counts as a failure, even if it "technically works"**
+- The battery lasts less than a few weeks.
+- Cadence in Health differs noticeably from the real one, or power is sent for a level the rider did not set.
+- The display or buttons are awkward enough that the rider stops setting the level.
+- A damaged console or bike cable.
 
 ## 2. What has already been verified (the facts the plan stands on)
 
@@ -43,46 +55,73 @@ calories, Effort and Training Load are computed by the Watch itself.
 | F7 | **Apple Watch accepts our emulated CSC sensor**: an Indoor Cycle workout saved "Avg. Cadence 59 RPM" | test bridge on a Mac, 2026-11-26 |
 | F8 | The 24-month warranty does not cover "design changes" and "adjustments by an unqualified person" → only a removable connection | English manual, p. 14 |
 
-**Not yet verified (we will check along the way, see the tasks)**
-- U1: whether Fitness+ shows cadence on the **TV** (it definitely shows it on the Watch).
-- U2: whether cadence appears as separate records in Health → Cycling Cadence (it is in the workout itself).
-- U3: how many reed-switch pulses there are per pedal revolution (we expect 1).
-- U4: what voltages are on the reed-switch line and whether the console holds that voltage while asleep.
-- U5: the type of the red connector. From a photo with a ruler (2026-11-26) the pitch is ≈ 2.5 mm, the connector is wire-to-wire
-  with a latch, so almost certainly **JST-SM 2-pin**. We will confirm it finally by trying the purchased pair (T0.4).
+| F9 | The reed line carries **3.055 V with the console asleep**: the console keeps its pull-up on (wiring Variant A) | multimeter, 2026-11-29 |
+| F10 | The reed switch gives **1 pulse per pedal revolution** | continuity beeps over 5 revolutions, 2026-11-29 |
+| F11 | Male-to-female jumper wires (2.54 mm) fit both halves of the red plug | tried by the owner, 2026-11-29 |
+| F12 | Our firmware runs on the board; **an Apple Watch lists "Xbike" and shows cadence** in an Indoor Cycle workout (bench build with simulated pedalling) | first hardware session, 2026-11-29 |
+| F13 | Brake model and power table per level measured by coast-down runs; inertia 2.03 kg·m² ±8 % | `docs/findings.md`, 2026-11-29 |
+
+**Not yet verified**
+- U1: whether Fitness+ shows cadence on the **TV** (it shows it on the Watch).
+- U2: whether cadence appears as separate records in Health → Cycling Cadence.
+- U6: what the Watch shows for power, and what it does when power stops while cadence continues (experiment X3).
+- U7: the display running from the board's 3V3 rail, and its current when on, dimmed and asleep (experiment X8).
+- U8: sleep current of the whole device and real battery life (experiment X6).
 
 ## 3. Hardware
 
 | Item | State | Note |
 |---|---|---|
-| 2 × Seeed XIAO BLE nRF52840 (102010448), one spare | ordered | standard version, not Sense |
-| LiPo 1S 3.7 V, 1500 mAh, 494251 (4.9×42×51 mm), with a protection board (PCM) | in hand, 3.38 V | we will cut off the connector at the end of the wire |
-| Adapter to branch off the red connector | **buy 2 pairs of JST-SM 2-pin "male+female" with wires** (for example SparkFun CAB-14574) | pitch ≈ 2.5 mm from the photo. The Dupont set **does not mate** |
-| 1 kΩ resistor | in hand (the owner confirmed) | protects the board input |
-| Thin 2-core wire, heat-shrink, soldering iron, solder | in hand | |
-| Multimeter ZLLJMETER ZL128B | in hand | measures V, Ω, continuity. Probably does not measure microamps (see R6) |
-| Dupont 2.54 set + pins | in hand | for a removable "wire ↔ box" connection (optional) |
-| Prusa 3D printer + PETG | in hand | enclosure |
-| 3M VHB double-sided tape or hook-and-loop | to be clarified | mounting to the frame |
+| Seeed XIAO nRF52840 **Sense** | in hand, flashed, works | the firmware runs unchanged on the plain and the Sense variant; the IMU and microphone stay off |
+| Second XIAO nRF52840 | in hand, sealed | spare, and the pulse generator for the test bench |
+| OLED display 0.96", 128×64, SSD1306, I2C, 4 pins (GND, VCC, SCL, SDA), address 0x3C | in hand | has its own 3.3 V regulator (marking 662K) and 4.7 kΩ pull-ups on the bus |
+| Tactile buttons 12×12 mm, 4 legs, square stem for a cap | in hand | two are used ("+" and "−"); a third position is reserved |
+| LiPo 1S 3.7 V, 1500 mAh, with a protection circuit | in hand, **not soldered yet** | soldered last, after everything works from USB |
+| Male-to-female jumper wires (2.54 mm) | in hand | Y adapter in the bike plug (they fit it); also for bench wiring |
+| 1 kΩ resistor | in hand | series protection of the reed input |
+| Soldering iron, solder, flux, heat-shrink, thin wire | in hand | |
+| Multimeter ZL128B (auto-ranging) | in hand | shows the sign next to "DC" |
+| 3D printer + PETG | in hand | enclosure |
+
+Nothing needs to be bought.
 
 ## 4. Hardware design
 
-### 4.1 Wiring diagram
+### 4.1 Pin map (fixed)
+
+View of the XIAO from above, USB-C at the top.
+
+| Board pin | Chip pin | Connects to | Notes |
+|---|---|---|---|
+| D0 | P0.02 | reed SIGNAL through 1 kΩ | interrupt on both edges, low-power SENSE; the console provides the pull-up (Variant A) |
+| D1 | P0.03 | button **UP ("+")**, other side to GND | internal pull-up, pressed = LOW, low-power SENSE |
+| D2 | P0.28 | button **DOWN ("−")**, other side to GND | same |
+| D3 | P0.29 | reserved for a third button (MODE) | not fitted in the first build |
+| D4 | P0.04 | display **SDA** | I2C bus `i2c1`, 400 kHz |
+| D5 | P0.05 | display **SCL** | |
+| 3V3 | — | display **VCC** | the display has its own regulator; it is put to sleep by command, not by cutting power |
+| GND | — | display GND, both buttons, reed GND | one common ground |
+| BAT+ / BAT− (pads on the back) | — | LiPo red / black | soldered last |
+| 5V and all other pins | — | nothing | |
+
+D1, D2 and D3 are all on GPIO port 0, which is required for the low-power wake-up mechanism.
 
 ```
- Bike console                               Frame under the console
- ┌──────────────┐  red            Y-adapter          ┌──────────────────────────┐
- │ console MCU  │  plug    ┌──────────┐  ┌──────────┐ │ XIAO nRF52840            │
- │ (pull-up ~3V)├─────────┤ fem.|male ├──┤ fem.|male├─┼── to the reed switch     │
- └──────────────┘          └────┬─────┘  └──────────┘ │   (flywheel)             │
-                                │ branch (2 wires, ~15 cm)                       │
-                                ├── signal ──[ 1 kΩ ]──► D0 (P0.02)             │
-                                └── console GND ────────► GND                    │
-                                                      │ BAT+ ◄── LiPo red        │
-                                                      │ BAT− ◄── LiPo black      │
-                                                      │ USB-C — charging/flashing│
-                                                      └──────────────────────────┘
+                         USB-C
+                    ┌──────────────┐
+   reed SIGNAL ─1kΩ─┤ D0       5V  ├─ (nothing)
+   button UP ───────┤ D1      GND  ├─ GND: display, buttons, reed
+   button DOWN ─────┤ D2      3V3  ├─ display VCC
+   (reserved) ──────┤ D3      D10  ├
+   display SDA ─────┤ D4       D9  ├
+   display SCL ─────┤ D5       D8  ├
+                    ┤ D6       D7  ├
+                    └──────────────┘
+                 back side: BAT+  BAT−   (LiPo, last step)
 ```
+
+Tactile button, 4 legs: the legs form two pairs that are already joined inside. **Use two legs that are diagonal
+to each other**; that pair is always the switch, whichever way the button is turned.
 
 ### 4.2 Electrical rules (from the documentation, so that nothing gets burned)
 
@@ -92,132 +131,212 @@ calories, Effort and Training Load are computed by the Watch itself.
 2. **No temperature sensor during charging.** The charger chip's TS input sits on a 10 kΩ resistor,
    so temperature is not monitored. Charge only indoors (0–45 °C), not next to a radiator.
    Do not close the box hermetically.
-3. **Charging current.** By default ~50 mA: P0.13 as an input without a pull. 100 mA: P0.13 = LOW.
-   We keep **50 mA**: 1500 mAh charges from zero in ~30 h, but a full discharge will almost never happen.
-   The code example on the wiki contradicts its text, so the firmware **does not touch** P0.13 (default state).
-4. **P0.14 (READ_BAT).** The battery is measured through a 1 MΩ / 510 kΩ divider on P0.31 (AIN7), so the voltage
-   on the pin ≈ VBAT × 0.338. Reading is enabled when P0.14 = LOW. **Never set P0.14 to HIGH**,
-   especially while charging: P0.31 could receive up to 3.6 V, which is the limit (Seeed wiki warning, FAQ Q3).
-   Firmware rule: P0.14 is always OUTPUT LOW, or INPUT when we are not reading.
+3. **Charging current.** By default about 50 mA (P0.13 left alone); 100 mA with P0.13 = LOW. The charger's safety
+   timer (about 10 h) ends before a 1500 mAh cell is full at either setting, so a full charge from empty needs
+   USB to be unplugged and plugged in again once (finding E8). Which current to use is open question Q14.
+4. **P0.14 (READ_BAT).** The battery is measured through a 1 MΩ / 510 kΩ divider on P0.31 (AIN7). Reading is enabled
+   when P0.14 = LOW. **P0.14 is driven OUTPUT LOW from the earliest moment of start-up and never changed**: not
+   HIGH and not left floating, because the full battery voltage could then reach the analog pin. A static check
+   in CI and a simulator test enforce this.
 5. **Pin voltage limits.** The nRF52840 absolute maximum is VDD + 0.3 V (≈ 3.6 V at 3.3 V).
    The reed-switch line is powered from the console's 2×AAA (up to ~3.2 V with alkaline cells). This is within limits,
    but a **1 kΩ series resistor** limits the current if something goes wrong.
    ⚠️ Do **not** put lithium AAA cells (1.8 V fresh = 3.6 V) into the console.
-6. **Common ground.** The XIAO GND is connected only to the console GND through the "ground" pin of the reed-switch connector,
-   and we determine this pin by measurement (T0.3). There are no other connections between the batteries.
-7. **Input pull.** Depends on the result of T0.3:
-   - **Variant A** (the console holds ~3 V on the line all the time, even while asleep): we do **not** enable
-     the XIAO internal pull, we only listen. Zero additional consumption.
-   - **Variant B** (the console releases the line while asleep): we enable the nRF52840 internal pull (~13 kΩ).
-     When the magnet has stopped opposite the reed switch, ~0.25 mA leaks from the battery, i.e. ~0.5% per day. Acceptable.
+6. **Common ground.** The board's GND is connected to the console's GND only through the ground pin of the reed
+   plug (the pin under the black probe when the multimeter shows a positive value). The display and the buttons
+   share the board's GND.
+7. **Reed input pull-up.** Measured: the console holds about 3 V on the line even while asleep (Variant A). The
+   board therefore enables **no pull-up of its own** on D0 and adds no current.
+8. **Display.** VCC only to **3V3**, never to 5V or to the battery pad. The module's bus pull-ups go to its own
+   3.3 V rail, which is safe for the chip's pins.
+9. **Buttons** connect a pin to GND and nothing else. Never connect a button to 3V3 or 5V.
+10. **Order of work:** everything is soldered and tested from USB first. The battery is soldered last, with USB
+    unplugged.
 
 ### 4.3 Enclosure
-- PETG, ~56 × 47 × 14 mm, separate pockets for the LiPo and the XIAO, an opening for USB-C, a "light guide"
-  (a 0.6 mm thin wall) over the RGB LED, an exit for 2 wires with a strain relief.
-- The model is made in Fusion (installed), export 3MF to PrusaSlicer.
-- Mounting: VHB or a clamp to the frame under the console, USB-C accessible for charging.
-- A few ventilation slots, because charging is without temperature control (item 4.2.2).
+
+One printed box holding the board, the display (window in the lid) and two button caps, mounted where the rider's
+hand reaches it next to the resistance knob. USB-C stays accessible for charging. Details come with stage FW4,
+after the electronics work on the bench.
 
 ## 5. Firmware
 
-> **Rewritten 2026-11-29.** Full architecture, the catalog of edge cases and the test strategy:
-> [`docs/firmware-architecture.md`](../docs/firmware-architecture.md). Research with sources:
-> [`reports/Xbike bridge firmware research.md`](../reports/Xbike%20bridge%20firmware%20research.md).
-> Tasks FW0–FW5 are in [`todo.md`](todo.md). The Arduino option is cancelled.
+**Platform (unchanged):** nRF Connect SDK v3.4.2 (pinned, never above v3.4.x), board `xiao_ble`, built and tested in a
+container; nothing is installed on the host. The UF2 bootloader is protected by the flash layout, `check_uf2.py`
+and a layout test. See [`firmware/README.md`](../firmware/README.md).
 
-**Decisions:**
-- **SDK:** nRF Connect SDK **v3.4.2 (LTS)**, board `xiao_ble`. This is the last branch with Thread on nRF52 — we do not update above it.
-- **Our own flash layout:** code `0x27000` (784 kB), factory data `0xEB000`, settings `0xEC000`, the UF2 bootloader
-  `0xF4000` untouched. Nordic's standard layout would reach into the bootloader → a script checks every UF2.
-- **No MCUboot/OTA:** updates over a USB cable.
-- **A core without Zephyr** (C++17) with tests on the Mac; the Zephyr adapters are thin; one thread owns the state.
-- **Two configurations:** `ble_only` (cadence; a finished product and the fallback) and `full` (+ Matter, watts).
-- **Cadence is untouchable:** no failure of Matter/Thread/watts stops cadence.
-- **Power:** between workouts the device stays in System ON (Thread SED, poll 5 s), not System OFF:
-  Home must accept a level in advance, and Apple hubs need up to 18 min to restore the connection after a reboot.
-  System OFF is only the protection of a depleted battery (< 3.30 V).
-- **BLE:** CSC + Cycling Power from one counter, no bonding, a fixed address, advertising per Apple's rules.
-- **Home:** Thermostat "Bike", 1–16 "degrees" = level (decided by experiment X1, 2026-11-29; Light and Fan rejected).
-- **Watts:** a level-trust state machine; the level estimate from the coast-down starts in shadow mode.
-- **TDD:** core coverage ≥ 95 % of lines / 90 % of branches; reference vectors from the specifications and the Python analysis;
-  replay of 95 recorded coast-downs; a bench with a second board as the pulse generator.
+**Already done and proven** (stages FW0–FW2): the hardware-free core (cadence, crank counters, Bluetooth codecs,
+power model, battery, coast-down estimator, level trust, journal, app core), the Zephyr adapters (reed input,
+Bluetooth, battery and power, storage, watchdog), the bench build with simulated pedalling, flashing without the
+RESET button. On the real board: boots, advertises as "Xbike", an Apple Watch shows cadence.
 
-**Order (risk first):** FW0 foundation + X1 (the look in Home, no board) → FW1 core (no board) → FW2 board and
-"BLE only" (cadence on the Watch) → FW3 Matter (X2: does it fit; X4: does it coexist with BLE) → FW4 watts → FW5 endurance.
+**What the display and buttons change:**
+
+| Area | Before | Now |
+|---|---|---|
+| Where the level comes from | Apple Home (Matter Thermostat) | two buttons on the device |
+| Feedback to the rider | none on the device | display: level, cadence, power, battery, connection |
+| Radio | Bluetooth + Thread | Bluetooth only |
+| Power on the Watch | only in the build with Matter | in the one and only product build |
+| "Forgot to set the level" safeguard | coast-down check + plausibility cap | the display asks at the start of each ride; the same two checks remain |
+| Buttonless flows (pairing window, factory reset by 5 resets) | needed | not needed |
+| Firmware update | double press of RESET | hold both buttons 10 s (release build), or from the Mac (debug builds) |
+
+**User interface (the specification the firmware is built to):**
+
+- **Buttons.** Short press of UP / DOWN: level +1 / −1, limited to 1…16. Holding a button repeats 4 times per
+  second after 0.6 s. If the display is off, the first press only wakes it and does not change the level.
+  Both buttons held 2 s: information screen. Both held 10 s: restart into the firmware-update mode.
+- **Ride screen.** The level in large digits; cadence (rpm) and power (W) in smaller digits; a battery symbol and a
+  Bluetooth symbol (connected or not).
+- **Start of a ride.** When pedalling starts, the level is shown inverted with the word "LEVEL?" for 15 s or until a
+  button is pressed. Power is sent from the first second with the remembered level (state "assumed").
+  After a firmware reset with no stored level, no power is sent until the rider presses a button.
+- **Brightness and sleep.** Full brightness for 30 s after a button press, then dimmed. While riding the display
+  stays on, dimmed (default; can be changed to "off after 30 s"). 60 s after pedalling stops it turns off. A pedal
+  turn or a button press wakes it. The picture shifts by a pixel every minute to avoid burn-in.
+- **Messages.** "LOW BATTERY" below 3.50 V; "CHECK LEVEL" when the coast-down check or the plausibility cap
+  disagrees with the level (in the first weeks this is only logged, not shown).
+- **Level memory.** The level is stored 10 s after the last change and restored at boot.
+
+**Principles that stay:** cadence must never be blocked by anything else (now including the display and buttons:
+a missing or broken display must not stop cadence); all logic lives in the tested core; tests first.
+
+Full detail: [`docs/firmware-architecture.md`](../docs/firmware-architecture.md).
 
 ## 6. Repository structure
 
 ```
-xbike/
-├── tasks/plan.md, tasks/todo.md       # this plan and the statuses
-├── docs/findings.md                   # all research on the bike (F1–F8, logs, decoding)
-├── docs/wiring.svg                    # diagram, photos, measurements T0.3/T0.4
-├── tools/mac/                         # Swift tools: probe, logger, test FTMS→CSC bridge
-├── firmware/xbike_bridge/             # Arduino sketch + pure .h files with the logic
-├── firmware/test/                     # logic tests for the Mac (clang++)
-└── hardware/enclosure/                # Fusion → 3MF/STL of the enclosure
+firmware/core/          hardware-free logic and its tests (adds: button, ui_model, screen_render)
+firmware/app/           Zephyr application and adapters (adds: buttons_gpio, display_ssd1306)
+firmware/pulsegen/      pulse generator for the test bench
+tools/fw/               UF2 checker, generators, static checks
+tools/hil/              test bench tools for the Mac
+tools/mac/              measurement scripts and data behind the findings
+tools/x1-home/          virtual Matter device from the Apple Home experiment (optional track)
+docs/                   architecture, build guide, wiring diagram, findings
+tasks/                  this plan and the task list
 ```
 
 ## 7. Stages
 
-Full tasks with acceptance criteria are in [`todo.md`](todo.md). Here are the order and checkpoints.
+Full tasks with acceptance criteria are in [`todo.md`](todo.md).
 
-| Stage | Tasks | What we get | Board needed? |
-|---|---|---|---|
-| 0. Preparation | T0.1–T0.6 | repository, measurements on the bike, connector type, tools | no |
-| ✅ Checkpoint 0 | | we know Variant A/B, the connector is ordered | |
-| 1. Board bring-up | T1.1–T1.3 | the board can be flashed, the battery charges and is measured | yes |
-| ✅ Checkpoint 1 | | safe power confirmed | |
-| 2. Firmware | T2.1–T2.4 | the Watch sees the sensor, cadence from a button, sleep/wake-up | yes |
-| ✅ Checkpoint 2 | | both Watches connect, sleep < 50 µA (estimate) | |
-| 3. On the bike | T3.1–T3.3 | adapter, comparison with the console, a real workout | yes |
-| ✅ Checkpoint 3 | | cadence in Health matches the console within ±2 rpm | |
-| 4. Enclosure and mounting | T4.1–T4.3 | a nice box on the frame, a week of real use | yes |
-| ✅ Final | | all goals from section 1 are met | |
+| Stage | What we get | Needs |
+|---|---|---|
+| FW0 Foundation | toolchain in a container, CI, bootloader protection, measured brake model | done |
+| FW1 Core | all logic, test-first | done |
+| FW2 Board | firmware on the board, cadence on an Apple Watch from the bench build | done (bench checks of battery and sleep current move to FW5) |
+| **FW3 Display and buttons, on the bench** | level from buttons, the screens, power on the Watch, all without the bike | display and two buttons soldered to the board; USB power |
+| ✅ Checkpoint FW3 | the rider's whole interaction works on the desk | |
+| **FW4 On the bike** | Y adapter, real reed switch, comparison with the console, real rides, enclosure | the bike; USB power first |
+| ✅ Checkpoint FW4 | cadence matches the console within ±2 rpm; a week of real use | |
+| **FW5 Battery and first release** | battery soldered, sleep current measured, a month-per-charge estimate from data, release v0.1.0 | battery |
+| ✅ Final | all goals of section 1 are met | |
+| Optional: Apple Home | the level also settable from Home / Siri | separate track, section 11 |
 
-We start stage 0 at once, before the board arrives. Stages 1–4 go sequentially.
+Order of risk: the display on the 3V3 rail and its sleep current (FW3), then the real reed signal (FW4), then
+battery life (FW5).
 
 ## 8. Risks
 
 | Risk | Impact | How we reduce it |
 |---|---|---|
-| R1. Swapping the battery polarity (no protection) | High: the board burns out | multimeter check before soldering, a spare board |
-| R2. The console does not hold the line pull while asleep | Medium | measurement T0.3 → Variant B |
-| R3. Wrong connector for the adapter | Low | photo + ruler (T0.4), if needed a set of several types |
-| R4. Several pulses per revolution or reed-switch bounce | Medium: wrong cadence | T0.5 + comparison with the console in T3.2 |
-| R5. The Watch does not reconnect after the bridge sleeps | Medium | a test in T2.4: a pause > 10 min in the middle of a workout |
-| R6. The multimeter does not measure microamps | Low | we estimate consumption from the battery voltage drop over a week (T4.3) |
-| R7. Charging without temperature control | Low | only indoors, ventilation in the enclosure |
-| R8. The board "hangs" after a failed flash | Low | double-press reset → bootloader, a spare board |
-| R9. Fitness+ does not show cadence on the TV | Low | it is on the Watch and in Health, and that is the main thing |
+| R1. Battery polarity swapped | High: the board burns out | measured with the multimeter before soldering; soldered last; a spare board |
+| R2. Display does not start or flickers from the 3V3 rail (its own regulator needs headroom) | Medium | first bench step of FW3; fallback: bypass the module's regulator or lower contrast |
+| R3. Display sleep current higher than expected | Medium: battery life | measured in FW5; fallback: switch the display's power with a transistor or a spare pin |
+| R4. Display or buttons awkward to use while pedalling | Medium: the level is not set | large digits, one press per level, the enclosure placed by the knob; a week of real use in FW4 |
+| R5. Button bounce or a wet finger gives double steps | Low | debounce in the tested core; the display shows the result at once |
+| R6. A faulty display blocks the I2C bus | Medium | display errors are counted and ignored; cadence never waits for the display (tested) |
+| R7. OLED burn-in from a static picture | Low | dimming, pixel shift, display off when idle |
+| R8. Reed-switch bounce or noise on the long wire to the device | Medium: wrong cadence | debounce is tested; comparison with the console in FW4 |
+| R9. The Watch does not reconnect after the device sleeps | Medium | a pause longer than 10 minutes in the middle of a workout is a test in FW4 |
+| R10. The multimeter cannot measure microamps | Low | a series resistor and voltage readings; a voltage log over two weeks |
+| R11. The charger's safety timer ends before the cell is full | Low | documented; a second charge cycle by replugging USB, or 100 mA charge current (decision in FW5) |
+| R12. Wrong power because the rider set a wrong level | Medium | the display always shows the level; the start-of-ride prompt; coast-down check and plausibility cap |
 
-## 9. Next stage (not doing yet): power estimate
+## 9. Power, accuracy and battery
 
-**How the knob works (photo 2026-11-26):** a "TENSION CONTROL" knob on the frame, scale 1–16, from LOW to HIGH a little
-more than half a turn, **it clicks at every level**. The middle disc with the scale is fixed, the outer ring with
-a ▲ rotates. From the bottom, a cable leaves the metal box towards the brake magnets. There is no electronics. The return spring sits
-near the brake, so the cable will not "shoot out" when disassembled.
+**The brake is measured** (coast-down runs with a phone on the crank, 2026-11-29; `docs/findings.md`). Model of the
+free coast: `dω/dt = −(a + b·ω/(1+(ω/ωc)²))`, inertia **I = 2.03 kg·m² ±8 %**, critical speed ωc ≈ 200 crank rpm.
+Power at the crank: `P = I·(a + b·g(ω))·ω`, with one pair (a, b) per level in the firmware
+(`firmware/core/gen/power_table.h`, generated from `firmware/core/data/levels.csv`).
 
-**The power curve is measured (2026-11-29, spin-down test, `docs/findings.md`).** An iPhone on the crank arm, gyroscope 100 Hz,
-3 runs × 2 attempts × 16 levels. The spin-down model `dω/dt = −(a + b·ω/(1+(ω/ωc)²)) − K·sin θ`, integral
-least squares. Inertia from the weight of the phone itself: **I = 2.03 kg·m² ±8%**, the brake's critical speed
-ωc ≈ 200 rpm at the crank. Power P = I·(a + b·g(ω))·ω, the coefficients a, b for each level are in
-`tools/mac/experiments/data/spindown-C-*/levels.csv`. Relative error between levels 1–9 ±1–4%, 10–16 ±4–9%;
-absolute ±10–15% (inertia, brake heating −0.5…−0.7 %/K, belt losses under load +1–5%).
-For the bridge this is a table of 16 pairs (a, b) + ωc + I in the firmware: P is computed from cadence on every revolution.
+**Accuracy**
 
-**The knob-level sensor is not chosen.** Magnetic fingerprints (TLV493D + magnets on the rim) passed the slow test
-16/16, but **failed the live test with fast switching**: the field drifted by 21–200 µT. Rejected.
-Candidates for a direct angle measurement: an accelerometer on the knob rim (angle = atan2 against gravity, without a cover),
-AS5600/MT6701 on the axis (a bracket above the scale is needed), a sensor inside the knob (disassembly is needed).
-The next step is a test with an iPhone glued to the knob, with fast switching.
-The knob has backlash: at levels 10–11 a downward approach gives a 7–13% stronger brake than an upward one.
+| Situation | Error |
+|---|---|
+| Cadence | ±1 rpm |
+| Level set correctly | ±10–15 % absolute, ±1–9 % between levels |
+| Level wrong by 1 | +5…10 % at levels 1–9, +15…40 % at 12–16 |
+| Knob backlash at levels 10–11 | 7–13 % depending on the direction the knob was turned |
+| Brake warm after a long ride | 10–14 % weaker; not compensated |
 
-**What it gives:** level 1–16 + cadence → power. The bridge additionally presents itself as Cycling Power (`0x1818`):
-power on the Watch, Power Zones, a chart in Health. The Watch computes calories from heart rate, so watts do not spoil them.
-A wrong level = wrong watts in Health, so without a reliable knob sensor we do not enable Cycling Power.
+**Safeguards against a wrong level**
+1. **The display.** The level in use is always visible, and the device asks "LEVEL?" at the start of every ride.
+2. **Coast-down check.** When the rider stops pedalling and the flywheel coasts to a stop, the deceleration
+   reveals the level. With one pulse per revolution this works only for long coasts at levels 1–8 and gives a
+   coarse "heavy" result at 14–16 (`docs/coast-accuracy.md`). It starts in shadow mode: results are logged, not
+   acted on, until a month of real rides shows how reliable it is.
+3. **Plausibility cap.** Sustained power above a threshold (350 W for 30 s by default) stops power being sent
+   until the level is set again.
+4. **Memory.** The last level is stored in flash; the mechanical knob also stays where it was between rides.
 
-## 9a. Knob level from Apple Home and Siri (chosen 2026-11-29, instead of a sensor on the knob)
+**Data collection (owner's plan).** For the first month the owner sets the level carefully on every ride. The
+device logs each coast-down estimate next to the level in use. After a month the data decides whether the device
+may correct levels 1–8 by itself.
+
+**Battery budget (estimates, to be replaced by measurements in FW5)**
+
+| State | Current | Per month (12 rides of 1 h) |
+|---|---|---|
+| Idle: Bluetooth off, display asleep, waiting for a pedal turn or a button | 10–30 µA | 7–22 mAh |
+| Ride: Bluetooth with the Watch, one notification per second | 0.5–1.5 mA | 6–18 mAh |
+| Display on, dimmed, during rides | 5–10 mA | 60–120 mAh |
+| Display at full brightness (30 s after a button press) | 10–15 mA | a few mAh |
+| **Total with the display on during rides** | | **about 80–160 mAh** |
+| Total with the display off after 30 s | | about 20–45 mAh |
+
+1500 mAh × 80 % usable = 1200 mAh, so even the brighter setting leaves several months per charge on paper. The
+cell's own self-discharge is larger than the idle current. The requirement "not more often than once a month" is
+met with a wide margin if the measured numbers are anywhere near these.
+
+## 10. Open questions
+
+Decisions needed from the owner. Each has a default that is used if nothing else is said.
+
+- Q9. Number of buttons: two ("+" and "−") or three (adds MODE to switch screens)? Default: **two**; the third pin
+  stays reserved.
+- Q10. Display while riding: stays on, dimmed, or turns off 30 s after the last button press? Default:
+  **stays on, dimmed**. Estimated cost: about 10–13 % of the battery per month instead of 2–3 %.
+- Q11. First press with the display off: only wake the display, or also change the level? Default: **only wake**.
+- Q12. Text on the display: English ("LEVEL", "LOW BATTERY") or symbols only? Default: **English, few words**.
+- Q13. Where the box sits on the bike (this sets the wire length to the reed plug and the enclosure shape).
+  Decide before stage FW4.
+- Q14. Charge current: keep 50 mA or switch to 100 mA (finding E8: neither fills 1500 mAh within the charger's
+  safety timer in one go)? Default: **100 mA**, decided in FW5.
+- Q4 (still open). A current meter for microamps (about 100 EUR)? Default: **no**.
+
+Closed: Q1 hosting (public GitHub repository), Q3 debug probe (no), Q5 spare board as pulse generator (yes),
+Q6 where tests run (locally in the container and in CI), Q7 and Q8 (Apple Home questions, moved to the optional
+track).
+
+## 11. Optional track: the level from Apple Home and Siri (parked)
+
+Not on the way to the first release. Kept because the groundwork exists and it can be added later without
+changing the hardware.
+
+- What exists: the Apple Home experiment (a Matter **Thermostat** with a 1–16 setpoint works well in Home and with
+  Siri; see `docs/findings.md`), the tested mapping in the core (`home_level_map`), the virtual device in
+  `tools/x1-home/`, and a flash layout that already reserves the Matter factory-data area.
+- What it would need: Matter over Thread on the same chip as Bluetooth (unproven: size, coexistence, idle current),
+  pairing without a QR label on the box, and a rule for who wins when the buttons and Home disagree (proposal: the
+  most recent change wins, and the display always shows the result).
+- Decision point: after the first release, if the owner still wants Siri.
+
+The original design notes for this track follow.
+
+### Original notes: Knob level from Apple Home and Siri (chosen 2026-11-29, instead of a sensor on the knob)
 
 **Idea.** The owner sets the level (the number on the knob) in Home: a slider on the iPhone, the Apple Watch (Digital Crown)
 or "Hey Siri, set Bike to 12". The bridge computes watts = the (a, b) table of the level × cadence (section 9).
@@ -254,65 +373,3 @@ Home/Watch/Siri show Light and a Fan with 16 speeds, and choose (a) or (b). Then
 BLE next to Matter https://nrfconnectdocs.nordicsemi.com/addons/ncs-matter/latest/matter/getting_started/adding_bt_services.html ,
 Thread power https://nrfconnectdocs.nordicsemi.com/ncs/latest/nrf/protocols/thread/overview/power_consumption.html ,
 Apple Thread hubs https://support.apple.com/en-za/HT210213 , XIAO and Matter https://devzone.nordicsemi.com/f/nordic-q-a/97985/matter-with-seed-xiao-nrf52840/472335
-
-## 9b. Battery and accuracy (2026-11-29)
-
-**Battery budget (an estimate, to be checked by measurement):**
-| State | Current | Per day |
-|---|---|---|
-| Waiting: Thread Sleepy End Device, poll every 5 s (Nordic: 3.2 µA of sleep + 21 µC/poll) + the XIAO board | ~10–20 µA | 0.25–0.5 mAh |
-| Workout, 1 h: BLE with the Watch, notifications 1/s + Thread | ~0.5–1.5 mA | 0.5–1.5 mAh |
-| Variant B with a 1 MΩ pull-up, the magnet stopped on the reed switch | 3.3 µA | 0.08 mAh |
-| **Total** | | **~1–2 mAh/day** |
-1500 mAh × 80% usable = 1200 mAh → **theoretically 1.5–3 years**; with LiPo self-discharge and a 10× margin for
-error — **at least 2–3 months**. The requirement "not more often than once a month" is met with a margin.
-Check: battery voltage in the Battery Service, a chart over 1–2 weeks (the multimeter does not measure microamps, R6).
-If it is really > 50 µA while waiting — poll Thread less often (10–30 s) or System OFF after 10 min of idleness.
-
-**Power accuracy:**
-| Situation | Error |
-|---|---|
-| Cadence | ±1 rpm (reed switch, 1 pulse/revolution) |
-| Level set correctly | ±10–15% absolute, ±1–9% between levels |
-| Level wrong by 1 | +5…10% at levels 1–9, +15…40% at 12–16 |
-| Level forgotten | any — hence the safeguards below |
-
-**"The person forgot" safeguards (the firmware does not trust Home blindly):**
-1. **Coast-down check.** Every time the pedals decelerate freely (the rider stopped pedaling), the bridge sees the
-   intervals between reed-switch pulses and computes the deceleration. At levels ~1–11 the coast-down gives ≥ 3 pulses → the level
-   is estimated from the table of section 9 (neighboring levels differ by 3–15%, hence ±1 level). At 12–16 the pedals
-   stop in < 1 revolution → only "heavy, ≥ 12" is known.
-   - A match with Home → we do nothing. A mismatch of ≥ 2 levels (or "light" when Home says ≥ 12) → the bridge
-     **sets the measured level itself and writes it back to Home** (the owner sees the correction in Home).
-   - Limitation: feet on the pedals brake the coast-down (extra friction and inertia) → we tune the threshold on real
-     workouts; at first we only write to the journal, and correct after verification.
-2. **A change in the middle of a ride without a pause** is not visible until the next pause. We accept the risk; Fitness+ has pauses between
-   blocks, and they provide the check.
-3. **No confidence — no watts.** If the level is not confirmed by a coast-down within X minutes after a change in Home
-   or the coast-down contradicts Home, the bridge keeps sending cadence but does not send power (the Watch simply will not show watts),
-   instead of writing false numbers to Health. X and the thresholds — after the first weeks.
-4. **Memory:** the last level is stored in flash; the mechanical knob also stays in place between workouts.
-
-**The look in Home (decided 2026-11-29):** the wording with percentages ("set Bike to 75 percent") is **rejected**.
-Candidates, chosen by testing a virtual device: Light with level = % (1–16) — "set Bike to 12" = level 12,
-the Digital Crown on the Watch clicks with a vibration at each step; or Thermostat (12 = "12 degrees") if Home allows
-setpoints 1–16. Home does not give its own vibration for each level: vibration is only the standard Digital Crown clicks.
-
-## 10. Open questions
-
-- ~~Q1. Repository hosting~~ → decided: a private GitHub repository.
-- Q2. Is there 3M VHB tape or hook-and-loop? If not — add it to the purchase together with the connector.
-- Q3. Decision needed: buy an SWD programmer (Raspberry Pi Debug Probe or similar, roughly 15–20 EUR) as insurance against an
-  erased bootloader? Default: **no**, we work only through UF2 with a check of every file.
-- Q4. Decision needed: buy a Nordic PPK2 (roughly 100 EUR) for measuring microamps? Default: **no**, a 1 kΩ shunt +
-  multimeter for static states and a voltage journal over 2 weeks (lower accuracy).
-- Q5. Decision needed: use the second (spare) XIAO as a pulse generator for the bench? Default: **yes**
-  (flashed only through UF2, the risk is minimal).
-- Q6. Decision needed: run Zephyr-level tests only in GitHub Actions CI (free minutes of a private repository) or also locally
-  in Docker? Default: **CI only**.
-  **Decided 2026-11-29:** locally too — the whole build and the tests run in an Apple Container (we install nothing on macOS).
-- Q7. Decision needed: if after X1 Siri answers "12 percent" to "set Bike to 12" and Home shows 12 % — is that acceptable?
-  Decided together after X1; fallback — 16 scenes.
-  **Decided 2026-11-29:** the question is dropped — Thermostat was chosen, Home shows "12,0", Siri executes "set Bike to 12".
-- Q8. Decision needed: if Matter and BLE do not coexist on one chip (X2/X4): a second XIAO as an always-on Matter relay,
-  or stay with cadence without watts? Decided at checkpoint FW3.

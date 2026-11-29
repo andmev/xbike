@@ -1,159 +1,34 @@
-# Tasks: the Xbike cadence bridge → Apple Watch
+# Tasks: xbike — cadence and power for Apple Watch, with a display and buttons
 
-Context, decisions and risks: [`plan.md`](plan.md). Markers: 🧑 — done by the owner by hand, 🤖 — done by Claude.
-Size: XS/S/M (per the planning rules, no L/XL).
+Context, decisions and risks: [`plan.md`](plan.md). Architecture, edge cases and test strategy:
+[`docs/firmware-architecture.md`](../docs/firmware-architecture.md). Hardware steps: [`docs/build-guide.md`](../docs/build-guide.md).
 
-> **2026-11-29:** the firmware tasks were rewritten for the nRF Connect SDK and TDD — see the "Firmware (FW)" section at the end of the file.
-> The old tasks T0.2, T0.6, T1.3, T2.1–T2.4 (Arduino) are replaced by FW0–FW5. The hardware T tasks remain.
+Markers: 🧑 done by the owner by hand, 🤖 done by Claude. Size: XS / S / M (nothing larger).
+Every firmware task: **a failing test first**, then code. "Done" = criteria met + tests green + a commit.
+Commands: `firmware/scripts/test.sh` (core), `firmware/scripts/test_zephyr.sh` (simulator),
+`firmware/scripts/build.sh ble_only <release|debug|bench>`, `firmware/scripts/flash.sh <file.uf2>`.
 
----
+> **Replanned 2026-11-29** around a display and buttons on the device. Stages FW0–FW2 are done and kept below as
+> the record. The earlier stages "FW3 Matter and Home", "FW4 Watts" and "FW5 Endurance" are replaced by the new
+> FW3–FW5; Apple Home is an optional track at the end.
 
-## Stage 0. Preparation (before the board arrives)
+## Where the earlier hardware tasks went
 
-### T0.1 🤖 Repository and moving the existing work
-**What:** `git init` in the project directory, branches `main` + `develop`, `.gitignore`. Move the Swift tools
-(probe, logger with voice prompts, test FTMS→CSC bridge) from the scratchpad into `tools/mac/` with a build script.
-Record the research F1–F8 and the logs in `docs/findings.md`.
-**Acceptance:**
-- [x] `tools/mac/build.sh` builds all three tools into an `.app` with Bluetooth permission.
-- [x] `docs/findings.md` contains F1–F8, the decoding of the FTMS packets and a table of the log stages.
-- [x] The private GitHub repository is created.
-**Check:** `tools/mac/build.sh` without errors. The test bridge starts and advertises "Xbike Cadence".
-**Dependencies:** none · **Files:** `tools/mac/*`, `docs/findings.md`, `.gitignore`, `README.md` · **Size:** S
-
-### T0.3 🧑 Measure the reed-switch line (decides Variant A/B, see plan 4.2.7)
-**How:** the red plug is **connected**. Multimeter in V mode (DC voltage). Black probe on the "−" of the batteries
-in the console compartment. Touch the red probe, through a paper clip at the back of the plug, to **each** of the two pins.
-1. Console on, magnet far from the reed switch: record the voltage on both pins (we expect 0 V and ~3 V).
-2. Slowly turn the pedal until the magnet is opposite the switch: the "signal" pin should read ~0 V.
-3. Wait **5 minutes** without moving (the console turns off) and repeat step 1. Is ~3 V still there?
-4. Record the voltage of the console batteries themselves.
-**Acceptance:**
-- [ ] It is known which pin is ground and which is signal (a photo with a marking).
-      2026-11-29: the method works (the meter shows a minus sign next to "DC" when the probes are swapped);
-      the marking on the plug is still to be made.
-- [x] It is known whether the console holds ~3 V on the signal pin while asleep → Variant A or B.
-      2026-11-29: **Variant A.** 3.055 V across the two pins of the console half with the console asleep
-      (plug open, ZL128B). No 1 MΩ resistor and no internal pull-up. The awake reading is still to be written down.
-**Dependencies:** none · **Size:** XS
-
-### T0.4 🧑 Buy and try the connector
-**What:** buy **2 pairs of JST-SM 2-pin (male+female) with wires**. One pair for the adapter, the second a spare.
-> 2026-11-29: not buying. The owner's male-to-female jumper wires fit the bike plug; the Y-adapter is made from
-> two of them (see `docs/build-guide.md` step 4).
-Along with them, if you do not have it yet, get 3M VHB double-sided tape or hook-and-loop.
-**Acceptance:**
-- [ ] The purchased female fits the bike's male firmly, with a click (and vice versa).
-**Dependencies:** none · **Size:** XS
-
-### T0.5 🧑 How many pulses per pedal revolution
-**How:** the plug is **disconnected**, the multimeter in continuity mode on the half that goes to the flywheel (through paper clips).
-Very slowly, counting, turn the pedals exactly **5 full revolutions** and count the beeps.
-**Acceptance:**
-- [x] The number of beeps per 5 revolutions is recorded (we expect 5).
-      2026-11-29: **5 beeps in 5 revolutions = 1 pulse per pedal revolution.** `CONFIG_XBIKE_PULSES_PER_REV=1`.
-**Dependencies:** none · **Size:** XS
-
-### ✅ Checkpoint 0
-- [ ] Variant A/B is determined (T0.3), pulses per revolution are known (T0.5), the connector fits (T0.4).
-- [ ] Tools and core tests — see checkpoint FW0.
-- [ ] The owner reviewed the results.
+| Earlier task | State | Now |
+|---|---|---|
+| T0.3 measure the reed line | done: Variant A, 3.055 V asleep | marking the ground pin on the plug is part of FW4.1 |
+| T0.4 buy a connector | dropped: jumper wires fit the plug | — |
+| T0.5 pulses per revolution | done: 1 | — |
+| T1.1 out-of-the-box board check | done: flashed, boots, advertises | — |
+| T1.2 solder the battery | open | FW5.1 |
+| T3.1 Y adapter | open | FW4.1 |
+| T3.2 comparison with the console | open | FW4.3 |
+| T3.3 a real workout | open | FW4.4 |
+| T4.1–T4.3 enclosure and a week of use | open | FW4.5, FW4.6 |
 
 ---
 
-## Stage 1. Board bring-up
-
-### T1.1 🧑🤖 Out-of-the-box board check
-**What:** connect each XIAO over USB-C, flash an LED blink, check the bootloader mode (double reset).
-**Acceptance:**
-- [ ] Both boards can be flashed and blink. The second stays a spare in an antistatic bag.
-**Check:** the output of `arduino-cli upload` without errors.
-**Dependencies:** T0.2 · **Size:** XS
-
-### T1.2 🧑 Solder the battery (⚠️ polarity, plan 4.2.1)
-**How:** cut off the battery connector (one wire at a time so as not to short it!). Confirm with the multimeter that red = "+".
-Tin the **BAT+ / BAT−** pads on the underside of the board, solder, cover with heat-shrink.
-**Acceptance:**
-- [ ] Without USB the board runs from the battery (blinks).
-- [ ] With USB the red charging indicator lights up. After a few hours the battery voltage rises.
-**Dependencies:** T1.1 · **Size:** XS
-
-### ✅ Checkpoint 1
-- [ ] Power is safe, the battery charges and is measured, the spare board is intact.
-
----
-
-## Stage 2. Firmware
-
-Replaced by the stages **FW0–FW2** below (the "Firmware (FW)" section).
-
-### ✅ Checkpoint 2
-- [ ] Checkpoint FW2 passed: both Watches connect, sleep is reliable, no spontaneous wake-ups overnight.
-
----
-
-## Stage 3. On the bike
-
-### T3.1 🧑 Y-adapter
-**What:** two male-to-female jumper wires bridging the two halves of the bike plug, each with a branch wire
-soldered on mid-way (~15 cm) to the board. Black = GND (marked pin of the console half), red = signal.
-A 1 kΩ resistor in the signal wire closer to the board, everything under heat-shrink.
-**Acceptance:**
-- [ ] Continuity: console ↔ reed switch are connected the same way as without the adapter. There is no short between signal and ground.
-- [ ] The console with the adapter shows speed as before.
-**Dependencies:** T0.3, T0.4 · **Size:** S
-
-### T3.2 🤖🧑 Comparison with the console
-**What:** at the same time the FTMS logger on the Mac (the console's cadence) and the XIAO bridge (cadence on the Watch or in nRF Connect),
-10 min of riding at different paces.
-**Acceptance:**
-- [ ] The average cadence of the XIAO and the console differs by ≤ 2 rpm on steady-pace segments.
-- [ ] No "phantom" revolutions while the pedals are still.
-**Dependencies:** T3.1, T2.3 · **Size:** S
-
-### T3.3 🧑 A real workout
-**Acceptance:**
-- [ ] Indoor Cycle 20+ min: cadence on the Watch and in Fitness → workout.
-- [ ] Health → Browse → Cycling Cadence: records exist (question U2).
-- [ ] A Fitness+ class on Apple TV: record whether cadence is visible on the TV (question U1).
-**Dependencies:** T3.2 · **Size:** XS
-
-### ✅ Checkpoint 3
-- [ ] Cadence in Health matches the console, U1/U2 have answers.
-
----
-
-## Stage 4. Enclosure and mounting
-
-### T4.1 🤖 Enclosure model
-**What:** a PETG box for the LiPo 494251 + XIAO: a USB-C opening, a thin "light guide" wall over the LED,
-a wire exit with a strain relief, ventilation slots, a pad for VHB. Fusion → 3MF.
-**Acceptance:**
-- [ ] The model and 3MF are in `hardware/enclosure/`, dimensions agreed with a photo of the spot on the frame.
-**Dependencies:** T3.1 (wire length), a photo of the spot from the owner · **Size:** S
-
-### T4.2 🧑 Printing and assembly
-**Acceptance:**
-- [ ] The board and the battery sit snugly, the USB-C cable plugs in, the LED is visible, the lid closes.
-**Dependencies:** T4.1 · **Size:** XS
-
-### T4.3 🧑🤖 Mounting and a week of use
-**Acceptance:**
-- [ ] The box stays on the frame, the wires do not get in the way of the feet and the resistance knob.
-- [ ] After 7 days of normal use the battery voltage has dropped so little that the endurance estimate is ≥ 2 months.
-**Dependencies:** T4.2 · **Size:** XS
-
-### ✅ Final
-- [ ] All goals of section 1 of the plan are met, `docs/` is updated, everything in the repository is committed.
-- [ ] Decision on the resistance-knob sensor (plan, section 9).
-
----
-
-## Firmware (FW) — nRF Connect SDK v3.4.2, TDD
-
-Architecture, edge cases (R/B/M/P/E/S) and the test strategy: [`docs/firmware-architecture.md`](../docs/firmware-architecture.md).
-Every FW task: **a failing test first**, then code. "Done" = criteria met + tests green + a commit.
-Commands: `firmware/scripts/test.sh` (core, Mac), `firmware/scripts/build.sh <ble_only|full|debug>`, CI `firmware.yml`.
+## Firmware and hardware stages
 
 ### Stage FW0. Foundation (no board)
 
@@ -317,68 +192,215 @@ Every task: a module in `core/src`, a header in `core/include/xbike`, tests in `
 **Dependencies:** FW2.3, a decision on Q3 · **Size:** M
 
 #### ✅ Checkpoint FW2 = the finished "cadence" product
-- [ ] Next the hardware T3.1–T3.3 (on the bike) with the `ble_only` firmware; both Watches work; a 12 min pause is survived.
-- [ ] Decision: we continue to Matter.
+- [x] The firmware runs on the board; an Apple Watch shows cadence from the bench build (2026-11-29).
+- [x] Decision 2026-11-29: the level comes from a display and buttons on the device (stage FW3 below). Matter is
+      an optional track. The open bench checks of FW2.4–FW2.8 are carried into FW3.9, FW4 and FW5.
 
-### Stage FW3. Matter and Home
+### Stage FW3. Display and buttons, on the bench (USB power, no bike)
 
-#### FW3.1 🤖🧑 Experiment X2: a Matter sample on the XIAO
-- [ ] Nordic's light bulb sample with our layout and without buttons builds, the size is recorded, `check_uf2.py` is green.
-- [ ] Pairs with Home via QR; the level changes from iPhone/Watch/Siri.
-- [ ] **A "go / no go" decision**; if no — the option with a second board as a relay (K1).
-**Dependencies:** FW0.3, FW0.4, T1.1 · **Size:** M · **Risk:** K1
+Goal: the rider's whole interaction works on the desk. The reed input is simulated by the bench build; the
+display and buttons are real. Corner-case IDs (U…, D…) refer to the architecture document.
 
-#### FW3.2 🤖 Matter in our application
-- [ ] `full` builds, code ≤ 768 kB; the reed switch and BLE start before Matter; a Matter failure → `ble_only` (M12).
-- [ ] A level write from Home → an event into the core; a write from the core → Home (`ScheduleLambda`); M1–M5, M11 on the board.
-**Dependencies:** FW3.1, FW2.7 · **Size:** M
+#### FW3.1 🤖 Core: `button`
+**What:** turns raw button edges (pressed/released with a timestamp) into events: press, long press, repeat while
+held, both-buttons-held. Debounce 20 ms. Pure, test-first.
+**Acceptance:**
+- [ ] Bounce bursts of 0.1–5 ms give exactly one press; a release shorter than the debounce time does not end a hold.
+- [ ] Hold: first repeat after 0.6 s, then 4 per second; both held 2 s and 10 s give their own events and suppress
+      single-button events for that hold.
+- [ ] Equal or backward timestamps never crash or emit; coverage of the module ≥ 95 % lines.
+**Verification:** `firmware/scripts/test.sh` · **Dependencies:** none · **Size:** S · **Files:** `core/include/xbike/button.h`, `core/src/button.cpp`, `core/test/test_button.cpp`
 
-#### FW3.3 🤖🧑 Pairing and reset without buttons
-- [ ] A 15 min window after start; removal from Home and 5 slow RESETs erase Matter; the BLE address is the same (M6, M7).
-- [ ] Instructions with a QR code in `docs/`.
-**Dependencies:** FW3.2 · **Size:** S
+#### FW3.2 🤖 Core: `ui_model`
+**What:** the state machine of the user interface, with no pixels: which screen is shown (off, ride, level prompt,
+information, low battery, check level), brightness (full, dim, off), level editing, timeouts, pixel-shift offset.
+Inputs: button events, activity start/stop, ticks, battery state, connection state, trust state.
+**Acceptance:**
+- [ ] Level editing: +1 / −1 clamped to 1…16; with the display off the first press only wakes (Q11 default).
+- [ ] Timeouts: full → dim after 30 s; off 60 s after pedalling stops; "LEVEL?" prompt for 15 s at ride start or
+      until a press; pixel shift once per minute; every boundary tested at the exact tick.
+- [ ] Every input in every state has a defined result (table-driven test); no state can be left unreachable.
+**Verification:** `firmware/scripts/test.sh` · **Dependencies:** FW3.1 · **Size:** M · **Files:** `core/include/xbike/ui_model.h`, `core/src/ui_model.cpp`, `core/test/test_ui_model.cpp`
 
-#### FW3.4 🤖 Thread sleep (ICD) and subscriptions
-- [ ] SIT 5 s; longer subscription intervals; persistent subscriptions; the `full` IDLE current is measured and within budget.
-**Dependencies:** FW3.2, FW2.6 · **Size:** S
+#### FW3.3 🤖 Core: `screen_render`
+**What:** draws a `ui_model` state into a 128×64 one-bit framebuffer: large level digits, cadence, power, battery
+and Bluetooth symbols, short messages. Built-in fonts as constant tables. No Zephyr.
+**Acceptance:**
+- [ ] Golden-image tests: each screen and the extremes (level 1 and 16, cadence 0 and 199, power 0 and 999, battery
+      0 / 50 / 100 %, connected or not) match stored reference images; a script writes the images as PNG/PBM files
+      so a person can look at them.
+- [ ] Nothing is ever drawn outside the buffer, including with the pixel-shift offset (sanitizers on); rendering one
+      frame takes a bounded, measured number of operations.
+- [ ] The reference images are reviewed by the owner (the look of the screens is a product decision).
+**Verification:** `firmware/scripts/test.sh`; images under `firmware/core/test/data/screens/` · **Dependencies:** FW3.2 · **Size:** M
 
-#### FW3.5 🧑🤖 Experiments X4 and X5: coexistence and recovery
-- [ ] 60 min on the bench with BLE + Thread: the criteria from architecture 8.4; the connection parameters are fixed (M8, M10, B12, B13).
-- [ ] 10 reboots: the time to "responds in Home" is recorded (M9).
-**Dependencies:** FW3.4, FW2.9 · **Size:** M · **Risk:** K1, K7
+#### FW3.4 🤖 Core: the level comes from the buttons
+**What:** `app_core` takes button edges and emits display commands; a level set by the rider with a button is a
+"rider" decision for `level_trust`; Cycling Power is sent in the product build without Matter; the Home mapping
+stays in the core for the optional track but is not wired in.
+**Acceptance:**
+- [ ] Scenario tests: full workout with the level changed by buttons mid-ride (power follows from the next
+      notification); start of ride with a stored level (power from the first second, prompt shown); first boot with no
+      level (no power until a press); 12-minute pause; battery draining; crash loop → safe mode (cadence only,
+      display shows a notice).
+- [ ] "Cadence is never blocked" holds in every scenario, including: display commands failing, button events flooding
+      the queue, a button stuck pressed for an hour.
+- [ ] Level persistence unchanged: stored 10 s after the last change, only above 3.4 V.
+**Verification:** `firmware/scripts/test.sh` (coverage gate) · **Dependencies:** FW3.1–FW3.3 · **Size:** M
 
-#### ✅ Checkpoint FW3
-- [ ] The level from Home arrives reliably during a workout; cadence does not suffer; current within budget.
+#### ✅ Checkpoint FW3-core
+- [ ] Core tests green with the coverage gate; the owner has seen the screen images and agreed (or asked for changes).
 
-### Stage FW4. Watts
+#### FW3.5 🤖 Adapter: buttons
+**What:** two GPIO inputs (D1, D2; D3 reserved) with internal pull-ups, both edges, the low-power SENSE mechanism,
+ISR timestamps, events to the queue. Same pattern as the reed adapter.
+**Acceptance:**
+- [ ] Simulator test (`gpio_emul`): 500 presses with bounce on each button arrive in order with ISR timestamps; a
+      button held for a simulated hour produces no further edges; both buttons together are seen as two edges.
+- [ ] The generated devicetree shows pull-ups and the SENSE mask for both pins; release and debug builds pass the UF2
+      check; the pin-safety check (P0.14) still passes.
+**Verification:** `firmware/scripts/test_zephyr.sh`, `firmware/scripts/build.sh ble_only release` · **Dependencies:** FW3.4 · **Size:** S
 
-#### FW4.1 🤖🧑 Watts on the Watch
-- [ ] Level from Home + cadence → watts on the Watch within ±1 W of the table (bench); Cycling Power appears in Health.
-- [ ] `NO_LEVEL` and `CONFLICT` → no watts, cadence present (P1, B10).
-**Dependencies:** FW3.5, FW2.4 · **Size:** S
+#### FW3.6 🤖 Adapter: display
+**What:** SSD1306 over I2C (`i2c1`, D4/D5) through Zephyr's display driver: write the core's framebuffer, set
+contrast (full/dim), blank and unblank (sleep). All calls bounded in time; an absent or failing display is counted
+and ignored.
+**Acceptance:**
+- [ ] Simulator test with a fake display device: frames reach the device byte-exact; blank/unblank and contrast
+      calls follow the core's commands; an I2C error on every call leaves the application running and cadence
+      notifications on time (D-cases in the architecture).
+- [ ] The display is written from a thread or work item that cannot delay the reed timestamps or the 1 Hz
+      notifications: worst-case frame time measured from the driver and documented.
+- [ ] Release and debug builds pass the UF2 check; flash and RAM growth reported.
+**Verification:** `firmware/scripts/test_zephyr.sh`, both builds · **Dependencies:** FW3.4 · **Size:** M
 
-#### FW4.2 🧑🤖 Shadow mode of the level estimate (X7)
-- [ ] 2–3 weeks of workouts: a journal "level in Home / estimate from the coast-down"; an analysis script; a table of matches.
-**Dependencies:** FW4.1 · **Size:** S · **Risk:** K5
+#### FW3.7 🧑 Solder the display and the two buttons
+**What:** per `docs/build-guide.md`: display to 3V3, GND, D4 (SDA), D5 (SCL); button UP between D1 and GND; button
+DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
+**Acceptance:**
+- [ ] Continuity checks from the guide pass (no short between 3V3 and GND; each button closes its pin to GND only
+      while pressed).
+- [ ] A photo of both sides of the assembly is taken before power is applied.
+**Dependencies:** none (can be done while FW3.1–FW3.6 are written) · **Size:** S
 
-#### FW4.3 🤖 Level auto-correction
-- [ ] The thresholds from the FW4.2 data became core tests; a correction is written to Home; 0 false corrections on the recorded data.
+#### FW3.8 🤖🧑 First light: bench build with the real display and buttons (experiment X8)
+**What:** flash the bench build (simulated pedalling, real display and buttons).
+**Acceptance:**
+- [ ] The display shows the ride screen from the 3V3 rail without flicker; contrast full/dim is visible; it blanks
+      60 s after the simulated ride stops and wakes on a button.
+- [ ] Each button changes the level by exactly one per press over 50 presses; hold-to-repeat works; both-buttons
+      information screen works; both held 10 s restarts into the update mode and the drive appears.
+- [ ] The console log shows no display errors; cadence notifications stay at 1 Hz while buttons are pressed rapidly.
+**Dependencies:** FW3.5–FW3.7 · **Size:** S · **Risk:** R2, R5
+
+#### FW3.9 🧑🤖 Watch with power (experiment X3, continued)
+**What:** with the bench build and a level set by the buttons, record what the Apple Watch does.
+**Acceptance:**
+- [ ] Recorded: the Watch shows power; it changes when the level is changed with the buttons; what it shows when
+      power stops (no level) while cadence continues; whether it keeps the connection outside a workout.
+- [ ] The "power unknown" policy is chosen and written into the architecture (5.2).
+**Dependencies:** FW3.8 · **Size:** S
+
+#### ✅ Checkpoint FW3 = the whole interaction works on the desk
+- [ ] Level from buttons, screens, cadence and power on the Watch, all from USB power without the bike.
+- [ ] The owner has used it for a simulated ride and agrees with the behaviour (brightness, timeouts, prompt).
+
+### Stage FW4. On the bike (USB power first)
+
+#### FW4.1 🧑 Y adapter from two jumper wires
+**What:** per the build guide: mark the ground pin on the console half of the plug; two male-to-female jumpers
+bridge the plug halves; a branch wire soldered mid-way on each; signal through 1 kΩ to D0, ground to GND.
+**Acceptance:**
+- [ ] Continuity checks from the guide pass; the console still shows speed when pedalling.
+- [ ] A photo of the marked plug and the finished adapter.
+**Dependencies:** checkpoint FW3 · **Size:** S
+
+#### FW4.2 🤖 Product build with the real reed input
+**What:** the debug build (real reed, real display and buttons) on the bike, powered from the Mac over USB.
+**Acceptance:**
+- [ ] Each pedal revolution is one count: 100 slow revolutions counted by hand equal 100 on the device.
+- [ ] The display wakes on the first pedal turn; advertising starts after two revolutions.
+- [ ] The magnet parked on the reed switch for 10 minutes produces no events.
+**Dependencies:** FW4.1 · **Size:** S · **Risk:** R8
+
+#### FW4.3 🧑🤖 Comparison with the console
+**Acceptance:**
+- [ ] At about 60, 80 and 100 rpm, cadence on the device and on the Watch matches the console within ±2 rpm.
+- [ ] No extra or lost revolutions over a 10-minute ride (device counter against the console's count where shown).
 **Dependencies:** FW4.2 · **Size:** S
 
-### Stage FW5. Endurance and release
+#### FW4.4 🧑 A real workout
+**Acceptance:**
+- [ ] A 30-minute Indoor Cycle workout with level changes by the buttons is saved in Health with cadence and power.
+- [ ] A pause longer than 10 minutes in the middle: the Watch reconnects when pedalling resumes (R9).
+- [ ] Both watches, one after the other.
+**Dependencies:** FW4.3 · **Size:** S
 
-#### FW5.1 🤖🧑 Endurance and injected faults
-- [ ] All tests from architecture 8.4 passed, the results in `docs/test-log.md`.
-**Dependencies:** FW4.1 · **Size:** M
+#### FW4.5 🤖🧑 Enclosure
+**What:** a printed box for the board, display, two button caps and (later) the battery; mounting by the knob.
+**Acceptance:**
+- [ ] Display readable and both buttons reachable while pedalling; USB-C accessible; not sealed air-tight.
+- [ ] Model files and print settings in the repository.
+**Dependencies:** Q13 (where it sits), FW3.7 · **Size:** M
 
-#### FW5.2 🧑🤖 Battery in real life
-- [ ] 2 weeks of use: a voltage journal; endurance estimate ≥ 2 months (the plan's goal is ≥ 1 month).
-**Dependencies:** FW5.1, T4.3 · **Size:** XS
+#### FW4.6 🧑🤖 Coast-down estimates in shadow mode (experiment X7)
+**What:** during real rides the device logs every coast-down estimate next to the level in use.
+**Acceptance:**
+- [ ] A way to read the log from the Mac (diagnostics over Bluetooth) and a script that tabulates estimate against
+      level.
+- [ ] After the first week: the table is in `docs/coast-accuracy.md`.
+**Dependencies:** FW4.4 · **Size:** S
 
-#### FW5.3 🤖 Release
-- [ ] CI builds the UF2 with the version and the commit hash; a release checklist (tests, size, sleep current, `check_uf2`).
-- [ ] `docs/user-guide.md`: charging, pairing, reset, what the flashes mean.
+#### ✅ Checkpoint FW4
+- [ ] Cadence matches the console within ±2 rpm; real workouts with power are in Health; the box is on the bike.
+
+### Stage FW5. Battery and first release
+
+#### FW5.1 🧑 Solder the battery (⚠️ polarity)
+**Acceptance:**
+- [ ] Polarity measured with the multimeter before soldering; red to BAT+, black to BAT−; no short between the pads.
+- [ ] The device runs without USB; the charge LED lights with USB.
+**Dependencies:** checkpoint FW4 · **Size:** S · **Risk:** R1
+
+#### FW5.2 🧑🤖 Battery reading and charging
+**Acceptance:**
+- [ ] The device's reading differs from the multimeter by ≤ 0.05 V at three voltages; the charging state is correct.
+- [ ] Charge current decided (Q14) and applied; the battery symbol and "LOW BATTERY" checked at least once.
 **Dependencies:** FW5.1 · **Size:** S
 
-#### ✅ Firmware final
-- [ ] Every case from the catalog (architecture, section 7) has a green test or an entry in `docs/test-log.md`.
+#### FW5.3 🧑🤖 Sleep current (experiments X6 and X8)
+**Acceptance:**
+- [ ] Release build, display asleep, Bluetooth off: current on the battery side measured and recorded with the
+      method. Target ≤ 30 µA plus the display's sleep current.
+- [ ] Display current measured when on at full brightness and dimmed; the battery budget in the plan is replaced by
+      measured numbers.
+**Dependencies:** FW5.1 · **Size:** S · **Risk:** R3, R10
+
+#### FW5.4 🤖🧑 Robustness on hardware
+**Acceptance:**
+- [ ] Watchdog: a deliberately stalled app thread resets within 60 s and the reason shows in diagnostics.
+- [ ] Storage: the level survives a power cycle and a firmware update.
+- [ ] Start below 3.30 V goes straight to power-off without starting the radio (bench supply or a drained cell).
+- [ ] Test bench: 10 000 revolutions at varying cadence from the pulse generator: 0 lost or extra.
+**Dependencies:** FW5.1 · **Size:** M
+
+#### FW5.5 🧑🤖 Two weeks of real use
+**Acceptance:**
+- [ ] Battery voltage logged across two weeks; projected life per charge ≥ 1 month.
+- [ ] No resets, no lost workouts; the shadow-mode table updated.
+**Dependencies:** FW5.2–FW5.4 · **Size:** S
+
+#### FW5.6 🤖 Release v0.1.0
+**Acceptance:**
+- [ ] The hardware checklist in `docs/releasing.md` is done; `CHANGELOG.md` updated; tag pushed; the release workflow
+      publishes the checked UF2 with checksums.
+**Dependencies:** FW5.5 · **Size:** S
+
+#### ✅ Final
+- [ ] All goals of plan section 1 are met.
+
+### Optional track: Apple Home (parked)
+
+Not scheduled. See plan section 11. If it is taken up, the first task is the feasibility experiment: Nordic's
+Matter sample with our flash layout on this board, size recorded, pairing in Home, and one hour of Bluetooth and
+Thread together. Only a "go" there leads to further tasks.
