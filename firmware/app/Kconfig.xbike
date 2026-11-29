@@ -65,6 +65,23 @@ config XBIKE_PULSE_PROBE_LISTEN
 	  either is logged with its pin. For tapping the stock console and the pulse board while the
 	  console powers and drives the board; the device then only shares ground with them.
 
+config XBIKE_PULSE_PROBE_LISTEN_PULLUP
+	bool "Bench: listen mode with the internal pull-up on O (D6)"
+	depends on XBIKE_PULSE_PROBE_LISTEN
+	default n
+	help
+	  y: in listen mode O gets the internal pull-up (to 3.3 V) so edge widths are sharp; E stays a
+	  plain input. Only for a short session: the console runs at about 3 V.
+
+config XBIKE_PULSE_PROBE_E_REPLAY
+	bool "Bench: replay the stock console's start-up pattern on E (D7)"
+	depends on XBIKE_PULSE_PROBE && !XBIKE_PULSE_PROBE_LISTEN
+	default n
+	help
+	  y: instead of only driving E high, drive 30 bursts (one per second) of 12 pulses of 10 ms
+	  high + 10 ms low on E, E low between bursts, then hold E high. A k_timer sets the edges and
+	  every E edge is logged as an "epin:" line. O is recorded throughout.
+
 config XBIKE_USB_BOOTLOADER_TOUCH
 	bool "Bench: restart into the UF2 bootloader on the 1200 baud touch (never in a release image)"
 	depends on XBIKE_DEBUG_BUILD && USB_DEVICE_STACK_NEXT
