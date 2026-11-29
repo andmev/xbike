@@ -100,13 +100,13 @@ what it posts and executes.
 | `Tick` | the app thread's two `k_timer`s: `ArmTick` (1 Hz) and `ArmTimer` (one-shot deadline) | time | implemented |
 | `BleConnected`, `BleDisconnected`, `BleSubscribed` | Bluetooth host callbacks | connection id; characteristic (CSC, CPS, Battery) and on/off | implemented |
 | `BatterySample` | power adapter work item, the reply to `SampleBattery` | mV, USB present, charging | implemented |
-| `Boot` | `main()`, before any radio | reset reason, previous uptime, boot battery, restored level, crash history, journal bytes, settings flags, crash fingerprint, pulses per revolution, `matter_enabled` | implemented |
+| `Boot` | `main()`, before any radio | reset reason, previous uptime, boot battery, restored level, crash history, journal bytes, settings flags, crash fingerprint, pulses per revolution, `matter_enabled` (false in the product; the flag of the optional track) | implemented |
 | `ButtonEdge` | button GPIO ISR | `button` (Up, Down; Mode reserved), `pressed`, time (the event's `ticks`) | planned FW3.4 (core), FW3.5 (adapter) |
 | `HomeSetpointWritten`, `HomeModeWritten`, `ThreadState`, `MatterState` | CHIP thread | — | in the core, never posted by the product build: optional track, appendix A.1 |
 
 | Command | To | Status |
 |---|---|---|
-| `NotifyCsc`, `NotifyCps`, `SetBatteryLevel` | `ble_cycling` | implemented; today `NotifyCps` is emitted only when `matter_enabled` (the core's `home_available()`), so the product build sends no power; FW3.4 sends it in the product build |
+| `NotifyCsc`, `NotifyCps`, `SetBatteryLevel` | `ble_cycling` | implemented; today `NotifyCps` is emitted only when `matter_enabled` (the optional-track flag, via the core's `home_available()`), so the product build sends no power; FW3.4 sends it in the product build |
 | `AdvStart{interval}`, `AdvStop`, `DisconnectAll` | `ble_cycling` | implemented |
 | `SampleBattery`, `EnterLowBattery` | `power` | implemented |
 | `PersistLevel`, `PersistCrashLoop`, `JournalPersist` | `store` | implemented |
@@ -242,7 +242,7 @@ One product configuration, three variants. A build is `prj.conf` + the configura
 | File | What it contains | Why |
 |---|---|---|
 | `prj.conf` | C++17, UF2 output, 32768 Hz ticks, GPIO, Bluetooth peripheral (no SMP, no privacy, no Bluetooth settings), `BT_MAX_CONN=3`, connection parameters, buffers, watchdog, SAADC, gpio-hog, QSPI deep power-down, `POWEROFF`, NVS settings with partial erase, app stack 3 kB | common to every build |
-| `ble_only.conf` | `CONFIG_XBIKE_MATTER=n` | **the product.** The name is historical and means "no Matter"; from FW3.4 it sends power too |
+| `ble_only.conf` | `CONFIG_XBIKE_MATTER=n` | **the product.** The name is historical and means "without the optional track (Matter)"; from FW3.4 it sends power too |
 | variant `release.conf` | no USB stack, no console, no logging, no asserts (Bluetooth host asserts stay, without strings); `XBIKE_DEBUG_BUILD=n` | the battery build; USB CDC alone would cost about 140 µA [P] |
 | variant `debug.conf` | USB CDC console and log, asserts, stack guards and the thread analyzer every 60 s, the boot summary every 60 s, the 1200-baud bootloader touch (`XBIKE_USB_BOOTLOADER_TOUCH`); `XBIKE_DEBUG_BUILD=y` | debugging on USB power; not for the battery |
 | variant `bench.conf` | `debug` + `XBIKE_BENCH_FAKE_REED=y`: a scripted fake reed replaces the GPIO reed (20 s idle, 60 s at 60 rpm, 60 s at 90 rpm, 15 s stop, 120 s at 80 rpm, 30 s idle) | a board with nothing on the reed pin; never on a bike. `CMakeLists.txt` stops any release configuration that asks for the fake reed or the touch |
@@ -250,7 +250,7 @@ One product configuration, three variants. A build is `prj.conf` + the configura
 CI builds `ble_only` release and debug on every run, with the UF2 check, the size report, the P0.14 check on the
 generated devicetree and the layout test; the bench variant is built locally. Planned: the display and button
 adapters are in all three variants; the bench variant then has a real display and real buttons with the fake reed
-(FW3.8). There is no `full` configuration: `CONFIG_XBIKE_MATTER=y` today only links the `home` null stub (appendix A.1).
+(FW3.8). There is no `full` configuration: `CONFIG_XBIKE_MATTER=y` today only links the `home` null stub of the optional track (appendix A.1).
 
 ## 4. Core modules (all through TDD)
 
@@ -271,7 +271,7 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
 | `activity` | IDLE ↔ ACTIVE: 2 accepted pulses within 10 s start, 10 min of silence stops | a single bump does not start; restart after the timeout | implemented |
 | `adv_policy` | advertising schedule: 20 ms for 30 s, then 1022.5 ms; off at 2 links; `DisconnectAll` once on stop | timing; a disconnect restarts the fast window | implemented |
 | `journal` | 64-record RAM ring of 8-byte records (types 1–18, fixed forever), serialisation; `JournalBudget` (≤ 50 persisted records per 24 h); `CrashLoop` (5 abnormal resets within 600 s → safe mode) | encode/decode, overflow, unknown types survive, budget windows | implemented |
-| `home_level_map` | Thermostat setpoint ↔ level for Apple Home | half steps, clamping, Off mode | **kept and tested, unused in the product build** (appendix A) |
+| `home_level_map` | Thermostat setpoint ↔ level for Apple Home (optional track) | half steps, clamping, Off mode | **kept and tested, unused in the product build** (appendix A) |
 | `app_core` | ties everything together: `Event → [Command]`; CSC first on every Tick; CPS policy while power is not allowed (`Suppress` default, `ZeroWatts`, `CadenceOnly`); level persistence; battery schedule; journal; safe mode | the scenario tests of 8.2; "cadence is never blocked" in each; month-long time | implemented; button and display wiring planned FW3.4 |
 | `button` | raw `ButtonEdge`s → press, repeat while held, chord of both buttons held 2 s and 10 s; 20 ms debounce (a press is accepted on the leading edge after a stable release; a release only after 20 ms without edges); stuck-button detection | bounce bursts 0.1–5 ms → one press; a release glitch < 20 ms keeps the hold; repeat timing; chords suppress single events; equal or backward timestamps never crash or emit | **planned FW3.1** |
 | `ui_model` | the UI state machine of 3.4.1: screen, brightness, level edits, timeouts, pixel offset | table-driven: every input in every state; every timeout at the exact tick; no unreachable state | **planned FW3.2** |
@@ -294,7 +294,7 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
 ### 5.2 Bluetooth for Apple Watch
 - Services declared by hand (`BT_GATT_SERVICE_DEFINE`, `gatt_tables.c`): there is no CSC/CPS library in Zephyr/NCS [P].
   Battery Service from Zephyr; Device Information and Diagnostics are our own tables.
-- CSC and CPS are fed from **one counter**, so it does not matter which one the Watch takes cadence from.
+- CSC and CPS are fed from **one counter**, so it makes no difference which one the Watch takes cadence from.
 - No pairing, no bonding, no privacy (`BT_SMP=n`, `BT_PRIVACY=n`, `BT_SETTINGS=n`). **The address is fixed**: a static
   random address derived at every start from the chip's FICR device ID (`ble_address.h`, docs/diagnostics.md), never
   stored, so no reflash or settings wipe changes it. The same address was reported on every boot, including after
@@ -407,7 +407,7 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   and the Bluetooth identity is fixed, so there is nothing to reset. (The pairing window and the reset gestures of
   the optional track are in appendix A.3.)
 - **Slow-RESET counter.** The watchdog adapter counts RESET-pin resets that each ended a boot of 2–10 s
-  (`consecutive_short_resets()`, `reset_logic.h`). It was built for the Matter reset gesture (appendix A.3); it is
+  (`consecutive_short_resets()`, `reset_logic.h`). It was built for the Matter reset gesture of the optional track (appendix A.3); it is
   detection only and nothing acts on it in the product. RESET-pin resets never count towards the crash loop.
 - Every update method keeps `storage` (level, journal) because the layout never changes (S6).
 
