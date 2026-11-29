@@ -16,6 +16,7 @@ add_executable(xbike_app_host_tests
   test_ble_logic.cpp
   test_diagnostics.cpp
   test_usb_touch_logic.cpp
+  test_pulse_probe_math.cpp
   test_watchdog_logic.cpp
   ${APP_SRC}/adapters/ble/ble_logic.cpp
   ${APP_SRC}/adapters/ble/diagnostics.cpp
@@ -32,4 +33,4 @@ add_test(NAME app_host COMMAND xbike_app_host_tests)
 
 # The files under test must stay Zephyr-free.
 add_test(NAME no_zephyr_includes COMMAND sh -c
-  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h")
+  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h")

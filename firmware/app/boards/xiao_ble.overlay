@@ -145,3 +145,15 @@
 	};
 };
 /* --- watchdog adapter end --- */
+
+/* --- pulse probe begin --- (bench diagnostics, src/adapters/pulse_probe.cpp; debug-class builds only)
+ * Grip pulse board: O -> D6 = P1.11, E -> D7 = P1.12. Nothing else uses these pins. The node alone
+ * creates no code: only pulse_probe.cpp (CONFIG_XBIKE_PULSE_PROBE) refers to it. */
+/ {
+	xbike_pulse_probe: xbike-pulse-probe {
+		compatible = "xbike,pulse-probe";
+		out-gpios = <&gpio1 11 GPIO_ACTIVE_HIGH>;
+		en-gpios = <&gpio1 12 GPIO_ACTIVE_HIGH>;
+	};
+};
+/* --- pulse probe end --- */
