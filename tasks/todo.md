@@ -30,7 +30,9 @@ in the console compartment. Touch the red probe, through a paper clip at the bac
 4. Record the voltage of the console batteries themselves.
 **Acceptance:**
 - [ ] It is known which pin is ground and which is signal (a photo with a marking).
-- [ ] It is known whether the console holds ~3 V on the signal pin while asleep → Variant A or B.
+- [x] It is known whether the console holds ~3 V on the signal pin while asleep → Variant A or B.
+      2026-11-29: **Variant A.** 3.055 V across the two pins of the console half with the console asleep
+      (plug open, ZL128B). No 1 MΩ resistor and no internal pull-up. The awake reading is still to be written down.
 **Dependencies:** none · **Size:** XS
 
 ### T0.4 🧑 Buy and try the connector

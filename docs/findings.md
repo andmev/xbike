@@ -208,3 +208,12 @@ The battery measurement still has to be checked against a multimeter once a cell
 
 Not yet observed on hardware: the real reed input, sleep current, the battery
 reading compared with a multimeter, storage surviving a power cycle, the watchdog.
+
+## Reed line voltage (2026-11-29)
+
+Measured across the two pins of the console half of the red plug, plug open, auto-ranging multimeter:
+**3.055 V DC with the console asleep.** The console therefore keeps its pull-up on the reed line while it
+sleeps: wiring **Variant A**. The bridge needs no pull-up of its own (`CONFIG_XBIKE_REED_PULLUP=n`, no 1 MΩ
+resistor), and the level is safely below the 3.4 V limit for a direct connection through 1 kΩ.
+The ground pin is the one under the black probe when the reading is positive. Still to record: the reading with
+the console awake, and the number of pulses per pedal revolution.
