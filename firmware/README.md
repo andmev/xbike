@@ -10,7 +10,7 @@ Every compiler and tool runs in a Linux container started with [Apple Container]
 
 | Thing | Where | Remove with |
 |---|---|---|
-| Image `xbike-fw:2` (Ubuntu 24.04, clang 18, cmake, west 1.4.0, Zephyr SDK 1.0.1 ARM toolchain) | Apple Container image store | `container image delete xbike-fw:2` |
+| Image `xbike-fw:3` (Ubuntu 24.04, clang 18, clang-tidy, cppcheck, cmake, west 1.4.0, Zephyr SDK 1.0.1 ARM toolchain) | Apple Container image store | `container image delete xbike-fw:3` |
 | Volume `xbike-ncs` (west workspace: nRF Connect SDK v3.4.2, ccache, build trees; about 3 GB) | Apple Container volume | `container volume delete xbike-ncs` |
 
 ## Commands (run from macOS)
