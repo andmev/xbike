@@ -1,10 +1,10 @@
 #include "xbike/app_core.h"
 
+#include <cmath>
 #include <optional>
 
 #include "xbike/cps_codec.h"
 #include "xbike/csc_codec.h"
-#include "xbike/home_level_map.h"
 #include "xbike/power_model.h"
 
 namespace xbike {
@@ -36,32 +36,45 @@ AppCore::AppCore(const AppConfig& config)
     : cfg_(config),
       debounce_(config.debounce_dead_time_ticks),
       cadence_(config.cadence_stop_timeout_ticks),
+      coast_cfg_(config.coast),
       coast_(config.coast),
       activity_(config.activity),
       adv_(config.adv),
-      trust_(config.trust) {}
+      trust_(config.trust),
+      buttons_(config.buttons),
+      ui_(config.ui) {}
 
 void AppCore::handle(const Event& e, CommandQueue& out) {
   const std::uint64_t now = e.ticks;
   if (state_ == DeviceState::LowBattery) return;  // System OFF: nothing runs any more
   if (state_ == DeviceState::Booting) {
     // DECISION: the adapter sends Boot first; anything earlier has no configuration to run with.
-    if (e.type == EventType::Boot) {
-      now_ = now;
-      on_boot(e.boot, now, out);
-      update_timer(out);
-    } else {
+    if (e.type != EventType::Boot) {
       ++pre_boot_events_;
+      return;
     }
-    return;
+    now_ = now;
+    on_boot(e.boot, now, out);
+  } else {
+    now_ = now;
+    dispatch(e, now, out);
   }
-  now_ = now;
+  if (state_ == DeviceState::LowBattery) return;  // shut down while handling this event
+  refresh_ui(now, out);  // after the event's own commands: CSC stays first
+  update_timer(out);
+  request_bootloader(out);  // last of all: the chip resets
+}
+
+void AppCore::dispatch(const Event& e, std::uint64_t now, CommandQueue& out) {
   switch (e.type) {
     case EventType::ReedEdge:
       on_reed(e.reed, now, out);  // first, always: nothing may stop cadence
       break;
     case EventType::Tick:
-      on_tick(now, out);
+      on_tick(e.tick, now, out);
+      break;
+    case EventType::ButtonEdge:
+      on_button(e.button, now, out);
       break;
     case EventType::HomeSetpointWritten:
       on_setpoint(e.setpoint, now, out);
@@ -90,7 +103,6 @@ void AppCore::handle(const Event& e, CommandQueue& out) {
     case EventType::Boot:
       break;  // DECISION: a second Boot without a reset is an adapter bug; ignored
   }
-  update_timer(out);
 }
 
 // ---- boot -----------------------------------------------------------------------------------
@@ -99,9 +111,8 @@ void AppCore::on_boot(const Boot& b, std::uint64_t now, CommandQueue& out) {
   matter_enabled_ = b.matter_enabled;
   const std::uint8_t ppr = b.pulses_per_rev == 0 ? std::uint8_t{1} : b.pulses_per_rev;
   crank_ = Crank(ppr);
-  CoastConfig coast_cfg = cfg_.coast;
-  coast_cfg.pulses_per_rev = ppr;
-  coast_ = CoastDetector(coast_cfg);
+  coast_cfg_.pulses_per_rev = ppr;
+  coast_ = CoastDetector(coast_cfg_);
 
   if (b.journal_bytes != nullptr) journal_.deserialize(b.journal_bytes, b.journal_len);
   budget_.set_suppressed(b.journal_suppressed);
@@ -120,6 +131,7 @@ void AppCore::on_boot(const Boot& b, std::uint64_t now, CommandQueue& out) {
   }
   state_ = DeviceState::Idle;
   out.push(Command::of(Led{LedPattern::BootFlash}));
+  ui_boot(b);
 
   // Crash loop (5.7, S2).
   const std::size_t n = b.crash_count < CrashLoop::kResets ? b.crash_count : CrashLoop::kResets;
@@ -156,14 +168,7 @@ void AppCore::on_boot(const Boot& b, std::uint64_t now, CommandQueue& out) {
   reported_percent_ = battery_.percent();
   out.push(Command::of(SetBatteryLevel{static_cast<std::uint8_t>(reported_percent_)}));
   service_flash(now, out);
-
-  if (home_available()) {
-    out.push(Command::of(StartMatter{}));
-    if (trust_.level() != 0) {  // M4: the stored level is what Home shows after a reboot
-      report_level(out);
-      out.push(Command::of(ReportHomeMode{kHomeModeHeat}));
-    }
-  }
+  home_boot(out);
   battery_due_ = now + cfg_.battery_period_idle_ticks;
 }
 
@@ -177,6 +182,7 @@ void AppCore::on_reed(const ReedEdge& r, std::uint64_t now, CommandQueue& out) {
   const ActivityEvent a = activity_.on_pulse(now);
   if (a == ActivityEvent::BecameIdle) became_idle(now, out);
   if (activity_.state() == ActivityState::Active && state_ != DeviceState::Active) became_active(now, out);
+  display_.note(ui_.on_pulse(now));  // a pedal turn wakes the display and keeps it on (3.4.1)
 }
 
 void AppCore::became_active(std::uint64_t now, CommandQueue& out) {
@@ -185,8 +191,7 @@ void AppCore::became_active(std::uint64_t now, CommandQueue& out) {
   apply_adv(adv_.on_activity_started(now), out);
   out.push(Command::of(SampleBattery{}));
   battery_due_ = now + cfg_.battery_period_active_ticks;
-  if (armed_deadline_ != kNoDeadline) out.push(Command::of(ArmTimer{kNoDeadline}));
-  armed_deadline_ = kNoDeadline;
+  display_.note(ui_.on_activity(ActivityEvent::BecameActive, now));  // the LEVEL? prompt
 }
 
 void AppCore::became_idle(std::uint64_t now, CommandQueue& out) {
@@ -196,6 +201,9 @@ void AppCore::became_idle(std::uint64_t now, CommandQueue& out) {
   apply_adv(u, out);
   out.push(Command::of(ArmTick{false}));
   battery_due_ = now + cfg_.battery_period_idle_ticks;
+  ride_rpm_ = 0;
+  ride_watts_ = 0;
+  display_.note(ui_.on_activity(ActivityEvent::BecameIdle, now));
 }
 
 void AppCore::apply_adv(const AdvUpdate& u, CommandQueue& out) {
@@ -209,9 +217,11 @@ void AppCore::apply_adv(const AdvUpdate& u, CommandQueue& out) {
 
 // ---- tick -----------------------------------------------------------------------------------
 
-void AppCore::on_tick(std::uint64_t now, CommandQueue& out) {
+void AppCore::on_tick(const Tick& t, std::uint64_t now, CommandQueue& out) {
+  if (t.kind == TickKind::Deadline) armed_deadline_ = kNoDeadline;  // the one-shot has fired
   if (activity_.poll(now) == ActivityEvent::BecameIdle) became_idle(now, out);
-  if (state_ == DeviceState::Active) {
+  // Only the 1 Hz Tick notifies: a deadline Tick (buttons, display) in between must not add one.
+  if (state_ == DeviceState::Active && t.kind == TickKind::Periodic) {
     notify(now, out);
     apply_adv(adv_.poll(now), out);
   }
@@ -226,6 +236,8 @@ void AppCore::notify(std::uint64_t now, CommandQueue& out) {
     out.push(Command::of(NotifyCsc{encode_csc_measurement(crank_.revolutions(), crank_.last_event_time())}));
   }
   const float rpm = cadence_.rpm(now);
+  ride_rpm_ = static_cast<std::uint16_t>(std::lround(std::fmin(rpm, 999.0F)));
+  ride_watts_ = 0;
   if (rpm > static_cast<float>(cfg_.clamp_warn_rpm)) {
     if (!clamp_logged_) log(JournalType::PowerClampHigh, 0, static_cast<std::uint16_t>(rpm), now, out);
     clamp_logged_ = true;
@@ -236,6 +248,7 @@ void AppCore::notify(std::uint64_t now, CommandQueue& out) {
   const bool cps = any_subscriber(true);
   if (trust_.watts_allowed()) {
     const std::uint16_t watts = power_watts(trust_.level(), rpm);
+    ride_watts_ = watts;
     trust_changed(trust_.on_power_sample(watts, now), now, out);  // P8 may end the watts here
     if (trust_.watts_allowed() && cps) {
       out.push(Command::of(NotifyCps{
@@ -276,48 +289,6 @@ void AppCore::trust_changed(const TrustChange& c, std::uint64_t now, CommandQueu
       static_cast<std::uint16_t>(trust_.last_conflict_reason()), now, out);
 }
 
-// ---- Home -----------------------------------------------------------------------------------
-
-void AppCore::on_setpoint(const HomeSetpointWritten& s, std::uint64_t now, CommandQueue& out) {
-  if (!home_available()) return;
-  // Our own write-back echoing from Home (5.3, M11): not a rider decision, nothing to answer.
-  if (s.source == LevelSource::Device) return;
-  const SetpointResult r = level_from_setpoint(s.centi_degrees);
-  const TrustChange c = trust_.on_level_set(r.level, LevelSource::Home, now);
-  if (r.write_back) out.push(Command::of(ReportHomeSetpoint{r.report_setpoint}));
-  if (c.level_changed) {
-    out.push(Command::of(ReportHomeLocalTemperature{local_temperature_for_level(r.level)}));
-    schedule_level_persist(r.level, now + cfg_.level_persist_delay_ticks);
-  }
-  log(JournalType::LevelSet, r.level, static_cast<std::uint16_t>(LevelSource::Home), now, out);
-  trust_changed(c, now, out);
-}
-
-void AppCore::on_mode(const HomeModeWritten& m, CommandQueue& out) {
-  if (!home_available()) return;
-  const SystemModeResult r = on_system_mode_write(m.mode);
-  if (r.write_back) out.push(Command::of(ReportHomeMode{r.report_mode}));
-}
-
-void AppCore::report_level(CommandQueue& out) {
-  out.push(Command::of(ReportHomeSetpoint{setpoint_from_level(trust_.level())}));
-  out.push(Command::of(ReportHomeLocalTemperature{local_temperature_for_level(trust_.level())}));
-}
-
-void AppCore::on_matter(const MatterState& m, std::uint64_t now, CommandQueue& out) {
-  log(JournalType::MatterState, static_cast<std::uint8_t>(m.phase), 0, now, out);
-  if (!home_available()) return;  // Matter is not ours to follow in ble_only / safe mode
-  if (m.phase == MatterPhase::InitFailed) {
-    matter_failed_ = true;  // M12: run as ble_only
-  } else if (m.phase == MatterPhase::FactoryReset) {
-    // 7.3 M7 + 5.3: after a Matter reset the state is NO_LEVEL. The stored level is erased at
-    // once (no 10 s wait): the stack reboots right after a factory reset.
-    trust_changed(trust_.on_boot(0), now, out);
-    schedule_level_persist(0, now);
-    service_flash(now, out);
-  }
-}
-
 // ---- BLE ------------------------------------------------------------------------------------
 
 AppCore::Link* AppCore::find_link(std::uint16_t conn) {
@@ -325,6 +296,13 @@ AppCore::Link* AppCore::find_link(std::uint16_t conn) {
     if (l.used && l.conn == conn) return &l;
   }
   return nullptr;
+}
+
+bool AppCore::any_link() const {
+  for (const Link& l : links_) {
+    if (l.used) return true;
+  }
+  return false;
 }
 
 bool AppCore::any_subscriber(bool cps) const {
@@ -385,12 +363,11 @@ void AppCore::on_battery(const BatterySample& b, std::uint64_t now, CommandQueue
 }
 
 void AppCore::shut_down(std::uint64_t now, CommandQueue& out) {
-  bool links = false;
-  for (const Link& l : links_) links = links || l.used;
-  if (links) out.push(Command::of(DisconnectAll{}));
+  if (any_link()) out.push(Command::of(DisconnectAll{}));
   if (adv_.mode() != AdvMode::Off) out.push(Command::of(AdvStop{}));
   log(JournalType::LowBatteryShutdown, 0, battery_.millivolts(), now, out);
   if (state_ == DeviceState::Active) out.push(Command::of(ArmTick{false}));
+  display_.power_off(out);  // E11, D14: the panel must not stay lit from the 3V3 rail
   out.push(Command::of(EnterLowBattery{}));
   state_ = DeviceState::LowBattery;
 }
@@ -425,6 +402,10 @@ void AppCore::service_flash(std::uint64_t now, CommandQueue& out) {
     }
   }
   if (level_pending_ && now >= level_due_) {
+    if (level_journal_pending_) {  // the button steps have settled: one record for all of them
+      level_journal_pending_ = false;
+      log(JournalType::LevelSet, level_to_persist_, static_cast<std::uint16_t>(LevelSetOrigin::Button), now, out);
+    }
     if (level_to_persist_ == persisted_level_) {
       level_pending_ = false;  // back to the stored value: nothing to write (S9)
     } else if (allowed) {
@@ -459,18 +440,29 @@ void AppCore::log(JournalType type, std::uint8_t arg8, std::uint16_t arg16, std:
 // ---- timer ----------------------------------------------------------------------------------
 
 std::uint64_t AppCore::next_deadline() const {
-  std::uint64_t d = battery_due_;
+  std::uint64_t d = ui_deadline();
+  if (state_ != DeviceState::Idle) return d;  // ACTIVE: the 1 Hz Tick serves battery and flash
+  if (battery_due_ < d) d = battery_due_;
   // A level write that is due but blocked waits for a battery sample, not for a timer.
   if (level_pending_ && level_due_ > now_ && level_due_ < d) d = level_due_;
   return d;
 }
 
+// DECISION: a deadline that moved later never re-arms the timer (pedalling pushes the display's
+// timeout on with every pulse): the armed Tick comes, finds nothing due and arms the next one. So
+// the timer is armed only for a sooner deadline, or once the armed one has fired (or its Tick was
+// lost: its time has passed). ArmTimer is remembered only once it fitted in the queue.
+// While ACTIVE the 1 Hz Tick looks again within a second, so only what falls due before it needs
+// the timer.
 void AppCore::update_timer(CommandQueue& out) {
-  if (state_ != DeviceState::Idle) return;  // ACTIVE ticks every second anyway
-  const std::uint64_t d = next_deadline();
-  if (d == armed_deadline_) return;
-  armed_deadline_ = d;
-  out.push(Command::of(ArmTimer{d > now_ ? d - now_ : 0}));
+  std::uint64_t d = next_deadline();
+  if (state_ == DeviceState::Active && d != kNoDeadline && d - now_ >= kTicksPerSecond) d = kNoDeadline;
+  if (armed_deadline_ > now_ && armed_deadline_ <= d) return;  // the armed Tick comes first
+  if (d == kNoDeadline) {
+    armed_deadline_ = kNoDeadline;
+    return;
+  }
+  if (out.push(Command::of(ArmTimer{d > now_ ? d - now_ : 0}))) armed_deadline_ = d;
 }
 
 }  // namespace xbike

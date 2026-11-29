@@ -3,9 +3,15 @@
 // Event in -> commands out. No threads, no clock of its own, no allocation.
 //
 // Principle (section 1): nothing stops cadence. Every reed edge goes through debounce -> crank
-// first, before any other logic, and while ACTIVE every Tick emits a CSC notification to the
-// subscribers, whatever Matter, Thread, level trust, the journal, the battery (until shutdown) or
-// a full command queue do.
+// first, before any other logic, and while ACTIVE every periodic Tick emits a CSC notification to
+// the subscribers as its first command, whatever the buttons, the display, Matter, Thread, level
+// trust, the journal, the battery (until shutdown) or a full command queue do.
+//
+// The code is split by concern; all of it is this one class:
+//   app_core.cpp       dispatch, boot, reed, ticks and notifications, BLE, battery, flash, timer
+//   app_core_ui.cpp    buttons -> UiModel -> level decisions; the display (3.4.1, 5.3, 5.4)
+//   app_core_home.cpp  the optional Apple Home track (appendix A)
+#include <array>
 #include <cstddef>
 #include <cstdint>
 
@@ -13,13 +19,16 @@
 #include "xbike/adv_policy.h"
 #include "xbike/app_events.h"
 #include "xbike/battery.h"
+#include "xbike/button.h"
 #include "xbike/cadence.h"
 #include "xbike/coast.h"
 #include "xbike/crank.h"
 #include "xbike/debounce.h"
+#include "xbike/display_link.h"
 #include "xbike/journal.h"
 #include "xbike/level_trust.h"
 #include "xbike/ticks.h"
+#include "xbike/ui_model.h"
 
 namespace xbike {
 
@@ -38,6 +47,8 @@ struct AppConfig {
   AdvConfig adv{};                                                          // 5.2
   LevelTrustConfig trust{};                                                 // 5.3, shadow mode on
   CoastConfig coast{};  // pulses_per_rev is replaced by Boot
+  ButtonConfig buttons{};                                                   // 3.4.1, 5.4
+  UiConfig ui{};                                                            // 3.4.1
   std::uint64_t level_persist_delay_ticks = 10ULL * kTicksPerSecond;        // 5.3, M5
   std::uint64_t battery_period_active_ticks = 300ULL * kTicksPerSecond;     // 3.4
   // DECISION: the document only gives the ACTIVE period. IDLE is sampled too (hourly), otherwise a
@@ -64,6 +75,10 @@ class AppCore {
   // depend on it: CPS goes out whenever the level is trusted and the device is not in safe mode.
   bool home_available() const { return matter_enabled_ && !safe_mode_ && !matter_failed_; }
 
+  // The picture a DisplayFrame refers to. Valid until the next handle().
+  const Framebuffer& framebuffer() const { return display_.framebuffer(); }
+  const UiView& ui_view() const { return ui_.view(); }
+
   const LevelTrust& trust() const { return trust_; }
   const Journal& journal() const { return journal_; }
   const JournalBudget& journal_budget() const { return budget_; }
@@ -75,8 +90,9 @@ class AppCore {
   std::uint32_t events_before_boot() const { return pre_boot_events_; }
   std::uint32_t accepted_pulses() const { return accepted_pulses_; }
 
-  // Absolute time of the next deadline that needs a Tick while IDLE (battery sample or a due
-  // level write), as of the last event handled.
+  // Absolute time of the next deadline that needs a Tick{Deadline}, as of the last event handled:
+  // the buttons' and the display's own deadlines, and while IDLE also the battery sample and a due
+  // level write (while ACTIVE the 1 Hz Tick serves those).
   std::uint64_t next_deadline() const;
 
  private:
@@ -87,16 +103,15 @@ class AppCore {
     bool cps = false;
   };
 
+  // ---- app_core.cpp -------------------------------------------------------------------------
+  void dispatch(const Event& e, std::uint64_t now, CommandQueue& out);
   void on_boot(const Boot& b, std::uint64_t now, CommandQueue& out);
   void on_reed(const ReedEdge& r, std::uint64_t now, CommandQueue& out);
-  void on_tick(std::uint64_t now, CommandQueue& out);
-  void on_setpoint(const HomeSetpointWritten& s, std::uint64_t now, CommandQueue& out);
-  void on_mode(const HomeModeWritten& m, CommandQueue& out);
+  void on_tick(const Tick& t, std::uint64_t now, CommandQueue& out);
   void on_connected(const BleConnected& c, std::uint64_t now, CommandQueue& out);
   void on_disconnected(const BleDisconnected& d, std::uint64_t now, CommandQueue& out);
   void on_subscribed(const BleSubscribed& s);
   void on_battery(const BatterySample& b, std::uint64_t now, CommandQueue& out);
-  void on_matter(const MatterState& m, std::uint64_t now, CommandQueue& out);
 
   void notify(std::uint64_t now, CommandQueue& out);
   void became_active(std::uint64_t now, CommandQueue& out);
@@ -107,17 +122,36 @@ class AppCore {
   void service_battery_schedule(std::uint64_t now, CommandQueue& out);
   void poll_coast(std::uint64_t now, CommandQueue& out);
   void trust_changed(const TrustChange& c, std::uint64_t now, CommandQueue& out);
-  void report_level(CommandQueue& out);
   void schedule_level_persist(std::uint8_t level, std::uint64_t due);
   void log(JournalType type, std::uint8_t arg8, std::uint16_t arg16, std::uint64_t now, CommandQueue& out);
   void update_timer(CommandQueue& out);
   bool any_subscriber(bool cps) const;
+  bool any_link() const;
   Link* find_link(std::uint16_t conn);
+
+  // ---- app_core_ui.cpp ----------------------------------------------------------------------
+  void ui_boot(const Boot& b);
+  void on_button(const ButtonEdge& b, std::uint64_t now, CommandQueue& out);
+  void ui_step(const UiResult& r, std::uint64_t now, CommandQueue& out);
+  void rider_level(std::uint8_t level, LevelSetOrigin origin, std::uint64_t now, CommandQueue& out);
+  void confirm_level(std::uint64_t now, CommandQueue& out);
+  void refresh_ui(std::uint64_t now, CommandQueue& out);
+  void request_bootloader(CommandQueue& out);
+  UiStatus ui_status() const;
+  std::uint64_t ui_deadline() const;
+
+  // ---- app_core_home.cpp --------------------------------------------------------------------
+  void home_boot(CommandQueue& out);
+  void on_setpoint(const HomeSetpointWritten& s, std::uint64_t now, CommandQueue& out);
+  void on_mode(const HomeModeWritten& m, CommandQueue& out);
+  void on_matter(const MatterState& m, std::uint64_t now, CommandQueue& out);
+  void report_level(CommandQueue& out);
 
   AppConfig cfg_;
   Debounce debounce_;
   Crank crank_;
   Cadence cadence_;
+  CoastConfig coast_cfg_;
   CoastDetector coast_;
   Activity activity_;
   AdvPolicy adv_;
@@ -140,6 +174,7 @@ class AppCore {
   std::uint8_t level_to_persist_ = 0;
   std::uint64_t level_due_ = 0;
   std::uint8_t persisted_level_ = 0;
+  bool level_journal_pending_ = false;  // a button change, journaled once it settles
   bool crash_pending_ = false;
   bool deferral_logged_ = false;
 
@@ -149,6 +184,17 @@ class AppCore {
   bool clamp_logged_ = false;
   std::uint64_t armed_deadline_ = kNoDeadline;
   std::uint64_t now_ = 0;  // time of the event being handled
+
+  // The rider interface (app_core_ui.cpp).
+  Buttons buttons_;
+  UiModel ui_;
+  DisplayLink display_;
+  std::uint16_t ride_rpm_ = 0;    // cadence and power of the last notification: what the ride
+  std::uint16_t ride_watts_ = 0;  // screen shows, refreshed once per Tick (5.4)
+  bool bootloader_pending_ = false;
+  std::array<char, 16> fw_version_{};
+  std::uint16_t address_tail_ = 0;
+  std::uint8_t reset_reason_ = 0;
 };
 
 }  // namespace xbike

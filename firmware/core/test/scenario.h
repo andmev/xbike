@@ -3,12 +3,20 @@
 // reference receiver (Apple Watch) and the cadence-never-blocked checker.
 //
 // The emulated adapter does what the real one will: delivers 1 Hz Ticks while ArmTick is on and
-// the one-shot ArmTimer Tick, answers SampleBattery with a BatterySample, turns DisconnectAll into
-// BleDisconnected events, and stops delivering anything after EnterLowBattery (System OFF).
+// the one-shot ArmTimer Tick{Deadline}, answers SampleBattery with a BatterySample, turns
+// DisconnectAll into BleDisconnected events, follows the display commands (and checks that no
+// frame reaches a display told Off), and stops delivering anything after EnterLowBattery
+// (System OFF) or EnterBootloader (reset).
+//
+// Pedalling comes two ways: pedal() (a burst of pulses, then the time stops at its end) and
+// start_pedalling() (pulses keep coming, interleaved in time with everything else, e.g. button
+// presses, until stop_pedalling()).
 #include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
+
+#include <power_table.h>
 
 #include "ref_receiver.h"
 #include "xbike/app_core.h"
@@ -19,6 +27,7 @@ namespace scn {
 using namespace xbike;
 
 constexpr std::uint64_t kSec = kTicksPerSecond;
+constexpr std::uint64_t kMs = kSec / 1000;  // 32 ticks (0.98 ms): fine for bounce timing
 constexpr std::uint64_t kMin = 60ULL * kSec;
 constexpr std::uint64_t kNever = UINT64_MAX;
 
@@ -29,6 +38,47 @@ inline Boot default_boot() {
   b.pulses_per_rev = 1;
   b.matter_enabled = true;
   return b;
+}
+
+// The product: no Matter (the optional Home track off).
+inline Boot product_boot(std::uint8_t restored_level = 0) {
+  Boot b = default_boot();
+  b.matter_enabled = false;
+  b.restored_level = restored_level;
+  b.fw_version = "1.2.3";
+  b.address_tail = 0xBEEF;
+  return b;
+}
+
+// Independent coast reference (same method as test_coast.cpp): the free-coast ODE integrated
+// with RK4 in double; returns pulse times in seconds after the coast start.
+inline std::vector<double> coast_pulses(int level, double rpm0, int ppr) {
+  constexpr double kPi = 3.14159265358979323846;
+  const auto& p = kLevels[static_cast<std::size_t>(level - 1)];
+  const double wc = static_cast<double>(kWcRadS);
+  auto f = [&](double w) { return -(static_cast<double>(p.a) + static_cast<double>(p.b) * w / (1.0 + (w / wc) * (w / wc))); };
+  const double step = 2.0 * kPi / ppr;
+  const double dt = 2e-4;
+  double t = 0.0, w = rpm0 * 2.0 * kPi / 60.0, th = 0.0, next = step;
+  std::vector<double> out;
+  while (w > 0.0 && t < 60.0) {
+    const double k1 = f(w), k2 = f(w + dt / 2 * k1), k3 = f(w + dt / 2 * k2), k4 = f(w + dt * k3);
+    double w2 = w + dt / 6 * (k1 + 2 * k2 + 2 * k3 + k4);
+    double h = dt;
+    if (w2 <= 0.0) {
+      h = dt * w / (w - w2);
+      w2 = 0.0;
+    }
+    const double th2 = th + 0.5 * (w + w2) * h;
+    while (th2 >= next) {
+      out.push_back(t + h * (next - th) / (th2 - th));
+      next += step;
+    }
+    t += h;
+    th = th2;
+    w = w2;
+  }
+  return out;
 }
 
 struct Logged {
@@ -58,9 +108,11 @@ class Sim {
 
   // Emulated adapter state.
   bool tick_armed = false;
+  std::uint32_t deadline_ticks = 0;  // Tick{Deadline} delivered: the device's timer wake-ups
   std::uint64_t next_tick = kNever;
   std::uint64_t timer_at = kNever;
-  bool off = false;  // EnterLowBattery executed
+  bool off = false;  // EnterLowBattery or EnterBootloader executed: nothing is delivered any more
+  bool bootloader = false;  // EnterBootloader executed
   std::uint16_t battery_mv = 3900;
   bool usb = false;
   bool charging = false;
@@ -89,9 +141,24 @@ class Sim {
   std::uint64_t last_pulse_ticks = 0;
   bool have_pulse = false;
 
+  // Emulated display: what it was told, and the frames it received.
+  UiBrightness display = UiBrightness::Off;
+  std::uint32_t frames = 0;
+  std::uint32_t frames_while_off = 0;  // DisplayFrame while the display was last told Off: a bug
+  std::size_t max_frames_per_event = 0;
+  Framebuffer last_frame{};
+
+  // Background pedalling (start_pedalling): the next reed edge and its kind.
+  std::uint64_t bg_period = 0;
+  std::uint64_t bg_next = kNever;
+  bool bg_close_next = true;
+  bool bg_stopping = false;
+
   // Cadence-never-blocked checker.
   std::uint32_t ticks_needing_csc = 0;
-  std::uint32_t csc_missing = 0;    // a Tick while ACTIVE and subscribed without NotifyCsc
+  std::uint32_t csc_missing = 0;    // a periodic Tick while ACTIVE and subscribed without NotifyCsc
+  std::uint32_t csc_not_first = 0;  // ... whose first command was not the NotifyCsc
+  std::uint32_t csc_extra = 0;      // a NotifyCsc from any other event (e.g. a deadline Tick)
   std::uint32_t csc_stale = 0;      // a CSC packet not reflecting every revolution so far
   std::uint32_t csc_packets = 0;
   std::uint64_t last_csc_t = kNever;
@@ -109,19 +176,25 @@ class Sim {
     deliver(Event::of(t, b));
   }
 
-  // Delivers every Tick due up to and including t, then sets the time to t.
+  // Delivers every Tick and background reed edge due up to and including t, in time order, then
+  // sets the time to t.
   void advance_to(std::uint64_t t) {
     while (!off) {
       const std::uint64_t nt = tick_armed ? next_tick : kNever;
-      const std::uint64_t next = nt < timer_at ? nt : timer_at;
+      std::uint64_t next = nt < timer_at ? nt : timer_at;
+      if (bg_next < next) next = bg_next;
       if (next == kNever || next > t) break;
       now = next;
-      if (next == nt) {
+      if (next == bg_next) {
+        background_edge();
+      } else if (next == nt) {
         next_tick += kSec;
+        deliver(Event::of(now, Tick{TickKind::Periodic}));
       } else {
         timer_at = kNever;
+        ++deadline_ticks;
+        deliver(Event::of(now, Tick{TickKind::Deadline}));
       }
-      deliver(Event::of(now, Tick{}));
     }
     if (t > now) now = t;
   }
@@ -172,6 +245,54 @@ class Sim {
       pulse(t, bounce);
     }
     advance_to(end);
+  }
+
+  // Pedalling that goes on, interleaved with everything else, until stop_pedalling(). One clean
+  // closing edge per pulse (no bounce), open again 40 ms later. Keeps the phase of earlier pulses.
+  void start_pedalling(double rpm) {
+    bg_period = static_cast<std::uint64_t>(std::llround(60.0 * static_cast<double>(kSec) / rpm / ppr));
+    bg_stopping = false;
+    if (!bg_close_next) return;  // an open edge is pending; the next close follows it
+    const bool keep_phase = have_pulse && now - last_pulse_ticks < bg_period;
+    bg_next = (keep_phase ? last_pulse_ticks : now) + bg_period;
+  }
+  void stop_pedalling() {
+    bg_stopping = true;
+    if (bg_close_next) bg_next = kNever;  // else the pending open edge ends it
+  }
+  void ride(double rpm, double seconds) {
+    start_pedalling(rpm);
+    idle(static_cast<std::uint64_t>(seconds * static_cast<double>(kSec)));
+  }
+
+  // ---- buttons: raw edges with contact bounce (U1) ------------------------------------------
+  void bounce(ButtonId b, bool pressed) {
+    // Chatter for 1.5 ms, then the contact settles on `pressed`.
+    const std::uint64_t t = now;
+    at(t, ButtonEdge{b, pressed});
+    at(t + 10, ButtonEdge{b, !pressed});
+    at(t + 23, ButtonEdge{b, pressed});
+    at(t + 25, ButtonEdge{b, !pressed});
+    at(t + 49, ButtonEdge{b, pressed});
+  }
+  // Hold one button for `seconds`, release it, then let 0.2 s pass (the gesture settles).
+  void hold(ButtonId b, double seconds) {
+    bounce(b, true);
+    idle(static_cast<std::uint64_t>(seconds * static_cast<double>(kSec)));
+    bounce(b, false);
+    idle(200 * kMs);
+  }
+  void press(ButtonId b) { hold(b, 0.08); }
+  // Both buttons: the second goes down 30 ms after the first (inside the chord window).
+  void press_both(double seconds) {
+    bounce(ButtonId::Up, true);
+    idle(30 * kMs);
+    bounce(ButtonId::Down, true);
+    idle(static_cast<std::uint64_t>(seconds * static_cast<double>(kSec)));
+    bounce(ButtonId::Up, false);
+    idle(10 * kMs);
+    bounce(ButtonId::Down, false);
+    idle(200 * kMs);
   }
 
   void connect(std::uint16_t conn, bool csc = true, bool cps = true) {
@@ -236,15 +357,19 @@ class Sim {
   }
 
   std::string diag() const {
-    return "missing=" + std::to_string(csc_missing) + " stale=" + std::to_string(csc_stale) +
+    return "missing=" + std::to_string(csc_missing) + " not_first=" + std::to_string(csc_not_first) +
+           " frames_off=" + std::to_string(frames_while_off) + " stale=" + std::to_string(csc_stale) +
            " accepted=" + std::to_string(core.accepted_pulses()) + " sent=" + std::to_string(pulses_sent) +
            " max_gap=" + std::to_string(max_csc_gap);
   }
 
-  // The cadence-never-blocked property holds for the whole run so far.
+  // The cadence-never-blocked property holds for the whole run so far, CSC was the first command
+  // of every Tick that owed one, and the display never got a frame while told Off nor two frames
+  // for one event.
   bool cadence_never_blocked() const {
-    return csc_missing == 0 && csc_stale == 0 && core.accepted_pulses() == pulses_sent &&
-           max_csc_gap <= kSec + kSec / 100;
+    return csc_missing == 0 && csc_not_first == 0 && csc_extra == 0 && csc_stale == 0 &&
+           core.accepted_pulses() == pulses_sent && max_csc_gap <= kSec + kSec / 100 &&
+           frames_while_off == 0 && max_frames_per_event <= 1;
   }
 
  private:
@@ -269,25 +394,52 @@ class Sim {
     }
   }
 
+  void background_edge() {
+    if (bg_close_next) {
+      ++pulses_sent;
+      have_pulse = true;
+      last_pulse_ticks = now;
+      if (pulses_sent % ppr == 0) {
+        ++expected_revs;
+        last_rev_ticks = now;
+      }
+      bg_close_next = false;
+      bg_next = now + 40 * kMs;
+      deliver(Event::of(now, ReedEdge{true}));
+    } else {
+      bg_close_next = true;
+      bg_next = bg_stopping ? kNever : last_pulse_ticks + bg_period;
+      deliver(Event::of(now, ReedEdge{false}));
+    }
+  }
+
   void deliver(const Event& e) {
     if (off) return;
     track_links(e);
     if (!subscribed_and_active()) last_csc_t = kNever;  // the gap check covers one ACTIVE stretch
-    const bool was_active = e.type == EventType::Tick && subscribed_and_active();
+    // Only the 1 Hz Tick owes a notification; a deadline Tick (buttons, display) must not send one.
+    const bool was_active =
+        e.type == EventType::Tick && e.tick.kind == TickKind::Periodic && subscribed_and_active();
     q.clear();
     core.handle(e, q);
     // A Tick that ends ACTIVE (10 min timeout) or powers off owes no notification.
     const bool needs_csc = was_active && core.state() == DeviceState::Active;
     std::vector<Event> replies;
     bool saw_csc = false;
+    std::size_t frames_here = 0;
     for (std::size_t i = 0; i < q.size(); ++i) {
       const Command& c = q[i];
       log.push_back({e.ticks, c});
+      frames_here += c.type == CommandType::DisplayFrame ? 1 : 0;
       execute(c, e.ticks, replies, saw_csc);
     }
+    if (frames_here > max_frames_per_event) max_frames_per_event = frames_here;
     if (needs_csc) {
       ++ticks_needing_csc;
       if (!saw_csc) ++csc_missing;
+      if (q.size() > 0 && q[0].type != CommandType::NotifyCsc) ++csc_not_first;
+    } else if (saw_csc) {
+      ++csc_extra;
     }
     for (const Event& r : replies) deliver(r);
   }
@@ -311,6 +463,18 @@ class Sim {
         break;
       case CommandType::EnterLowBattery:
         off = true;
+        break;
+      case CommandType::EnterBootloader:
+        off = true;  // the chip resets into the bootloader
+        bootloader = true;
+        break;
+      case CommandType::DisplayPower:
+        display = c.display_power.level;
+        break;
+      case CommandType::DisplayFrame:
+        ++frames;
+        if (display == UiBrightness::Off) ++frames_while_off;
+        last_frame = core.framebuffer();
         break;
       case CommandType::NotifyCsc:
         saw_csc = true;

@@ -30,37 +30,6 @@ void start_ride(Sim& s, std::uint16_t conn = 1) {
   s.connect(conn);
 }
 
-// Independent coast reference (same method as test_coast.cpp): the free-coast ODE integrated
-// with RK4 in double; returns pulse times in seconds after the coast start.
-std::vector<double> coast_pulses(int level, double rpm0, int ppr) {
-  constexpr double kPi = 3.14159265358979323846;
-  const auto& p = kLevels[static_cast<std::size_t>(level - 1)];
-  const double wc = static_cast<double>(kWcRadS);
-  auto f = [&](double w) { return -(static_cast<double>(p.a) + static_cast<double>(p.b) * w / (1.0 + (w / wc) * (w / wc))); };
-  const double step = 2.0 * kPi / ppr;
-  const double dt = 2e-4;
-  double t = 0.0, w = rpm0 * 2.0 * kPi / 60.0, th = 0.0, next = step;
-  std::vector<double> out;
-  while (w > 0.0 && t < 60.0) {
-    const double k1 = f(w), k2 = f(w + dt / 2 * k1), k3 = f(w + dt / 2 * k2), k4 = f(w + dt * k3);
-    double w2 = w + dt / 6 * (k1 + 2 * k2 + 2 * k3 + k4);
-    double h = dt;
-    if (w2 <= 0.0) {
-      h = dt * w / (w - w2);
-      w2 = 0.0;
-    }
-    const double th2 = th + 0.5 * (w + w2) * h;
-    while (th2 >= next) {
-      out.push_back(t + h * (next - th) / (th2 - th));
-      next += step;
-    }
-    t += h;
-    th = th2;
-    w = w2;
-  }
-  return out;
-}
-
 // Pedal steadily, then let the crank coast to a stop on the given level, then wait for the result.
 void pedal_then_coast(Sim& s, int level, double rpm) {
   s.pedal(rpm, 20);
