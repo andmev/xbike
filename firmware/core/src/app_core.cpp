@@ -169,6 +169,7 @@ void AppCore::on_boot(const Boot& b, std::uint64_t now, CommandQueue& out) {
   // BLE side first (architecture appendix A.2 start order): the battery level for the Battery Service.
   reported_percent_ = battery_.percent();
   out.push(Command::of(SetBatteryLevel{static_cast<std::uint8_t>(reported_percent_)}));
+  report_battery_status(b.usb_present, b.charging, out);
   service_flash(now, out);
   home_boot(out);
   battery_due_ = now + cfg_.battery_period_idle_ticks;
@@ -349,6 +350,8 @@ void AppCore::on_battery(const BatterySample& b, std::uint64_t now, CommandQueue
     reported_percent_ = pct;
     out.push(Command::of(SetBatteryLevel{static_cast<std::uint8_t>(pct)}));
   }
+  // Before a possible shutdown below, so a central sees the critical state before the link drops.
+  report_battery_status(b.usb_present, b.charging, out);
   const BatteryState st = battery_.state();
   if (st != battery_state_) {
     log(JournalType::BatteryState, static_cast<std::uint8_t>(st), battery_.millivolts(), now, out);
@@ -361,6 +364,18 @@ void AppCore::on_battery(const BatterySample& b, std::uint64_t now, CommandQueue
     return;
   }
   service_flash(now, out);
+}
+
+void AppCore::report_battery_status(bool usb_present, bool charging, CommandQueue& out) {
+  // Same rule as the thresholds: the charger's status alone also means external power (E2).
+  const SetBatteryStatus s{usb_present || charging, charging, battery_.state()};
+  if (status_reported_ && s.external_power == reported_status_.external_power &&
+      s.charging == reported_status_.charging && s.state == reported_status_.state) {
+    return;
+  }
+  status_reported_ = true;
+  reported_status_ = s;
+  out.push(Command::of(s));
 }
 
 void AppCore::shut_down(std::uint64_t now, CommandQueue& out) {
