@@ -17,8 +17,9 @@
 //    reset_info() reloads it at once if it is running.
 //  - CONFIG.SLEEP is left at its default (run while the CPU sleeps); only CONFIG.HALT is paused
 //    (WDT_OPT_PAUSE_HALTED_BY_DBG), so a debugger halt does not trigger a reset.
-//  - The Adafruit bootloader's main.c never touches the WDT, and does not clear RESETREAS (the
-//    application must, which reset_info() does). Entering UF2 mode after a double RESET is a pin
+//  - The Adafruit bootloader's main.c never touches the WDT (its lib/sdk11/.../bootloader_dfu/
+//    bootloader.c wait_for_events() DOES reload it while it sits in DFU mode, 0.6.1), and it does
+//    not clear RESETREAS (the application must, which reset_info() does). Entering UF2 mode after a double RESET is a pin
 //    reset, which resets the WDT, so a slow UF2 copy is not cut short by it. The bootloader keeps
 //    its double-reset marker in RAM at 0x20007F7C and writes it on every pin reset. The retained record therefore lives in its own region at the
 //    top of RAM (boards/xiao_ble.overlay, "watchdog adapter" block), far from it.
