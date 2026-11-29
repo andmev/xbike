@@ -214,7 +214,7 @@ const Row kTable[] = {
   // LEVEL?: the first press confirms (decided 2026-11-29, replaces U18's +-1).
   {Start::Prompt, I::PressUp, S::Ride, C::ConfirmLevel, 0},
   {Start::Prompt, I::PressDown, S::Ride, C::ConfirmLevel, 0},
-  {Start::Prompt, I::RepeatUp, S::Ride, C::ConfirmLevel, 0},
+  {Start::Prompt, I::RepeatUp, S::LevelPrompt, C::None, 0},  // a repeat never acts on a message
   {Start::Prompt, I::Both2s, S::Info, C::None, 0},
   {Start::Prompt, I::Both10s, S::Off, C::EnterBootloader, 0},
   {Start::Prompt, I::BothReleased, S::LevelPrompt, C::None, 0},
@@ -227,7 +227,7 @@ const Row kTable[] = {
   // INFO: a press closes it without a step; it covers every other message.
   {Start::Info, I::PressUp, S::Ride, C::None, 0},
   {Start::Info, I::PressDown, S::Ride, C::None, 0},
-  {Start::Info, I::RepeatUp, S::Ride, C::None, 0},
+  {Start::Info, I::RepeatUp, S::Info, C::None, 0},
   {Start::Info, I::Both2s, S::Info, C::None, 0},
   {Start::Info, I::Both10s, S::Off, C::EnterBootloader, 0},
   {Start::Info, I::BothReleased, S::Info, C::None, 0},
@@ -240,7 +240,7 @@ const Row kTable[] = {
   // LOW BATTERY: a press dismisses it and changes nothing (U23).
   {Start::LowBattery, I::PressUp, S::Ride, C::None, 0},
   {Start::LowBattery, I::PressDown, S::Ride, C::None, 0},
-  {Start::LowBattery, I::RepeatUp, S::Ride, C::None, 0},
+  {Start::LowBattery, I::RepeatUp, S::LowBattery, C::None, 0},
   {Start::LowBattery, I::Both2s, S::Info, C::None, 0},
   {Start::LowBattery, I::Both10s, S::Off, C::EnterBootloader, 0},
   {Start::LowBattery, I::BothReleased, S::LowBattery, C::None, 0},
@@ -253,7 +253,7 @@ const Row kTable[] = {
   // CHECK LEVEL: the first press confirms (decided 2026-11-29, replaces U33's +-1).
   {Start::CheckLevel, I::PressUp, S::Ride, C::ConfirmLevel, 0},
   {Start::CheckLevel, I::PressDown, S::Ride, C::ConfirmLevel, 0},
-  {Start::CheckLevel, I::RepeatUp, S::Ride, C::ConfirmLevel, 0},
+  {Start::CheckLevel, I::RepeatUp, S::CheckLevel, C::None, 0},
   {Start::CheckLevel, I::Both2s, S::Info, C::None, 0},
   {Start::CheckLevel, I::Both10s, S::Off, C::EnterBootloader, 0},
   {Start::CheckLevel, I::BothReleased, S::CheckLevel, C::None, 0},
@@ -838,5 +838,155 @@ TEST_CASE("ui: a poll at the end of time returns; CHECK LEVEL has no timeout to 
   m.set_status(s, kT0);
   CHECK(m.view().screen == UiScreen::CheckLevel);
   m.poll(UINT64_MAX);
+  CHECK(m.view().screen == UiScreen::Off);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Review fixes.
+
+TEST_CASE("ui: a garbage status is clamped at the boundary: level, percent, cadence, enums") {
+  Rig r;
+  UiStatus s;
+  s.level = 200;
+  s.battery_percent = 250;
+  s.cadence_rpm = 9999;
+  s.trust = static_cast<TrustState>(77);
+  s.battery = static_cast<BatteryState>(99);
+  r.set(s, kT0 + sec(1));
+  r.pulse(kT0 + sec(2));
+  const UiView& v = r.m.view();
+  CHECK(v.level == 0);  // out of range = no level
+  CHECK(v.battery_percent == 100);
+  CHECK(v.cadence_rpm == 250);
+  CHECK(r.screen() == UiScreen::LowBattery);  // an unknown battery state counts as low
+  r.button(press(kUp, kT0 + sec(3)));          // dismisses LOW BATTERY
+  CHECK(is_set_level(r.button(press(kUp, kT0 + sec(4))), 1));
+  s.level = 17;
+  r.set(s, kT0 + sec(5));
+  CHECK(r.m.view().level == 0);
+  s.level = 16;
+  r.set(s, kT0 + sec(6));
+  CHECK(r.m.view().level == 16);
+}
+
+TEST_CASE("ui: a repeat never acts on LEVEL? that appeared mid-hold") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  const std::uint64_t t = kT0 + sec(2);
+  CHECK(is_set_level(r.button(press(kUp, t)), 6));
+  CHECK(is_set_level(r.button(repeat(kUp, t + ms(600))), 7));
+  r.activity(ActivityEvent::BecameActive, t + ms(700));
+  CHECK(r.screen() == UiScreen::LevelPrompt);
+  CHECK(r.button(repeat(kUp, t + ms(850))).command == UiCommand::None);
+  CHECK(r.button(repeat(kUp, t + ms(1100))).command == UiCommand::None);
+  CHECK(r.screen() == UiScreen::LevelPrompt);
+  CHECK(r.m.view().level == 7);
+  CHECK(r.button(press(kUp, t + sec(2))).command == UiCommand::ConfirmLevel);  // a new press does
+}
+
+TEST_CASE("ui: a repeat never acts on CHECK LEVEL that appeared mid-hold") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  const std::uint64_t t = kT0 + sec(2);
+  r.button(press(kDown, t));
+  UiStatus s = r.status;
+  s.trust = TrustState::CONFLICT;
+  r.set(s, t + ms(300));
+  CHECK(r.button(repeat(kDown, t + ms(600))).command == UiCommand::None);
+  CHECK(r.screen() == UiScreen::CheckLevel);
+}
+
+TEST_CASE("ui: a repeat never dismisses LOW BATTERY that appeared mid-hold") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  const std::uint64_t t = kT0 + sec(2);
+  r.button(press(kDown, t));
+  UiStatus s = r.status;
+  s.battery = BatteryState::WARNING;
+  r.set(s, t + ms(300));
+  CHECK(r.button(repeat(kDown, t + ms(600))).command == UiCommand::None);
+  CHECK(r.screen() == UiScreen::LowBattery);
+  CHECK(r.brightness() == UiBrightness::Full);
+}
+
+TEST_CASE("ui: a rejected SetLevel heals at the next set_status") {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  CHECK(is_set_level(r.button(press(kUp, kT0 + sec(2))), 6));
+  CHECK(r.m.view().level == 6);
+  UiResult res = r.set(r.status, kT0 + sec(2));  // the app rejected it: still level 5
+  CHECK(r.m.view().level == 5);
+  CHECK(res.view_changed);
+  CHECK(is_set_level(r.button(press(kUp, kT0 + sec(3))), 6));
+}
+
+TEST_CASE("ui: LOW BATTERY covered by INFO still shows its full 5 s afterwards") {
+  Rig r;
+  r.pulse(kT0);
+  const std::uint64_t t = kT0 + sec(1);
+  r.button(both(ButtonEventKind::BothHeld2s, t));  // INFO until t + 10 s
+  UiStatus s = r.status;
+  s.battery = BatteryState::WARNING;
+  r.set(s, t + sec(1));
+  r.button(both(ButtonEventKind::BothReleased, t + sec(2)));
+  r.run_until(t + sec(10) - 1);
+  CHECK(r.screen() == UiScreen::Info);
+  r.run_until(t + sec(10));
+  CHECK(r.screen() == UiScreen::LowBattery);
+  r.run_until(t + sec(15) - 1);
+  CHECK(r.screen() == UiScreen::LowBattery);
+  r.run_until(t + sec(15));
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: LEVEL? covered by LOW BATTERY pauses and is shown 15 s in all") {
+  Rig r;
+  const std::uint64_t t = kT0 + sec(1);
+  r.pulse(t);
+  r.activity(ActivityEvent::BecameActive, t);  // LEVEL? from t
+  UiStatus s = r.status;
+  s.battery = BatteryState::WARNING;
+  r.set(s, t + sec(3));  // covers it after 3 s, for 5 s
+  r.run_until(t + sec(8) - 1);
+  CHECK(r.screen() == UiScreen::LowBattery);
+  r.run_until(t + sec(8));
+  CHECK(r.screen() == UiScreen::LevelPrompt);  // 12 s left
+  r.run_until(t + sec(20) - 1);
+  CHECK(r.screen() == UiScreen::LevelPrompt);
+  r.run_until(t + sec(20));
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: near 2^64 deadlines saturate: Full stays Full, a poll at the end returns") {
+  Rig r;
+  const std::uint64_t end = UINT64_MAX;
+  r.now = end - 6000;
+  r.button(press(kUp, end - 5000));
+  CHECK(r.brightness() == UiBrightness::Full);
+  r.button(press(kUp, end - 4000));
+  CHECK(r.brightness() == UiBrightness::Full);
+  r.m.poll(end);
+  check_invariants(r.m.view());
+  CHECK(r.screen() == UiScreen::Ride);
+  CHECK(r.m.ticks_until_deadline(end) == kNoDeadline);
+}
+
+TEST_CASE("ui: a zero configuration cannot hang (periods are at least one tick)") {
+  UiConfig zero;
+  zero.full_ticks = 0;
+  zero.off_ticks = 0;
+  zero.prompt_ticks = 0;
+  zero.low_battery_ticks = 0;
+  zero.info_ticks = 0;
+  zero.info_to_bootloader_ticks = 0;
+  zero.countdown_ticks = 0;
+  zero.shift_ticks = 0;
+  UiModel m(zero);
+  m.on_pulse(kT0);
+  m.on_activity(ActivityEvent::BecameActive, kT0);
+  m.on_button(press(kUp, kT0 + 1));
+  m.on_button(both(ButtonEventKind::BothHeld2s, kT0 + 2));
+  m.poll(kT0 + 1000);
+  check_invariants(m.view());
   CHECK(m.view().screen == UiScreen::Off);
 }

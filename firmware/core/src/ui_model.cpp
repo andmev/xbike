@@ -11,7 +11,20 @@ constexpr std::size_t kShiftSteps = 4;
 constexpr std::uint8_t kShiftX[kShiftSteps] = {0, 1, 1, 0};
 constexpr std::uint8_t kShiftY[kShiftSteps] = {0, 0, 1, 1};
 
+// The ranges UiView documents.
+constexpr std::uint8_t kMaxBatteryPercent = 100;
+constexpr std::uint16_t kMaxCadenceRpm = 250;
+
 bool battery_low(BatteryState state) { return state != BatteryState::OK; }
+
+// The status is untrusted: out-of-range values are brought into the ranges of UiView. An unknown
+// battery state counts as low (battery_low), an unknown trust state as not CONFLICT.
+UiStatus sanitized(UiStatus s) {
+  if (s.level > kMaxLevel) s.level = 0;  // no level, rather than a wrong one
+  s.battery_percent = std::min(s.battery_percent, kMaxBatteryPercent);
+  s.cadence_rpm = std::min(s.cadence_rpm, kMaxCadenceRpm);
+  return s;
+}
 
 auto fields(const UiView& v) {
   return std::tie(v.screen, v.brightness, v.level, v.cadence_rpm, v.power_w, v.power_valid,
@@ -28,7 +41,13 @@ bool redraw_needed(const UiView& before, const UiView& after) {
 
 }  // namespace
 
+UiModel::UiModel(const UiConfig& config) : cfg_(config) {
+  cfg_.shift_ticks = std::max<std::uint64_t>(cfg_.shift_ticks, 1);
+}
+
 // --- Inputs -------------------------------------------------------------------------------------
+// Every input: advance() to its time (timers walked, the visible message paused), change the
+// state, then finish() (the visible message resumed, the view composed and compared).
 
 UiResult UiModel::on_button(const ButtonEvent& event) {
   const UiView before = view_;
@@ -39,8 +58,11 @@ UiResult UiModel::on_button(const ButtonEvent& event) {
       result = on_press(event.id, t);
       break;
     case ButtonEventKind::Repeat:
-      if (hold_consumed_) {
-        touch(t);  // keeps the display awake (U36), changes nothing else
+      // DECISION: a repeat never acts on a message. One that appeared mid-hold was not there when
+      // the hold began, so the rest of the hold is consumed; it only keeps the display awake (U36).
+      if (hold_consumed_ || top() != kMessageCount) {
+        hold_consumed_ = true;
+        touch(t);
       } else {
         result = on_press(event.id, t);
       }
@@ -49,7 +71,7 @@ UiResult UiModel::on_button(const ButtonEvent& event) {
       touch(t);
       raise(kInfo);
       chord_held_ = true;
-      bootloader_at_ = t + cfg_.info_to_bootloader_ticks;
+      bootloader_at_ = add_sat(t, cfg_.info_to_bootloader_ticks);
       break;
     case ButtonEventKind::BothHeld10s:
       // The display goes dark in this same step (D14); the app then resets into the bootloader.
@@ -87,14 +109,15 @@ UiResult UiModel::on_pulse(std::uint64_t ticks) {
   return finish(before, UiResult{});
 }
 
-UiResult UiModel::set_status(const UiStatus& status, std::uint64_t ticks) {
+UiResult UiModel::set_status(const UiStatus& raw, std::uint64_t ticks) {
   const UiView before = view_;
   advance(ticks);
+  const UiStatus status = sanitized(raw);
   // DECISION: "LOW BATTERY below 3.50 V" means any state other than OK (WARNING and below).
-  // Reached while the display is off, it waits for the wake, which shows it anyway.
+  // Raised while the display is off it waits; the wake raises it afresh anyway.
   if (!battery_low(status.battery)) {
     slots_[kLowBattery] = Slot{};
-  } else if (!battery_low(status_.battery) && on_) {
+  } else if (!battery_low(status_.battery)) {
     raise(kLowBattery);
   }
   const bool conflict = status.trust == TrustState::CONFLICT;
@@ -104,7 +127,7 @@ UiResult UiModel::set_status(const UiStatus& status, std::uint64_t ticks) {
     raise(kCheckLevel);  // on the edge only: once confirmed it stays closed until a new CONFLICT
   }
   status_ = status;
-  level_ = status.level;
+  level_ = status.level;  // the app's level always wins over the mirror
   return finish(before, UiResult{});
 }
 
@@ -116,7 +139,7 @@ UiResult UiModel::poll(std::uint64_t now_ticks) {
 
 std::uint64_t UiModel::ticks_until_deadline(std::uint64_t now_ticks) const {
   std::uint64_t due = std::min(next_transition(), countdown_due(now_));
-  if (on_ && full_until_ > now_) due = std::min(due, full_until_);  // Full -> Dim
+  if (brightness(now_) == UiBrightness::Full) due = std::min(due, full_until_);  // Full -> Dim
   if (due == kNoDeadline) return kNoDeadline;
   return due > now_ticks ? due - now_ticks : 0;
 }
@@ -124,48 +147,50 @@ std::uint64_t UiModel::ticks_until_deadline(std::uint64_t now_ticks) const {
 // --- Time ---------------------------------------------------------------------------------------
 
 // Walks every timed transition up to `ticks` in order, so a late call ends where an on-time one
-// would. A timestamp older than the newest one seen is taken as the newest.
+// would. A timestamp older than the newest one seen is taken as the newest. Ends with the visible
+// message paused, so the caller can change any state; finish() resumes it.
 std::uint64_t UiModel::advance(std::uint64_t ticks) {
   const std::uint64_t to = std::max(ticks, now_);
   for (std::uint64_t at = next_transition(); at != kNoDeadline && at <= to;
        at = next_transition()) {
     transition(at);
   }
+  pause(to);
   now_ = to;
   return to;
 }
 
 std::uint64_t UiModel::next_transition() const {
-  std::uint64_t due = on_ ? std::min(on_until_, next_shift_at_) : kNoDeadline;
-  for (const Slot& slot : slots_) {
-    if (slot.shown) due = std::min(due, slot.until);
-  }
-  return due;
+  const std::uint64_t display = on_ ? std::min(on_until_, next_shift_at_) : kNoDeadline;
+  return std::min(display, visible_until());
 }
 
 // Everything due at `at`; each part moves its own deadline past `at`.
 void UiModel::transition(std::uint64_t at) {
+  pause(at);
   for (Slot& slot : slots_) {
-    if (slot.shown && slot.until <= at) slot = Slot{};
+    if (slot.due && slot.left == 0) slot = Slot{};
   }
   if (on_ && on_until_ <= at) on_ = false;
   if (on_ && next_shift_at_ <= at) {
     shift_index_ = (shift_index_ + 1) % kShiftSteps;
-    next_shift_at_ += cfg_.shift_ticks;
+    next_shift_at_ = add_sat(next_shift_at_, cfg_.shift_ticks);
   }
-  refresh(at);
+  resume(at);
 }
 
 // --- Display power ------------------------------------------------------------------------------
 
 bool UiModel::touch(std::uint64_t at) {
-  full_until_ = at + cfg_.full_ticks;
+  full_until_ = add_sat(at, cfg_.full_ticks);
   return keep_on(at, cfg_.on_while_riding ? cfg_.off_ticks : cfg_.full_ticks);
 }
 
+// `keep` is the same for every caller in a configuration and time never goes back, so the new
+// deadline is never earlier than the old one.
 bool UiModel::keep_on(std::uint64_t at, std::uint64_t keep) {
   const bool was_on = on_;
-  on_until_ = was_on ? std::max(on_until_, at + keep) : at + keep;
+  on_until_ = add_sat(at, keep);
   if (!was_on) wake(at);
   return was_on;
 }
@@ -173,15 +198,21 @@ bool UiModel::keep_on(std::uint64_t at, std::uint64_t keep) {
 void UiModel::wake(std::uint64_t at) {
   on_ = true;
   // DECISION: the offset carries on where it stopped, so short wakes do not all wear offset 0.
-  next_shift_at_ = at + cfg_.shift_ticks;
+  next_shift_at_ = add_sat(at, cfg_.shift_ticks);
   if (battery_low(status_.battery)) raise(kLowBattery);
+}
+
+UiBrightness UiModel::brightness(std::uint64_t at) const {
+  if (!on_) return UiBrightness::Off;
+  return at < full_until_ ? UiBrightness::Full : UiBrightness::Dim;
 }
 
 // --- Messages -----------------------------------------------------------------------------------
 
 void UiModel::raise(std::size_t message) {
-  slots_[message] = Slot{};
-  slots_[message].due = true;
+  const std::uint64_t durations[kMessageCount] = {cfg_.info_ticks, cfg_.low_battery_ticks,
+                                                  kNoDeadline, cfg_.prompt_ticks};
+  slots_[message] = Slot{true, durations[message]};
 }
 
 std::size_t UiModel::top() const {
@@ -191,14 +222,23 @@ std::size_t UiModel::top() const {
   return kMessageCount;
 }
 
-// Starts the timer of the message that has just become visible.
-void UiModel::refresh(std::uint64_t at) {
-  const std::size_t m = top();
-  if (!on_ || m == kMessageCount || slots_[m].shown) return;
-  const std::uint64_t durations[kMessageCount] = {cfg_.info_ticks, cfg_.low_battery_ticks,
-                                                  kNoDeadline, cfg_.prompt_ticks};
-  slots_[m].shown = true;
-  slots_[m].until = durations[m] == kNoDeadline ? kNoDeadline : at + durations[m];
+// Stops the visible message's timer, keeping the time it still owes.
+void UiModel::pause(std::uint64_t at) {
+  if (visible_ == kMessageCount) return;
+  Slot& slot = slots_[visible_];
+  if (slot.left != kNoDeadline) slot.left -= std::min(slot.left, at - visible_since_);
+  visible_ = kMessageCount;
+}
+
+// Starts the timer of whichever message is visible now.
+void UiModel::resume(std::uint64_t at) {
+  visible_ = on_ ? top() : kMessageCount;
+  visible_since_ = at;
+}
+
+std::uint64_t UiModel::visible_until() const {
+  if (visible_ == kMessageCount || slots_[visible_].left == kNoDeadline) return kNoDeadline;
+  return add_sat(visible_since_, slots_[visible_].left);
 }
 
 // --- Presses ------------------------------------------------------------------------------------
@@ -241,7 +281,7 @@ UiResult UiModel::propose_level(int wanted) {
 // --- Output -------------------------------------------------------------------------------------
 
 UiResult UiModel::finish(const UiView& before, UiResult result) {
-  refresh(now_);
+  resume(now_);
   compose(now_);
   result.view_changed = result.view_changed || redraw_needed(before, view_);
   result.brightness_changed = before.brightness != view_.brightness;
@@ -254,11 +294,10 @@ void UiModel::compose(std::uint64_t at) {
   const std::size_t m = top();
   if (!on_) {
     view_.screen = UiScreen::Off;
-    view_.brightness = UiBrightness::Off;
   } else {
     view_.screen = m == kMessageCount ? UiScreen::Ride : kMessageScreen[m];
-    view_.brightness = at < full_until_ ? UiBrightness::Full : UiBrightness::Dim;
   }
+  view_.brightness = brightness(at);
   view_.level = level_;
   view_.cadence_rpm = status_.cadence_rpm;
   view_.power_w = status_.power_w;
@@ -288,7 +327,7 @@ std::uint8_t UiModel::countdown_s(std::uint64_t at) const {
 std::uint64_t UiModel::countdown_due(std::uint64_t at) const {
   if (!chord_held_ || at >= bootloader_at_) return kNoDeadline;
   const std::uint8_t shown = countdown_s(at);
-  if (shown == 0) return bootloader_at_ - cfg_.countdown_ticks;
+  if (shown == 0) return bootloader_at_ - cfg_.countdown_ticks;  // > at: left > countdown_ticks
   return bootloader_at_ - static_cast<std::uint64_t>(shown - 1) * kTicksPerSecond;
 }
 

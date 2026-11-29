@@ -7,14 +7,21 @@
 //
 // The level: the app (level_trust) is the source of truth. This model mirrors the level it is told
 // through set_status() and proposes edits (SetLevel). It updates its mirror at once when it
-// proposes, so repeats compose before the app echoes the level back; the next set_status() wins.
+// proposes, so repeats compose before the app echoes the level back.
+// The app's side of the contract: after handling every UiResult command (accepted, rejected or
+// dropped) and at least once per Tick it calls set_status() with the level actually in use. The
+// next set_status() always wins over the mirror, so a rejected SetLevel heals there.
+// set_status() takes the status as untrusted: a level above 16 counts as none, the battery percent
+// is cut to 100 and the cadence to 250 (the ranges of UiView).
 //
 // The display is on while a press or a pulse keeps it alive (Full for 30 s after a press, then
 // Dim; Off 60 s after the last press and the last accepted pulse). On top of the ride screen come
 // messages, highest first: INFO (user-requested), LOW BATTERY, CHECK LEVEL, LEVEL?. One is shown at
-// a time. DECISION: a timed message starts its timer when it first becomes visible, so messages due
-// together follow one another; INFO's 10 s count from BothHeld2s. DECISION: messages never switch
-// the display on; they wait for the next wake.
+// a time. DECISION: a timed message's timer runs only while it is visible (on top, display on);
+// covered, it pauses and later resumes with the time left, so messages due together are shown one
+// after another, each for its full time. INFO is never covered: its 10 s run from BothHeld2s.
+// DECISION: messages never switch the display on; they wait for the next wake.
+// All deadlines saturate at the end of time (add_sat): what would fall due after it never does.
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -81,7 +88,8 @@ struct UiResult {
 
 class UiModel {
  public:
-  explicit UiModel(const UiConfig& config = UiConfig()) : cfg_(config) {}
+  // The shift period is at least one tick, so no configuration can make a poll loop forever.
+  explicit UiModel(const UiConfig& config = UiConfig());
 
   UiResult on_button(const ButtonEvent& event);  // time is event.at
   UiResult on_activity(ActivityEvent event, std::uint64_t ticks);
@@ -99,18 +107,20 @@ class UiModel {
   enum Message : std::size_t { kInfo, kLowBattery, kCheckLevel, kLevelPrompt, kMessageCount };
 
   struct Slot {
-    bool due = false;    // waiting to be shown, or shown
-    bool shown = false;  // its timer runs
-    std::uint64_t until = 0;
+    bool due = false;       // raised and not yet closed
+    std::uint64_t left = 0;  // visible time still owed; kNoDeadline = until a press or a status
   };
 
   std::uint64_t advance(std::uint64_t ticks);
   void transition(std::uint64_t at);
   std::uint64_t next_transition() const;
   UiResult finish(const UiView& before, UiResult result);
-  void refresh(std::uint64_t at);
+  void pause(std::uint64_t at);
+  void resume(std::uint64_t at);
+  std::uint64_t visible_until() const;
   void compose(std::uint64_t at);
   std::size_t top() const;
+  UiBrightness brightness(std::uint64_t at) const;
 
   bool touch(std::uint64_t at);  // a button event: returns whether the display was already on
   bool keep_on(std::uint64_t at, std::uint64_t keep);
@@ -135,6 +145,8 @@ class UiModel {
   std::size_t shift_index_ = 0;
 
   std::array<Slot, kMessageCount> slots_{};
+  std::size_t visible_ = kMessageCount;  // the message whose timer runs, if any
+  std::uint64_t visible_since_ = 0;
   bool hold_consumed_ = false;  // the current hold woke, confirmed or dismissed: its repeats are ignored
   bool chord_held_ = false;     // between BothHeld2s and the end of the hold
   std::uint64_t bootloader_at_ = 0;
