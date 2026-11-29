@@ -16,6 +16,13 @@
 };
 
 / {
+	/* The reed node of the board overlay (reed adapter block): System OFF disconnects this pin
+	 * (power_hw::reed_pin_off, src/adapters/power_off_pins.cpp). */
+	xbike_reed: xbike-reed {
+		compatible = "xbike,reed";
+		gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+	};
+
 	xbike_adc: xbike-adc {
 		compatible = "zephyr,adc-emul";
 		nchannels = <8>;

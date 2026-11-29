@@ -21,6 +21,7 @@
 
 #include "adapters/led.h"
 #include "adapters/power.h"
+#include "adapters/power_hw.h"
 #include "event_queue.h"
 
 LOG_MODULE_REGISTER(xbike_app, CONFIG_XBIKE_LOG_LEVEL);
@@ -262,6 +263,24 @@ ZTEST(power, test_led_patterns_end_dark)
 	zassert_equal(led_level(kRed), 1);
 	zassert_equal(led_level(kGreen), 1);
 	zassert_equal(led_level(kBlue), 1);
+	assert_p014_never_left_output_low();
+}
+
+// FW3.15 review: System OFF must not leave the device's reed pull-up on (the GPIO configuration
+// survives System OFF; 230 uA with the magnet resting on the reed). system_off() itself is nRF-only;
+// the pin change it makes is power_hw::reed_pin_off(), run here: no pull, no input, no output, no
+// interrupt afterwards.
+ZTEST(power, test_reed_pin_off_leaves_no_pull_up)
+{
+	const gpio_dt_spec reed = GPIO_DT_SPEC_GET(DT_NODELABEL(xbike_reed), gpios);
+	zassert_ok(gpio_pin_configure_dt(&reed, GPIO_INPUT | GPIO_PULL_UP));
+	zassert_ok(gpio_pin_interrupt_configure_dt(&reed, GPIO_INT_EDGE_BOTH));
+	power_hw::reed_pin_off();
+	gpio_flags_t f = 0;
+	zassert_ok(gpio_emul_flags_get(reed.port, reed.pin, &f));
+	zassert_equal(f & (GPIO_PULL_UP | GPIO_PULL_DOWN), 0u, "pull left on: 0x%x", f);
+	zassert_equal(f & (GPIO_INPUT | GPIO_OUTPUT), 0u, "pin not disconnected: 0x%x", f);
+	zassert_equal(f & GPIO_INT_ENABLE, 0u, "interrupt left on: 0x%x", f);
 	assert_p014_never_left_output_low();
 }
 

@@ -14,8 +14,14 @@ int flash_deep_power_down();
 // True while USB VBUS is in the valid range. Works without the USB stack (release build).
 bool vbus_present();
 
-// LEDs off, every GPIO wake (SENSE) source cleared, System OFF. Afterwards only RESET or VBUS
-// wakes the chip (both start a fresh boot). Interrupts are locked from the first line.
+// LEDs off, the reed pin disconnected (reed_pin_off), every GPIO wake (SENSE) source cleared,
+// System OFF. Afterwards only RESET or VBUS wakes the chip (both start a fresh boot). Interrupts
+// are locked from the first line.
 [[noreturn]] void system_off();
+
+// Portable (power_off_pins.cpp, tested in tests/power), called by system_off(): the reed pin
+// (devicetree `xbike_reed`) without interrupt, pull or input buffer, so the device's own reed
+// pull-up draws nothing in System OFF even with the magnet resting on the reed.
+void reed_pin_off();
 
 } // namespace xbike::app::power_hw

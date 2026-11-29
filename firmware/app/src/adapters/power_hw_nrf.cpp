@@ -101,6 +101,10 @@ void system_off()
 #undef XBIKE_LED_OFF
 	const gpio_dt_spec charge = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), xbike_charge_gpios);
 	(void)gpio_pin_configure_dt(&charge, GPIO_DISCONNECTED);
+	// The reed pull-up (CONFIG_XBIKE_REED_PULLUP=y) would draw about 230 uA with the magnet on the
+	// reed: no pull, input disconnected. Before the SENSE loop, so the loop's latch clear comes
+	// after the last pin change.
+	reed_pin_off();
 
 	// Wake sources in System OFF on the nRF52840: RESET pin, GPIO DETECT (any pin with SENSE),
 	// LPCOMP, NFC field sense, VBUS rising (RESETREAS.VBUS). We use none of LPCOMP/NFC, and clear

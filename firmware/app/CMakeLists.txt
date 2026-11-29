@@ -47,7 +47,8 @@ target_sources(app PRIVATE src/adapters/display_ssd1306.cpp src/adapters/display
 target_sources(app PRIVATE src/adapters/buttons_gpio.cpp)
 # The UF2 bootloader restart: EnterBootloader (both buttons 10 s, every build) and the USB touch.
 target_sources(app PRIVATE src/adapters/bootloader.cpp)
-target_sources(app PRIVATE src/adapters/power_nrf.cpp src/adapters/power_hw_nrf.cpp)
+target_sources(app PRIVATE src/adapters/power_nrf.cpp src/adapters/power_hw_nrf.cpp
+                           src/adapters/power_off_pins.cpp)
 # reed (FW2.2): the GPIO adapter; the bench variant swaps in the scripted fake. A release image must
 # never contain the fake. Kconfig alone only DROPS a CONFIG_XBIKE_BENCH_FAKE_REED=y that lacks its
 # dependency CONFIG_XBIKE_DEBUG_BUILD (a warning, the build goes on without the fake), so this check
