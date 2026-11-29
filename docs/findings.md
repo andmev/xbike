@@ -158,7 +158,7 @@ reported in `INFO_UF2.TXT`. Firmware: `ble_only` debug build, flashed by copying
 What was observed:
 
 - The board restarts into the firmware by itself and enumerates as a Zephyr USB serial device.
-- Boot log: `boot battery 3758 mV, usb 1, charging 0`; NVS mounted (8 sectors of 4096 bytes); reed input on
+- Boot log: `boot battery 3758 mV, usb 1, charging 0` (no battery connected, see below); NVS mounted (8 sectors of 4096 bytes); reed input on
   pin 2 with both edges; Bluetooth ready with a static random address; `xbike: running, ble_only`.
 - The periodic thread report shows every thread alive and the CPU about 99 % idle. Highest stack use seen:
   thread analyzer 57 %, USB controller 56 %, USB device 47 %, main 35 % (during boot), logging 30 %.
@@ -194,9 +194,9 @@ The `bench` build replaces the reed input with scripted pulses (20 s idle, 60 rp
 - The earlier buffer-count warning is gone. One benign warning remains at connection time:
   `bt_l2cap: Ignoring data for unknown channel ID 0x003a`.
 
-Open observation: the boot battery reading was 3758 mV on the first boot and 4156 mV about 15 minutes later, both
-with USB connected and "charging 0". A cell does not gain 0.4 V in 15 minutes at 50 mA, so either the charging
-flag or the reading under USB power is not yet trustworthy. To be checked against a multimeter.
+Battery readings in these runs are not meaningful: **no battery was connected**. With USB power and no cell the
+charger output floats, which explains the two different boot readings (3758 mV and 4156 mV) with "charging 0".
+The battery measurement still has to be checked against a multimeter once a cell is soldered on.
 
 Not yet observed on hardware: the real reed input, an Apple Watch connection, sleep current, the battery
 reading compared with a multimeter, storage surviving a power cycle, the watchdog.
