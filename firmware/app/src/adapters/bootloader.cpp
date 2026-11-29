@@ -49,8 +49,9 @@ void enter_uf2_bootloader()
 
 	// Bluetooth: stop advertising and drop the links so the peers see a clean disconnect, not a
 	// supervision timeout. (The adapter takes its own spinlock and calls thread-safe host
-	// functions, so this is safe from the app thread and from the USB poll work item.) The wait
-	// also lets the display thread put the panel to sleep (the core sent DisplayPower{Off} first).
+	// functions, so this is safe from the app thread and from the USB poll work item.) The panel is
+	// already blank: the app thread waited for the display before calling this (D14). The USB
+	// touch path does not blank it.
 	BleCycling &ble = ble_cycling_adapter();
 	ble.adv_stop();
 	ble.disconnect_all();

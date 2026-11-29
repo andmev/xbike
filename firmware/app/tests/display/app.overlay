@@ -1,0 +1,12 @@
+/*
+ * Zephyr's dummy display controller, deferred like the board's SSD1306 node
+ * (boards/xiao_ble.overlay), so the test through ZephyrPanel also exercises device_init().
+ */
+/ {
+	xbike_display_dummy: xbike-display-dummy {
+		compatible = "zephyr,dummy-dc";
+		width = <128>;
+		height = <64>;
+		zephyr,deferred-init;
+	};
+};

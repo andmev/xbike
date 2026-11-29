@@ -100,6 +100,7 @@ class RecDisplay final : public Display {
  public:
 	int init() override { return 0; }
 	void write_frame(const Framebuffer &) override { ++frames; }
+	bool wait_idle(std::int32_t) override { return true; }
 	void set_power(UiBrightness level) override
 	{
 		if (powers < kMaxPowers) {

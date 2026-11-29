@@ -10,6 +10,11 @@
 //   newest frame; the frame reference is valid only during the call. set_power likewise replaces
 //   the pending power state. Nothing here may wait for the I2C bus (3.3, D5-D8).
 // Start: init() leaves the panel asleep (Off); the core sends DisplayPower before the first frame.
+// Shutdown (D14): before System OFF and before the bootloader restart, the app thread calls
+//   wait_idle() so that the DisplayPower{Off} just queued reaches the panel (the app thread is
+//   cooperative: without the wait the display thread would never run before the CPU stops).
+#include <cstdint>
+
 #include <xbike/ui_view.h>
 
 namespace xbike::app {
@@ -21,6 +26,10 @@ class Display {
 	virtual int init() = 0;
 	virtual void write_frame(const Framebuffer &frame) = 0;
 	virtual void set_power(UiBrightness level) = 0;
+	// Blocks the caller until every queued request is applied and the bus is asleep, at most
+	// `timeout_ms`. true = done (or no display: returns at once); false = timeout (a slow or
+	// failing bus): the caller goes on anyway, a shutdown is never held up longer than this.
+	virtual bool wait_idle(std::int32_t timeout_ms) = 0;
 
  protected:
 	~Display() = default;
