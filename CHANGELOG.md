@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- Design decision (2026-11-29): the resistance level is entered **on the device with two buttons and shown on a
+  0.96" OLED display** (SSD1306, I2C), instead of through Apple Home. Matter over Thread was the riskiest part
+  (size, coexistence with Bluetooth, idle current). It moves to an optional, parked track and is not on the
+  way to the first release; the Apple Home experiment result stays valid. The build guide and the wiring diagram
+  are rewritten for the new order of work: display and buttons on the desk first, then the bike, the battery
+  last. See `docs/findings.md`.
+
 ### Added
 - Firmware core library (`firmware/core`): debounce, crank counters, cadence estimator, CSC and Cycling Power
   codecs, power model, Home level mapping, battery state, coast-down level estimator, level trust state
@@ -23,5 +31,6 @@ All notable changes to this project are documented here. The format follows
 - Hardware-in-the-loop bench: pulse-generator firmware for a second board and Mac-side check tools.
 
 ### Not yet
-- None of the firmware has been verified on real hardware. Matter integration is not started.
-  No flashable release exists yet.
+- The firmware has been run on the board only on the bench (boot, Bluetooth, cadence on an Apple Watch from
+  simulated pedalling). The display and button firmware is not written yet; nothing has been tested on the bike.
+  Matter integration is parked. No flashable release exists yet.
