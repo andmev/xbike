@@ -194,6 +194,10 @@ The `bench` build replaces the reed input with scripted pulses (20 s idle, 60 rp
 - The earlier buffer-count warning is gone. One benign warning remains at connection time:
   `bt_l2cap: Ignoring data for unknown channel ID 0x003a`.
 
+Device name: with the name only in the scan response, Apple Watch listed the bridge under Health Devices as
+plain "Accessory" and the Mac scan reported an empty name. With the name in the advertising packet itself, both
+show "Xbike" (confirmed on the Watch and from the Mac).
+
 Battery readings in these runs are not meaningful: **no battery was connected**. With USB power and no cell the
 charger output floats, which explains the two different boot readings (3758 mV and 4156 mV) with "charging 0".
 The battery measurement still has to be checked against a multimeter once a cell is soldered on.
