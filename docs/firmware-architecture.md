@@ -374,26 +374,46 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 
 ### 5.4 Display and buttons
 
-**Display (planned FW3.3, FW3.6).**
+**Display (FW3.3, adapter FW3.6: `src/adapters/display_ssd1306.cpp`, `src/adapters/display/`).**
 - Module: 0.96" 128 × 64 OLED, SSD1306, I2C address `0x3C`, own 3.3 V regulator and 4.7 kΩ pull-ups (plan section 3).
   Whether it starts reliably from the board's 3V3 rail through its own regulator is experiment X8 (risk K12).
-- Driver: Zephyr's SSD1306 display driver through the display API (write, set contrast, blanking on/off) [H: the
-  compatible string, init sequence and blanking behaviour in NCS v3.4.2 are read from the SDK sources in FW3.6].
+- Driver: Zephyr's SSD1306 display driver (`drivers/display/display_ssd1306.c`, compatible `solomon,ssd1306`) through
+  the display API (write, set contrast, blanking on/off) [P: read in the NCS v3.4.2 sources]. Its init sequence
+  (display off, clock, precharge, VCOMH, multiplex, COM pins, segment remap and COM scan direction, charge pump
+  `8D 14`, contrast, display on) runs once: the node is `zephyr,deferred-init` and the display thread calls
+  `device_init()`, so boot never waits for the bus. The driver has no re-initialisation entry point.
+  Orientation is set in the devicetree (`segment-remap` + `com-invdir`; delete both to turn the picture 180°).
 - Bus: `i2c1`, SDA P0.04 (D4), SCL P0.05 (D5), 400 kHz, no internal pull-ups. Nothing else is on this bus. (The Sense
-  variant's IMU is on another bus and stays off [H].)
+  variant's IMU is on another bus and stays off [H].) The board file selects the legacy TWI driver; the overlay
+  switches `i2c1` to TWIM (EasyDMA, one interrupt per transaction, no interrupt lock during a transfer) with a
+  1025-byte concatenation buffer, because the driver sends the control byte and the 1024 data bytes as two messages
+  that TWIM joins into one transaction. Each transaction times out after 100 ms (`CONFIG_I2C_NRFX_TRANSFER_TIMEOUT`,
+  default 500), after which the driver recovers the bus itself. Between requests the display thread suspends TWIM
+  (`pm_device_action_run`, pins in their sleep state).
 - Frame format: the core framebuffer (`ui_view.h`) is one bit per pixel, 1024 bytes, row-major: 16 bytes per row,
-  most significant bit = leftmost pixel. The display adapter (FW3.6) converts it to the controller's page layout
-  (8 pages × 128 columns, each byte 8 vertical pixels) before writing. Always a
-  full frame: no partial updates in the first version. Frames are produced on change: once per `Tick` on the ride
-  screen and at once after a button event; the display thread writes only the newest.
-- Contrast: two levels, **full** (the panel maximum) and **dim** (the lowest value that stays readable in the room),
-  chosen on the bench in FW3.8 / X8 and measured for current in FW5.3.
-- Blanking: "display off" by command puts the panel to sleep; VCC stays on. Sleep current of the module (controller
-  plus its regulator) is unknown (X8) [H]. Before System OFF the core sends `DisplayPower{off}` (D14).
-- Error handling: every call is bounded in time; an error is counted and the frame dropped; after 3 failures in a row
-  (proposed) the adapter tries a bus recovery and a re-initialisation, then backs off to one attempt per 60 s
-  (proposed). The panel is re-initialised at every wake from blank (proposed), so a glitch lasts at most until the
-  next wake or error (D11). An absent display disables the adapter; the device works without it (D1).
+  most significant bit = leftmost pixel. The display adapter converts it on the display thread to the driver's
+  vertical-tiled layout (8 pages × 128 columns, each byte 8 vertical pixels, least significant bit = top;
+  `PIXEL_FORMAT_MONO01`, 1 = lit). Always a full frame: no partial updates in the first version. One frame = two
+  I2C transactions: address + control byte + 8 addressing commands (10 bytes) and address + control byte + 1024 data
+  bytes (1026 bytes): 1036 × 9 bits ≈ 9.3 kbit ≈ **23.3 ms of bus time at 400 kHz** [derived from the driver; to be
+  measured, FW3.8]; worst case 2 × 100 ms (both transactions at the timeout). Frames are produced on change: once per `Tick` on the ride screen and at once after a button event;
+  the display thread writes only the newest.
+- Contrast: two levels, **full** (the panel maximum, `0xFF`) and **dim** (the lowest value that stays readable in the
+  room; `0x10` until then), Kconfig `XBIKE_DISPLAY_CONTRAST_FULL` / `_DIM`, chosen on the bench in FW3.8 / X8 and
+  measured for current in FW5.3. A wake sets the contrast before it unblanks.
+- Blanking: the driver's `blanking_on` sends only `AE` (display off = sleep); VCC stays on, the RAM keeps the picture,
+  and the internal charge pump runs only while the display is on (command `8D`, bit 2: "enable during display on").
+  Datasheet sleep current of the controller is at most 10 µA [datasheet]; the module's regulator adds its quiescent
+  current; the whole module is measured in X8 [H]. Before System OFF the core sends `DisplayPower{off}` (D14); the
+  adapter offers `display_wait_idle(timeout)` for the power and bootloader adapters to wait until it is applied.
+- Error handling: every call is bounded in time; an error is counted and the frame dropped; the next frame is tried
+  normally. After 3 failures in a row the adapter recovers the bus (`i2c_recover_bus`) and leaves it alone for 5 s
+  (`XBIKE_DISPLAY_BACKOFF_MS`), then one attempt per pause until a call succeeds; a power state that failed is retried
+  with the next request or after 5 s. The panel is not re-initialised (the driver cannot): full frames and the
+  contrast sent at every wake repair a corrupted picture or brightness, but a panel that lost its configuration
+  (a reset by a loose wire, D11, D19) stays wrong until the device restarts. An absent display disables the adapter;
+  the device works without it (D1). Counters (frames written, dropped, errors, pauses, disabled) are read with
+  `display_stats()` for diagnostics.
 - Burn-in: dim while riding (default Q10), off when idle, the one-pixel shift once per minute, the inverted prompt
   only for 15 s, few static pixels (small icons and labels).
 
