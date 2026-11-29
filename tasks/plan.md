@@ -8,9 +8,15 @@
 ## 1. What we are building and why
 
 A small box on the bike, within reach of the resistance knob. Inside: a Seeed XIAO nRF52840, a 0.96" OLED display,
-two buttons and a LiPo cell. It taps the bike's reed switch through a Y adapter (the bike's own console keeps
-working) and presents itself to an **Apple Watch** as a standard Bluetooth cycling sensor. Every Indoor Cycle
-workout then records **cadence and power** in Apple Health.
+two buttons, the bike's own hand-grip pulse board and a LiPo cell. **It replaces the bike's stock console
+entirely** (decided 2026-11-29): it reads the reed switch directly, reads the heart rate from the hand grips, and
+presents itself to an **Apple Watch** as a standard Bluetooth cycling sensor. Every Indoor Cycle workout then
+records **cadence and power** in Apple Health, and the display shows level, cadence, power and grip pulse.
+
+**Why the stock console goes (decided 2026-11-29).** With our own display and buttons the console only duplicated
+them, needed its own AAA batteries and its own Bluetooth module. The console is unplugged, not cut: its boards are
+kept so the bike can be returned to the factory state. **Everything the owner paid for keeps working**: cadence,
+the resistance knob (mechanical), and the hand-grip heart-rate sensor, whose pulse board moves into our box.
 
 The bike has no sensor for its resistance level (1–16), and power depends on it. The rider therefore tells the
 device the level **with two buttons**, and the display shows it: turn the knob on the bike, press "+" or "−" to
@@ -26,12 +32,13 @@ separate, optional track (section 11) and is not on the way to the first release
 - Cadence and power appear on the Watch and in the Health workout without any iPhone app.
 - The level is set on the device in one press; the display always shows which level the device is using.
 - The device wakes on the first pedal turn or a button press and sleeps by itself. At least a month per charge.
-- The bike is not damaged: an adapter in the plug, no cut cable.
+- The bike is not damaged and can be restored: the console is unplugged, no bike cable is cut, the console
+  boards are kept.
+- The hand-grip heart-rate sensor keeps working: its pulse is shown on the display.
 - Works with two watches used in turn.
 
 **Not doing (deliberately)**
 - No speed or distance: the bike does not measure them.
-- No heart rate from the grips: unreliable.
 - No iPhone app, no automatic resistance, no GymKit.
 - No sensor on the resistance knob.
 - No Apple Home / Siri in the main line (optional track, section 11).
@@ -40,7 +47,8 @@ separate, optional track (section 11) and is not on the way to the first release
 - The battery lasts less than a few weeks.
 - Cadence in Health differs noticeably from the real one, or power is sent for a level the rider did not set.
 - The display or buttons are awkward enough that the rider stops setting the level.
-- A damaged console or bike cable.
+- A damaged bike cable, or a console that cannot be put back.
+- The grip heart rate shows numbers while nobody holds the grips (the stock console showed 158–160 bpm at rest).
 
 ## 2. What has already been verified (the facts the plan stands on)
 
@@ -77,7 +85,9 @@ separate, optional track (section 11) and is not on the way to the first release
 | OLED display 0.96", 128×64, SSD1306, I2C, 4 pins (GND, VCC, SCL, SDA), address 0x3C | in hand | has its own 3.3 V regulator (marking 662K) and 4.7 kΩ pull-ups on the bus |
 | Tactile buttons 12×12 mm, 4 legs, square stem for a cap | in hand | two are used ("+" and "−"); a third position is reserved |
 | LiPo 1S 3.7 V, 1500 mAh, with a protection circuit | in hand, **not soldered yet** | soldered last, after everything works from USB |
-| Male-to-female jumper wires (2.54 mm) | in hand | Y adapter in the bike plug (they fit it); also for bench wiring |
+| Male-to-female jumper wires (2.54 mm) | in hand | connect the reed half of the bike plug to the device (they fit it); bench wiring |
+| Hand-grip pulse board from the stock console (green, `CN1` to the console, `CN2` to the grip plates) | in hand, still soldered in the console | moves into our box; pins of `CN1` to be confirmed by measurement (task FW3.10) |
+| Stock console boards (main board, Bluetooth module, button strip) | in hand | not used; kept in a bag to restore the bike |
 | 1 kΩ resistor | in hand | series protection of the reed input |
 | Soldering iron, solder, flux, heat-shrink, thin wire | in hand | |
 | Multimeter ZL128B (auto-ranging) | in hand | shows the sign next to "DC" |
@@ -93,14 +103,16 @@ View of the XIAO from above, USB-C at the top.
 
 | Board pin | Chip pin | Connects to | Notes |
 |---|---|---|---|
-| D0 | P0.02 | reed SIGNAL through 1 kΩ | interrupt on both edges, low-power SENSE; the console provides the pull-up (Variant A) |
+| D0 | P0.02 | reed SIGNAL through 1 kΩ | interrupt on both edges, low-power SENSE; **pull-up from the device** (the console that provided it is gone): internal pull-up, switched off while the magnet rests on the reed (5.1) |
 | D1 | P0.03 | button **UP ("+")**, other side to GND | internal pull-up, pressed = LOW, low-power SENSE |
 | D2 | P0.28 | button **DOWN ("−")**, other side to GND | same |
 | D3 | P0.29 | reserved for a third button (MODE) | not fitted in the first build |
 | D4 | P0.04 | display **SDA** | I2C bus `i2c1`, 400 kHz |
 | D5 | P0.05 | display **SCL** | |
+| D6 | P1.11 | pulse board **output** (one pulse per heartbeat; polarity and width to be measured) | input, interrupt on both edges, only while the pulse board is powered |
+| D7 | P1.12 | pulse board **power** (to be confirmed by its current measurement, task FW3.10) | output: HIGH powers the board during a ride, LOW otherwise; if the board draws more than about 2 mA, a small transistor switch is added instead |
 | 3V3 | — | display **VCC** | the display has its own regulator; it is put to sleep by command, not by cutting power |
-| GND | — | display GND, both buttons, reed GND | one common ground |
+| GND | — | display GND, both buttons, reed GND, pulse board GND | one common ground |
 | BAT+ / BAT− (pads on the back) | — | LiPo red / black | soldered last |
 | 5V and all other pins | — | nothing | |
 
@@ -110,12 +122,12 @@ D1, D2 and D3 are all on GPIO port 0, which is required for the low-power wake-u
                          USB-C
                     ┌──────────────┐
    reed SIGNAL ─1kΩ─┤ D0       5V  ├─ (nothing)
-   button UP ───────┤ D1      GND  ├─ GND: display, buttons, reed
+   button UP ───────┤ D1      GND  ├─ GND: display, buttons, reed, pulse board
    button DOWN ─────┤ D2      3V3  ├─ display VCC
    (reserved) ──────┤ D3      D10  ├
    display SDA ─────┤ D4       D9  ├
    display SCL ─────┤ D5       D8  ├
-                    ┤ D6       D7  ├
+   pulse OUT ───────┤ D6       D7  ├─── pulse board power (+)
                     └──────────────┘
                  back side: BAT+  BAT−   (LiPo, last step)
 ```
@@ -182,6 +194,15 @@ RESET button. On the real board: boots, advertises as "Xbike", an Apple Watch sh
 | Buttonless flows (pairing window, factory reset by 5 resets) | needed | not needed |
 | Firmware update | double press of RESET | hold both buttons 10 s (release build), or from the Mac (debug builds) |
 
+**What removing the stock console changes:**
+
+| Area | With the console | Without it |
+|---|---|---|
+| Reed pull-up | the console held the line at about 3 V | the device's internal pull-up; while the magnet rests on the reed the pull-up is switched off and the line is checked once per second, so no current flows (first revolution after such a stop is seen up to 1 s late) |
+| Connection to the reed | Y adapter in the plug | the reed half of the plug goes straight to the device |
+| Heart rate from the grips | shown by the console, sent by its Bluetooth module | pulse board powered and read by the device, shown on the display |
+| Bike's own Bluetooth ("FS-..." FTMS) | present | gone; the device is the bike's only Bluetooth sensor |
+
 **User interface (the specification the firmware is built to):**
 
 - **Buttons.** Short press of UP / DOWN: level +1 / −1, limited to 1…16. Holding a button repeats 4 times per
@@ -193,7 +214,8 @@ RESET button. On the real board: boots, advertises as "Xbike", an Apple Watch sh
 - **No stored level** (first start, or after the settings were reset): the screen shows "LEVEL –"; the first press
   selects level 1 and further presses change it. No power is sent until then.
 - **Ride screen.** The level in large digits; cadence (rpm) and power (W) in smaller digits; a battery symbol and a
-  Bluetooth symbol (connected or not).
+  Bluetooth symbol (connected or not); **the grip heart rate** with a heart symbol in the top strip while both hands
+  are on the grips, nothing while they are not (no stale or invented value).
 - **Start of a ride.** When pedalling starts, the level is shown inverted with the word "LEVEL?" for 15 s or until a
   button is pressed. Power is sent from the first second with the remembered level (state "assumed").
   After a firmware reset with no stored level, no power is sent until the rider presses a button.
@@ -259,6 +281,10 @@ battery life (FW5).
 | R10. The multimeter cannot measure microamps | Low | a series resistor and voltage readings; a voltage log over two weeks |
 | R11. The charger's safety timer ends before the cell is full | Low | documented; a second charge cycle by replugging USB, or 100 mA charge current (decision in FW5) |
 | R12. Wrong power because the rider set a wrong level | Medium | the display always shows the level; the start-of-ride prompt; coast-down check and plausibility cap |
+| R13. The pulse board gives a heartbeat-like signal with no hands on the grips (the console showed 158–160 bpm at rest) | Medium: false heart rate on the display | a value is shown only after several consistent beats in a plausible range and is cleared within seconds of an implausible or missing beat; measured on the bench against the Watch (FW3.14) |
+| R14. The pulse board draws milliamps continuously | Medium: battery life | its current is measured before desoldering (FW3.10); the device powers it only during a ride (D7, or a transistor switch) |
+| R15. Desoldering damages the pulse board or the grip wires | Medium | only the three `CN1` wires to the console are cut, at the console end; the grip wires on `CN2` are not touched; photos before any cut |
+| R16. Without the console's pull-up, noise on the long reed wire gives false pulses | Low | the device's own pull-up, the existing debounce, a test on the bike against counted revolutions (FW4.3) |
 
 ## 9. Power, accuracy and battery
 
@@ -318,14 +344,18 @@ Decisions needed from the owner. Each has a default that is used if nothing else
 - Q11. First press with the display off: only wake the display, or also change the level? Default: **only wake**.
 - Q12. Text on the display: English ("LEVEL", "LOW BATTERY") or symbols only? Default: **English, few words**.
 - Q13. Where the box sits on the bike (this sets the wire length to the reed plug and the enclosure shape).
+  Default: **where the stock console was**, since the reed and grip cables already end there.
   Decide before stage FW4.
 - Q14. Charge current: keep 50 mA or switch to 100 mA (finding E8: neither fills 1500 mAh within the charger's
   safety timer in one go)? Default: **100 mA**, decided in FW5.
+- Q15. Grip heart rate over Bluetooth to the Watch: no, or yes as a Heart Rate service? Sending it makes the Watch
+  use the grips instead of its own wrist sensor, and the grips only work while both hands hold them. Default:
+  **no; the grip pulse is shown on the display and logged**.
 - Q4 (still open). A current meter for microamps (about 100 EUR)? Default: **no**.
 
 Closed: Q1 hosting (public GitHub repository), Q3 debug probe (no), Q5 spare board as pulse generator (yes),
 Q6 where tests run (locally in the container and in CI), Q7 and Q8 (Apple Home questions, moved to the optional
-track).
+track), keep or remove the stock console (removed, kept in a bag; 2026-11-29).
 
 ## 11. Optional track: the level from Apple Home and Siri (parked)
 

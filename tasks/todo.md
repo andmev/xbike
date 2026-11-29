@@ -21,7 +21,7 @@ Commands: `firmware/scripts/test.sh` (core), `firmware/scripts/test_zephyr.sh` (
 | T0.5 pulses per revolution | done: 1 | — |
 | T1.1 out-of-the-box board check | done: flashed, boots, advertises | — |
 | T1.2 solder the battery | open | FW5.1 |
-| T3.1 Y adapter | open | FW4.1 |
+| T3.1 Y adapter | dropped: the console is removed (2026-11-29) | the reed connects straight to the device, FW4.1 |
 | T3.2 comparison with the console | open | FW4.3 |
 | T3.3 a real workout | open | FW4.4 |
 | T4.1–T4.3 enclosure and a week of use | open | FW4.5, FW4.6 |
@@ -305,18 +305,91 @@ DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
 - [ ] The "power unknown" policy is chosen and written into the architecture (5.2).
 **Dependencies:** FW3.8 · **Size:** S
 
+#### FW3.10 🧑 Pulse board: checks before desoldering
+**What:** the hand-grip pulse board (green, `CN1` towards the console, `CN2` towards the grips) is still soldered in
+the console. Before anything is cut, record what it is and how it is wired. Steps in `docs/build-guide.md`.
+**Acceptance:**
+- [ ] Sharp photos of both sides of the pulse board, with the labels next to `CN1` and `CN2` readable, and of where
+      each `CN1` wire lands on the console's main board.
+- [ ] `CN1` pins identified by measurement with the console awake (2×AAA in): the pin at about 3 V to the battery
+      minus is the supply, the pin at 0 V is ground, the remaining one is the output.
+- [ ] Current of the pulse board measured (meter in mA in series with its supply wire), with hands off and with both
+      hands on the grips.
+- [ ] Optional: the output pin's DC voltage with hands off and while holding the grips (does it change at all).
+**Dependencies:** none · **Size:** S · **Risk:** R14, R15
+
+#### FW3.11 🧑 Take the pulse board out of the console
+**What:** cut or desolder only the three `CN1` wires, **at the console end**, leaving them as long as possible on the
+pulse board. The grip wires on `CN2` stay soldered. Tape a flag on each `CN1` wire: `+`, `GND`, `OUT`.
+**Acceptance:**
+- [ ] The pulse board with its grip wires and three flagged `CN1` wires is free; continuity from each grip plate to
+      its `CN2` pad still beeps.
+- [ ] All console parts are kept in a bag (main board, Bluetooth module, button strip, display glass, battery box).
+**Dependencies:** FW3.10 · **Size:** S
+
+#### FW3.12 🤖 Core: `heart_rate`
+**What:** turns pulse-board output edges into a heart rate that is only shown when it is believable. Pure, test-first.
+**Acceptance:**
+- [ ] Beats at a steady 50, 72, 120, 180 bpm give the right value within ±2 bpm after a few beats; a value appears only
+      after N consistent beats (configurable) and disappears within a few seconds when beats stop or become
+      implausible (outside 35–220 bpm, or intervals jumping by more than a set fraction).
+- [ ] A recorded "no hands" noise pattern and a fast steady 158–160 bpm with no hands (R13) are handled as the bench
+      data shows; tests built from the bench recordings of FW3.14.
+- [ ] Equal or backward timestamps, a stuck output and a flood of edges never crash or emit; coverage ≥ 95 % lines.
+**Dependencies:** FW3.10 (output polarity and width) · **Size:** S
+
+#### FW3.13 🤖 Pulse board in the firmware
+**What:** adapter for D6 (output) and D7 (power, or a transistor switch if FW3.10 shows more than about 2 mA), the
+board powered only while a ride is active; `UiView` and the ride screen gain the heart rate (heart symbol in the top
+strip, nothing when there is no value); the heart rate goes to the journal. No Heart Rate service to the Watch
+(default of Q15).
+**Acceptance:**
+- [ ] Simulator test: emulated pulses on D6 produce the right heart rate on the screen model; the power pin is HIGH
+      only while ACTIVE; with the board unpowered no edge is processed.
+- [ ] Golden images for the ride screen with and without a heart rate; the owner agrees with the look.
+**Dependencies:** FW3.12, FW3.4 · **Size:** M
+
+#### FW3.14 🧑🤖 Pulse board on the bench, compared with the Watch
+**What:** the pulse board connected to the device (USB power), the grips held while the Watch records heart rate.
+**Acceptance:**
+- [ ] A recording of raw pulse edges with hands off, hands on at rest, and after 2 minutes of effort; the device's value
+      agrees with the Watch within ±5 bpm while both hands are on the grips.
+- [ ] With hands off for 1 minute the display shows no heart rate.
+- [ ] The recordings are committed as test data for FW3.12.
+**Dependencies:** FW3.11, FW3.13 · **Size:** S · **Risk:** R13
+
+#### FW3.15 🤖 Reed input without the console
+**What:** the device provides the reed pull-up itself: internal pull-up on D0; when the line stays closed (magnet
+resting on the reed) for more than a few seconds, the pull-up is switched off and the line is sampled briefly once
+per second until it opens. Core logic for the switching decision, adapter for the pin.
+**Acceptance:**
+- [ ] Core tests: normal pulses unaffected up to 250 rpm; a parked magnet leads to "sampling" mode; the first
+      revolution after leaving it is counted (seen at most 1 s late) and cadence has no spike.
+- [ ] Simulator test with `gpio_emul`; documented average current with the magnet parked (estimate, measured in FW5.3).
+**Dependencies:** none · **Size:** S · **Risk:** R16
+
+#### FW3.16 🤖 Documents and wiring for the console-free design
+**What:** after FW3.10 confirms the pins: architecture (pulse board, reed pull-up, new corner cases), build guide
+(checks, desoldering, wiring of the pulse board, reed straight to the device), wiring diagram, README.
+**Acceptance:**
+- [ ] The diagram shows the pulse board on D6/D7/GND with its measured pin names; the Y adapter is gone.
+- [ ] All links resolve; nothing in the documents still says the console stays on the bike.
+**Dependencies:** FW3.10 · **Size:** M
+
 #### ✅ Checkpoint FW3 = the whole interaction works on the desk
 - [ ] Level from buttons, screens, cadence and power on the Watch, all from USB power without the bike.
+- [ ] The grip heart rate shows on the display while both hands are on the grips, and nothing otherwise.
 - [ ] The owner has used it for a simulated ride and agrees with the behaviour (brightness, timeouts, prompt).
 
 ### Stage FW4. On the bike (USB power first)
 
-#### FW4.1 🧑 Y adapter from two jumper wires
-**What:** per the build guide: mark the ground pin on the console half of the plug; two male-to-female jumpers
-bridge the plug halves; a branch wire soldered mid-way on each; signal through 1 kΩ to D0, ground to GND.
+#### FW4.1 🧑 Reed and grips connected to the device (console removed)
+**What:** per the build guide: the console is unplugged and stored; the reed half of the red plug goes straight to
+the device (signal through 1 kΩ to D0, the other wire to GND; the reed switch has no polarity); the grip cable stays
+on the pulse board inside the box.
 **Acceptance:**
-- [ ] Continuity checks from the guide pass; the console still shows speed when pedalling.
-- [ ] A photo of the marked plug and the finished adapter.
+- [ ] Continuity checks from the guide pass.
+- [ ] Photos of the connection and of the stored console parts.
 **Dependencies:** checkpoint FW3 · **Size:** S
 
 #### FW4.2 🤖 Product build with the real reed input
