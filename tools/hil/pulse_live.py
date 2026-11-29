@@ -11,6 +11,7 @@ The pulse output idles HIGH and is pulled LOW by the board (open collector, pull
 import glob, os, re, sys, time
 
 EDGE = re.compile(r"pulse: t=(\d+) level=([01]) .*?ticks=(\d+)")
+EPIN = re.compile(r"epin: t=(\d+) level=([01])")
 LONG_LOW_MS = 50.0
 
 
@@ -46,9 +47,13 @@ def main():
     fall_ms = None
     last_long = None
     marks, shorts, longs, notes = "", 0, 0, []
+    e_marks = ""
     last_print = time.time()
     for line in follow(path):
         if line is not None:
+            em = EPIN.search(line)
+            if em:
+                e_marks += "^" if em.group(2) == "1" else "v"
             m = EDGE.search(line)
             if m:
                 ticks, level = int(m.group(3)), m.group(2)
@@ -71,11 +76,12 @@ def main():
         now = time.time()
         if now - last_print >= 1.0:
             stamp = time.strftime("%H:%M:%S")
+            e_txt = ("  E:" + e_marks[-12:]) if e_marks else ""
             if shorts or longs:
-                print("%s  %-14s short=%2d long=%d  %s" % (stamp, marks[-14:], shorts, longs, "; ".join(n for n in notes if n)))
+                print("%s  %-14s short=%2d long=%d  %s%s" % (stamp, marks[-14:], shorts, longs, "; ".join(n for n in notes if n), e_txt))
             else:
-                print("%s  (nothing: hands off, or the board is off)" % stamp)
-            marks, shorts, longs, notes = "", 0, 0, []
+                print("%s  (nothing on O)%s" % (stamp, e_txt))
+            marks, shorts, longs, notes, e_marks = "", 0, 0, [], ""
             last_print = now
 
 

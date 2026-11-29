@@ -52,6 +52,15 @@ config XBIKE_PULSE_PROBE
 	  through input / driven high / driven low, logging "pulse:" and "probe:" lines. Set only by
 	  bench.conf. CMakeLists.txt stops the configuration if it is y without XBIKE_DEBUG_BUILD.
 
+config XBIKE_PULSE_PROBE_LISTEN
+	bool "Bench: pulse probe only listens on D6 and D7 (the stock console drives the board)"
+	depends on XBIKE_PULSE_PROBE
+	default n
+	help
+	  y: E (D7) is never driven; both D6 and D7 are plain inputs without pulls and every edge on
+	  either is logged with its pin. For tapping the stock console and the pulse board while the
+	  console powers and drives the board; the device then only shares ground with them.
+
 config XBIKE_USB_BOOTLOADER_TOUCH
 	bool "Bench: restart into the UF2 bootloader on the 1200 baud touch (never in a release image)"
 	depends on XBIKE_DEBUG_BUILD && USB_DEVICE_STACK_NEXT

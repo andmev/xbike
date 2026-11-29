@@ -278,3 +278,21 @@ pulse probe (`firmware/app/src/adapters/pulse_probe.cpp`), live view `tools/hil/
   0.06 ms) nor the pulse widths show a rhythm near the Watch's 69–71 bpm in about 90 s of holding. Open: whether
   the console drives `E` with a pattern (a request/response protocol) or the board needs something else before it
   reports beats. Next step: observe the console and the pulse board together.
+
+### Pulse board driven by the stock console (2026-11-29, later the same evening)
+
+The pulse board was connected back to the console's main board (console on 2×AAA, woken with MODE) while the
+device only listened on `O` and `E` (probe listen mode, radio silent).
+
+- **What the console does on `E`:** at wake it sends about 30 bursts, one per second, of 12 pulses at 50 Hz
+  (10 ms high, 10 ms low, 230 ms per burst); after that it holds `E` high. So `E` is an enable, as found on the
+  bench; the bursts look like a start-up pattern, not a data protocol.
+- **What the board sends on `O`:** the same short low pulses, but on the console's ≈3 V supply their spacing varies
+  between about 100 and 111 ms (median 104.9 ms) instead of the fixed 100.1 ms seen on the device's 3.3 V.
+- **Heart rhythm:** looking for a rhythm in that varying spacing over three holds (32 s and 58 s analysed; Watch
+  67–69 and 72–74 bpm, the second with moist palms) gives strongest components at about 140–160 bpm, with weaker
+  ones near 55–85 bpm. **The strongest component matches the 158–160 bpm the stock console showed at rest**, so the
+  console itself was most likely reading noise. No reliable heart rate can be read from the grips with what is known
+  now.
+- Decision pending with the owner: park the grip heart rate (the Watch records heart rate in Health anyway) or
+  continue the research with longer recordings against the Watch's own heart-rate samples.

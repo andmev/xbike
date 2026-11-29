@@ -48,13 +48,17 @@ const gpio_dt_spec kEn = GPIO_DT_SPEC_GET(DT_NODELABEL(xbike_pulse_probe), en_gp
 struct Edge {
 	std::int64_t ticks;
 	std::uint8_t level;
+	std::uint8_t pin;  // 0 = O (D6), 1 = E (D7)
 };
+
+constexpr bool kListen = IS_ENABLED(CONFIG_XBIKE_PULSE_PROBE_LISTEN);
 
 Edge g_ring[kRing];
 volatile std::uint32_t g_head;  // written by the ISR only
 volatile std::uint32_t g_tail;  // written by the work item only
 volatile std::uint32_t g_overflow;
 gpio_callback g_cb;
+gpio_callback g_cb_en;
 
 k_work_delayable g_work;
 PhaseAccumulator g_acc;
@@ -67,7 +71,7 @@ const char *phase_name(int phase)
 	// Measured 2026-11-29: the board only produces output while E is HIGH (E is an active-high enable), so
 	// every phase now drives E HIGH; phases only split the summaries into 60 s blocks.
 	(void)phase;
-	return "E: driven HIGH";
+	return kListen ? "listen: E and O are inputs" : "E: driven HIGH";
 }
 
 std::uint32_t ticks_to_ms(std::int64_t ticks)
@@ -75,18 +79,28 @@ std::uint32_t ticks_to_ms(std::int64_t ticks)
 	return static_cast<std::uint32_t>(k_ticks_to_ms_floor64(static_cast<std::uint64_t>(ticks)));
 }
 
-void edge_isr(const device *, gpio_callback *, std::uint32_t)
+void record(const gpio_dt_spec &spec, std::uint8_t pin)
 {
 	const std::int64_t now = k_uptime_ticks();
-	const std::uint8_t level = gpio_pin_get_raw(kOut.port, kOut.pin) > 0 ? 1 : 0;
+	const std::uint8_t level = gpio_pin_get_raw(spec.port, spec.pin) > 0 ? 1 : 0;
 	const std::uint32_t head = g_head;
 	if (head - g_tail >= kRing) {
 		g_overflow = g_overflow + 1;
 		return;
 	}
-	g_ring[head % kRing] = {now, level};
+	g_ring[head % kRing] = {now, level, pin};
 	__asm volatile("" ::: "memory");
 	g_head = head + 1;
+}
+
+void edge_isr(const device *, gpio_callback *, std::uint32_t)
+{
+	record(kOut, 0);
+}
+
+void edge_isr_en(const device *, gpio_callback *, std::uint32_t)
+{
+	record(kEn, 1);
 }
 
 void e_input()
@@ -114,6 +128,15 @@ void drain()
 		const Edge e = g_ring[tail % kRing];
 		tail++;
 		const std::uint32_t t = ticks_to_ms(e.ticks);
+		if (e.pin == 1) {
+			if (lines < kMaxPulseLinesPerSecond) {
+				lines++;
+				LOG_INF("epin: t=%u level=%u ticks=%u", t, e.level, static_cast<std::uint32_t>(e.ticks));
+			} else {
+				g_unlogged++;
+			}
+			continue;
+		}
 		const std::int64_t dt = g_acc.on_edge(t, e.level != 0);
 		if (lines < kMaxPulseLinesPerSecond) {
 			lines++;
@@ -155,8 +178,10 @@ void work_fn(k_work *)
 	}
 	if (g_tick == 0) {
 		LOG_INF("probe: phase=%d \"%s\" start t=%u", g_phase, phase_name(g_phase), now_ms);
-		e_input();  // every phase starts as an input: never HIGH <-> LOW directly
-	} else if (g_tick == 1) {
+		if (!kListen) {
+			e_input();  // every phase starts as an input: never HIGH <-> LOW directly
+		}
+	} else if (g_tick == 1 && !kListen) {
 		e_drive(true);
 	}
 	LOG_INF("probe: phase=%d t=%u E=%d O=%d", g_phase, now_ms, gpio_pin_get_raw(kEn.port, kEn.pin),
@@ -178,9 +203,15 @@ int pulse_probe_init()
 	gpio_init_callback(&g_cb, edge_isr, BIT(kOut.pin));
 	gpio_add_callback(kOut.port, &g_cb);
 	gpio_pin_interrupt_configure_dt(&kOut, GPIO_INT_EDGE_BOTH);
+	if (kListen) {
+		gpio_init_callback(&g_cb_en, edge_isr_en, BIT(kEn.pin));
+		gpio_add_callback(kEn.port, &g_cb_en);
+		gpio_pin_interrupt_configure_dt(&kEn, GPIO_INT_EDGE_BOTH);
+	}
 	k_work_init_delayable(&g_work, work_fn);
 	k_work_schedule(&g_work, K_SECONDS(1));
-	LOG_INF("probe: started, O=D6 (P1.11) E=D7 (P1.12), phases of %u s", kPhaseSeconds);
+	LOG_INF("probe: started, O=D6 (P1.11) E=D7 (P1.12), phases of %u s, %s", kPhaseSeconds,
+		kListen ? "LISTEN only (E not driven)" : "E driven HIGH");
 	return 0;
 }
 
