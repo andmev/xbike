@@ -1,4 +1,8 @@
-# FW2 status (board adapters, "BLE only" product) — resume from here after an interruption
+# FW2 status (board adapters, "BLE only" product) — closed 2026-11-29
+
+> FW2 is finished as far as it can be without a battery and the bike. The project was replanned the same day around
+> a display and buttons on the device: continue from `tasks/todo.md`, stage FW3. Open bench checks from this file
+> are carried into FW3.9, FW4 and FW5 there. This file stays as the record of how FW2 was integrated.
 
 Integration branch: `claude/plan-knob` (pushed to `develop`). The public repo has a clean history: bring subagent work
 over as a patch (`git diff <base>..<branch> | git apply --3way --index`), never with `git merge`. The board is NOT connected yet; everything below

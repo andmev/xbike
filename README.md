@@ -5,14 +5,16 @@
 A coin-sized board (Seeed XIAO nRF52840, about 10 EUR) taps the reed switch of an
 [inSPORTline Xbike Max](https://www.insportline.eu/) with a Y adapter. The bike's own console keeps working.
 To an Apple Watch the board looks like a standard Bluetooth cycling sensor, so the Watch records cadence and
-power in every Indoor Cycle workout. No iPhone app, no cloud, no account.
+power in every Indoor Cycle workout. The bike cannot measure its resistance level, so you tell the device the
+level with **two buttons** and a small **display** on the device, next to the resistance knob. No iPhone app,
+no cloud, no account, no hub.
 
 [![firmware](https://github.com/andmev/xbike/actions/workflows/firmware.yml/badge.svg)](https://github.com/andmev/xbike/actions/workflows/firmware.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> **Status: work in progress.** The firmware runs on the board and an Apple Watch shows cadence from it on the
-> bench (simulated pedalling). It has not been tested on the bike yet, and there is no release yet.
-> See [the roadmap](#roadmap).
+> **Status: work in progress.** The firmware runs on the board, and an Apple Watch shows cadence from the bench
+> build (simulated pedalling). The display and buttons are the next stage. Nothing has been tested on the bike
+> yet, and there is no release yet. See [the roadmap](#roadmap).
 
 ## How it works
 
@@ -21,17 +23,18 @@ power in every Indoor Cycle workout. No iPhone app, no cloud, no account.
                  ├── Y adapter ── reed switch at the flywheel
  XIAO nRF52840 ◄─┘
    │  Bluetooth LE: Cycling Speed & Cadence + Cycling Power
+   │   ▲  ▲
+   │   │  └── two buttons "+" / "−" (resistance level 1–16)
+   │   └───── 0.96" OLED display (level, cadence, power, battery)
    ▼
  Apple Watch ──► Apple Health / Fitness+
-
- Apple Home / Siri ("set Bike to 12") ──Matter over Thread──► XIAO   (resistance level 1–16)
 ```
 
 - **Cadence** comes straight from the reed switch.
 - **Power** is computed from cadence and the resistance level, using a brake model measured on the real bike
-  with coast-down runs ([findings](docs/findings.md)). The bike has no level sensor, so you tell the bridge
-  the level in Apple Home, where it appears as a dial from 1 to 16. The firmware cross-checks it against how
-  fast the flywheel coasts down ([accuracy](docs/coast-accuracy.md)).
+  with coast-down runs ([findings](docs/findings.md)). The bike has no level sensor, so you turn the knob and
+  press "+" or "−" on the device to match; the display always shows the level in use. The firmware
+  cross-checks it against how fast the flywheel coasts down ([accuracy](docs/coast-accuracy.md)).
 - **Battery:** a 1500 mAh LiPo; the design target is at least a month per charge.
 
 ## What is in this repository
@@ -41,11 +44,11 @@ power in every Indoor Cycle workout. No iPhone app, no cloud, no account.
 | [`firmware/`](firmware/) | The firmware: hardware-free C++17 core with host tests, and the Zephyr application ([README](firmware/README.md)) |
 | [`docs/firmware-architecture.md`](docs/firmware-architecture.md) | Architecture, key decisions, 70+ catalogued corner cases, test strategy |
 | [`docs/build-guide.md`](docs/build-guide.md) | Step-by-step hardware build for beginners, with a [wiring diagram](docs/wiring.svg) |
-| [`docs/findings.md`](docs/findings.md) | What was measured on the bike: Bluetooth behavior, brake model, power table, Apple Home experiment |
+| [`docs/findings.md`](docs/findings.md) | What was measured on the bike: Bluetooth behavior, brake model, power table, the Apple Home experiment and the design decision |
 | [`tools/fw/`](tools/fw/) | Firmware tooling: UF2 safety checker, power-table and golden-data generators |
 | [`tools/hil/`](tools/hil/) | Hardware-in-the-loop bench (second board as a pulse generator) |
 | [`tools/mac/`](tools/mac/) | macOS Bluetooth tools and the measurement scripts used for the findings |
-| [`tools/x1-home/`](tools/x1-home/) | Virtual Matter device used to test how Apple Home presents the level |
+| [`tools/x1-home/`](tools/x1-home/) | Virtual Matter device from the Apple Home experiment (optional track) |
 | [`tasks/`](tasks/) | The plan and the task list with acceptance criteria |
 | [`reports/`](reports/), [`research_notes/`](research_notes/) | Background research with sources |
 
@@ -65,7 +68,9 @@ On Linux, use Docker with the same image; the CI workflow shows the exact comman
 ## Hardware
 
 - Seeed XIAO nRF52840 (the plain or the Sense variant)
-- Single-cell LiPo with a protection circuit (1500 mAh used here)
+- 0.96" SSD1306 OLED display, 128×64, I2C (4 pins: GND, VCC, SCL, SDA)
+- Two 12×12 mm tactile buttons
+- Single-cell LiPo with a protection circuit (1500 mAh used here), soldered last
 - 1 kΩ resistor, two male-to-female jumper wires for the Y adapter, wire, heat-shrink
 
 Follow [`docs/build-guide.md`](docs/build-guide.md). **Read the battery safety rules first**: a reversed LiPo
@@ -77,10 +82,11 @@ destroys the board instantly, and a shorted one is a fire hazard.
 |---|---|---|
 | FW0 | Toolchain in a container, test harness, CI, bootloader protection, golden data, Apple Home experiment | done |
 | FW1 | Core logic, test-first: debounce, crank counters, cadence, Bluetooth codecs, power model, battery, level trust, coast-down check, app core | done |
-| FW2 | Board adapters and the "Bluetooth only" product (cadence on the Watch) | in progress |
-| FW3 | Matter over Thread: level from Apple Home and Siri | planned |
-| FW4 | Power on the Watch, automatic level correction | planned |
-| FW5 | Soak tests, battery log, first release | planned |
+| FW2 | Board adapters and the Bluetooth product; cadence on an Apple Watch from the bench build | done |
+| FW3 | Display and two buttons, tested on the desk from USB (level from buttons, screens, power on the Watch) | next |
+| FW4 | On the bike: Y adapter, real reed switch, comparison with the console, real rides, enclosure | planned |
+| FW5 | Battery soldered last, sleep current, first release | planned |
+| Optional | The level also settable from Apple Home and Siri (Matter over Thread) | parked; not on the way to the first release |
 
 Task details: [`tasks/todo.md`](tasks/todo.md).
 
