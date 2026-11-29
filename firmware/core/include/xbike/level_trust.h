@@ -1,6 +1,7 @@
 #pragma once
 // Level trust (docs/firmware-architecture.md 5.3): how much the firmware trusts the resistance
-// level the rider set in Home. Watts are only sent while the level is trusted.
+// level the rider set with the buttons (or, on the optional track, in Home). Watts are only sent
+// while the level is trusted.
 // Standalone: only ticks.h is shared with other modules; the integration layer adapts inputs.
 #include <cstdint>
 
@@ -10,14 +11,15 @@ namespace xbike {
 
 enum class TrustState : std::uint8_t {
   NO_LEVEL,  // no level ever set (or reset): no watts
-  ASSUMED,   // level set in Home (or restored from flash): watts allowed
+  ASSUMED,   // level set by the rider (or restored from flash): watts allowed
   VERIFIED,  // recent coasts agree with the level: watts allowed
-  CONFLICT,  // coasts / plausibility contradict the level: no watts until the level is set again
+  CONFLICT,  // coasts / plausibility contradict the level: no watts until the rider sets or confirms it
 };
 
 enum class LevelSource : std::uint8_t {
-  Home,    // the rider wrote the level
-  Device,  // our own write-back echoing from Home: never a rider decision
+  Rider = 0,     // a rider decision: a button step or confirmation, or a level written in Home
+  Device = 1,    // our own write-back echoing from Home: never a rider decision
+  Home = Rider,  // the optional Home track's name for the same rider decision
 };
 
 // Coast verdict as level_trust sees it; app_core maps coast.h CoastResult onto it.
@@ -34,7 +36,7 @@ struct LevelTrustConfig {
   std::uint8_t disagreements_to_conflict = 2;  // consecutive disagreements: -> CONFLICT
   std::uint8_t heavy_min_level = 12;           // level >= this counts as "heavy"
   std::uint8_t light_max_level = 8;            // level <= this counts as "clearly light"
-  std::uint16_t plausibility_watts = 350;      // power strictly above this is implausible
+  std::uint16_t plausibility_watts = 500;      // power strictly above this is implausible (plan 9)
   std::uint32_t plausibility_seconds = 30;     // ... when sustained for longer than this
   std::uint32_t max_sample_gap_seconds = 5;    // a longer gap between samples restarts the timer
   bool shadow_mode = true;                     // coast disagreements are counted, not acted on

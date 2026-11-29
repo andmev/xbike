@@ -18,7 +18,7 @@ LevelTrust make(bool shadow = false) {
 
 LevelTrust with_level(std::uint8_t level, bool shadow = false) {
   LevelTrust t = make(shadow);
-  t.on_level_set(level, LevelSource::Home, 0);
+  t.on_level_set(level, LevelSource::Rider, 0);
   return t;
 }
 
@@ -32,7 +32,7 @@ TEST_CASE("level_trust: defaults") {
   CHECK(c.disagreements_to_conflict == 2);
   CHECK(c.heavy_min_level == 12);
   CHECK(c.light_max_level == 8);
-  CHECK(c.plausibility_watts == 350);
+  CHECK(c.plausibility_watts == 500);  // tasks/plan.md section 9 (was 350)
   CHECK(c.plausibility_seconds == 30);
   CHECK(c.max_sample_gap_seconds == 5);
   CHECK(c.shadow_mode);
@@ -68,36 +68,44 @@ TEST_CASE("level_trust: boot") {
 
 TEST_CASE("level_trust: Home level set") {
   auto t = make();
-  auto ch = t.on_level_set(7, LevelSource::Home, 5);
+  auto ch = t.on_level_set(7, LevelSource::Rider, 5);
   CHECK(t.state() == TrustState::ASSUMED);
   CHECK(t.level() == 7);
   CHECK(t.watts_allowed());
   CHECK(ch.state_changed);
   CHECK(ch.level_changed);
   // same level again: nothing changes
-  ch = t.on_level_set(7, LevelSource::Home, 6);
+  ch = t.on_level_set(7, LevelSource::Rider, 6);
   CHECK_FALSE(ch.state_changed);
   CHECK_FALSE(ch.level_changed);
   // boundary levels
-  ch = t.on_level_set(1, LevelSource::Home, 7);
+  ch = t.on_level_set(1, LevelSource::Rider, 7);
   CHECK(t.level() == 1);
   CHECK(ch.level_changed);
-  t.on_level_set(16, LevelSource::Home, 8);
+  t.on_level_set(16, LevelSource::Rider, 8);
   CHECK(t.level() == 16);
 }
 
 TEST_CASE("level_trust: invalid levels are ignored") {
   auto t = with_level(5);
   for (std::uint8_t bad : {std::uint8_t{0}, std::uint8_t{17}, std::uint8_t{255}}) {
-    auto ch = t.on_level_set(bad, LevelSource::Home, 1);
+    auto ch = t.on_level_set(bad, LevelSource::Rider, 1);
     CHECK_FALSE(ch.state_changed);
     CHECK_FALSE(ch.level_changed);
     CHECK(t.level() == 5);
     CHECK(t.state() == TrustState::ASSUMED);
   }
   auto n = make();
-  n.on_level_set(0, LevelSource::Home, 1);
+  n.on_level_set(0, LevelSource::Rider, 1);
   CHECK(n.state() == TrustState::NO_LEVEL);
+}
+
+TEST_CASE("level_trust: the optional Home path is a rider source under its old name") {
+  // Buttons and (optional track) Home writes are both rider decisions: one value, two names.
+  CHECK(LevelSource::Home == LevelSource::Rider);
+  auto t = make();
+  CHECK(t.on_level_set(9, LevelSource::Home, 0).level_changed);
+  CHECK(t.state() == TrustState::ASSUMED);
 }
 
 TEST_CASE("level_trust: Device source never loops") {
@@ -153,7 +161,7 @@ TEST_CASE("level_trust: configurable thresholds") {
   c.disagreements_to_conflict = 3;
   c.shadow_mode = false;
   LevelTrust t(c);
-  t.on_level_set(8, LevelSource::Home, 0);
+  t.on_level_set(8, LevelSource::Rider, 0);
   est(t, 9);
   est(t, 7);
   CHECK(t.state() == TrustState::ASSUMED);
@@ -302,7 +310,7 @@ TEST_CASE("level_trust: only Home level set leaves CONFLICT") {
   est(t, 1);
   est(t, 1);
   REQUIRE(t.state() == TrustState::CONFLICT);
-  auto ch = t.on_level_set(8, LevelSource::Home, 0);  // same level, still a rider decision
+  auto ch = t.on_level_set(8, LevelSource::Rider, 0);  // same level, still a rider decision
   CHECK(t.state() == TrustState::ASSUMED);
   CHECK(t.watts_allowed());
   CHECK(ch.state_changed);
@@ -317,7 +325,7 @@ TEST_CASE("level_trust: mid-ride level change from VERIFIED") {
   est(t, 8);
   est(t, 8);
   REQUIRE(t.state() == TrustState::VERIFIED);
-  auto ch = t.on_level_set(14, LevelSource::Home, 100 * kSec);
+  auto ch = t.on_level_set(14, LevelSource::Rider, 100 * kSec);
   CHECK(t.level() == 14);
   CHECK(t.state() == TrustState::ASSUMED);
   CHECK(ch.state_changed);
@@ -328,7 +336,7 @@ TEST_CASE("level_trust: mid-ride level change from VERIFIED") {
   CHECK(t.state() == TrustState::ASSUMED);
   // a Home change also clears a half-built disagreement streak
   est(t, 1);
-  t.on_level_set(3, LevelSource::Home, 101 * kSec);
+  t.on_level_set(3, LevelSource::Rider, 101 * kSec);
   est(t, 9);
   CHECK(t.state() == TrustState::ASSUMED);
 }
@@ -354,7 +362,7 @@ TEST_CASE("level_trust: shadow mode counts coast conflicts without acting") {
   est(t, 1);
   CHECK(t.shadow_conflicts() == 2);
   // Home change clears it
-  t.on_level_set(8, LevelSource::Home, 0);
+  t.on_level_set(8, LevelSource::Rider, 0);
   CHECK_FALSE(t.would_conflict());
 }
 
@@ -372,12 +380,12 @@ TEST_CASE("level_trust: shadow mode still verifies on agreement") {
 
 TEST_CASE("level_trust: plausibility cap at the duration boundary") {
   auto t = with_level(10);
-  auto ch = t.on_power_sample(351, 1000);
+  auto ch = t.on_power_sample(501, 1000);
   CHECK_FALSE(ch.state_changed);
   // 5 s steps (gap exactly 5 s is not a gap)
-  for (std::uint64_t i = 1; i <= 6; ++i) ch = t.on_power_sample(351, 1000 + i * 5 * kSec);
+  for (std::uint64_t i = 1; i <= 6; ++i) ch = t.on_power_sample(501, 1000 + i * 5 * kSec);
   CHECK(t.state() == TrustState::ASSUMED);  // exactly 30 s: not longer than 30 s
-  ch = t.on_power_sample(351, 1000 + 30 * kSec + 1);
+  ch = t.on_power_sample(501, 1000 + 30 * kSec + 1);
   CHECK(ch.state_changed);
   CHECK_FALSE(ch.level_changed);
   CHECK(t.state() == TrustState::CONFLICT);
@@ -388,37 +396,37 @@ TEST_CASE("level_trust: plausibility cap at the duration boundary") {
 
 TEST_CASE("level_trust: plausibility with 1 Hz samples") {
   auto t = with_level(10);
-  for (std::uint64_t s = 0; s <= 30; ++s) t.on_power_sample(500, s * kSec);
+  for (std::uint64_t s = 0; s <= 30; ++s) t.on_power_sample(600, s * kSec);
   CHECK(t.state() == TrustState::ASSUMED);
-  t.on_power_sample(500, 31 * kSec);
+  t.on_power_sample(600, 31 * kSec);
   CHECK(t.state() == TrustState::CONFLICT);
 }
 
 TEST_CASE("level_trust: power exactly at the threshold is plausible") {
   auto t = with_level(10);
-  for (std::uint64_t s = 0; s <= 100; ++s) t.on_power_sample(350, s * kSec);
+  for (std::uint64_t s = 0; s <= 100; ++s) t.on_power_sample(500, s * kSec);
   CHECK(t.state() == TrustState::ASSUMED);
 }
 
 TEST_CASE("level_trust: a dip resets the plausibility timer") {
   auto t = with_level(10);
-  for (std::uint64_t s = 0; s <= 20; ++s) t.on_power_sample(400, s * kSec);
-  t.on_power_sample(350, 21 * kSec);  // dip
-  for (std::uint64_t s = 22; s <= 51; ++s) t.on_power_sample(400, s * kSec);
+  for (std::uint64_t s = 0; s <= 20; ++s) t.on_power_sample(600, s * kSec);
+  t.on_power_sample(500, 21 * kSec);  // dip
+  for (std::uint64_t s = 22; s <= 51; ++s) t.on_power_sample(600, s * kSec);
   CHECK(t.state() == TrustState::ASSUMED);  // 22..51 = 29 s
-  t.on_power_sample(400, 52 * kSec);        // 30 s exactly
+  t.on_power_sample(600, 52 * kSec);        // 30 s exactly
   CHECK(t.state() == TrustState::ASSUMED);
-  t.on_power_sample(400, 53 * kSec);
+  t.on_power_sample(600, 53 * kSec);
   CHECK(t.state() == TrustState::CONFLICT);
 }
 
 TEST_CASE("level_trust: a sample gap longer than 5 s resets the timer") {
   auto t = with_level(10);
-  for (std::uint64_t s = 0; s <= 20; ++s) t.on_power_sample(400, s * kSec);
-  t.on_power_sample(400, 25 * kSec + 1);  // gap just over 5 s: timer restarts here
-  for (std::uint64_t s = 26; s <= 55; ++s) t.on_power_sample(400, s * kSec + 1);
+  for (std::uint64_t s = 0; s <= 20; ++s) t.on_power_sample(600, s * kSec);
+  t.on_power_sample(600, 25 * kSec + 1);  // gap just over 5 s: timer restarts here
+  for (std::uint64_t s = 26; s <= 55; ++s) t.on_power_sample(600, s * kSec + 1);
   CHECK(t.state() == TrustState::ASSUMED);  // 25 s + 1 tick .. 55 s + 1 tick = 30 s exactly
-  t.on_power_sample(400, 56 * kSec + 1);
+  t.on_power_sample(600, 56 * kSec + 1);
   CHECK(t.state() == TrustState::CONFLICT);
 }
 
@@ -434,7 +442,7 @@ TEST_CASE("level_trust: power is ignored without a trusted level and after confl
   CHECK_FALSE(ch.state_changed);
   CHECK(t.conflicts_entered() == 1);
   // Home level set clears the timer: needs more than 30 s again
-  t.on_level_set(10, LevelSource::Home, 33 * kSec);
+  t.on_level_set(10, LevelSource::Rider, 33 * kSec);
   for (std::uint64_t s = 34; s <= 64; ++s) t.on_power_sample(900, s * kSec);
   CHECK(t.state() == TrustState::ASSUMED);  // 34..64 = 30 s exactly
   t.on_power_sample(900, 65 * kSec);
@@ -457,7 +465,7 @@ TEST_CASE("level_trust: plausibility is configurable and time going backwards is
   c.plausibility_seconds = 2;
   c.max_sample_gap_seconds = 1;
   LevelTrust t(c);
-  t.on_level_set(5, LevelSource::Home, 0);
+  t.on_level_set(5, LevelSource::Rider, 0);
   t.on_power_sample(101, 10 * kSec);
   t.on_power_sample(101, 11 * kSec);
   t.on_power_sample(101, 12 * kSec);
@@ -465,7 +473,7 @@ TEST_CASE("level_trust: plausibility is configurable and time going backwards is
   t.on_power_sample(101, 13 * kSec);
   CHECK(t.state() == TrustState::CONFLICT);
   LevelTrust u(c);
-  u.on_level_set(5, LevelSource::Home, 0);
+  u.on_level_set(5, LevelSource::Rider, 0);
   u.on_power_sample(101, 10 * kSec);
   u.on_power_sample(101, 5 * kSec);  // backwards: elapsed is 0, no crash, no conflict
   CHECK(u.state() == TrustState::ASSUMED);
@@ -475,14 +483,14 @@ TEST_CASE("level_trust: counters accumulate across level changes") {
   auto t = with_level(8);
   est(t, 8);
   est(t, 1);
-  t.on_level_set(9, LevelSource::Home, 0);
+  t.on_level_set(9, LevelSource::Rider, 0);
   est(t, 9);
   CHECK(t.agreements() == 2);
   CHECK(t.disagreements() == 1);
   est(t, 1);
   est(t, 1);
   CHECK(t.conflicts_entered() == 1);
-  t.on_level_set(9, LevelSource::Home, 0);
+  t.on_level_set(9, LevelSource::Rider, 0);
   for (std::uint64_t s = 0; s <= 31; ++s) t.on_power_sample(999, s * kSec);
   CHECK(t.conflicts_entered() == 2);
   CHECK(t.last_conflict_reason() == ConflictReason::Plausibility);
@@ -492,16 +500,16 @@ TEST_CASE("level_trust: 64-bit times near 2^40") {
   const std::uint64_t k40 = std::uint64_t{1} << 40;
   const std::uint64_t base = k40 - 10 * kSec;  // the run crosses 2^40
   auto t = with_level(10);
-  for (std::uint64_t s = 0; s <= 30; ++s) t.on_power_sample(400, base + s * kSec);
+  for (std::uint64_t s = 0; s <= 30; ++s) t.on_power_sample(600, base + s * kSec);
   CHECK(t.state() == TrustState::ASSUMED);
-  t.on_power_sample(400, base + 30 * kSec + 1);
+  t.on_power_sample(600, base + 30 * kSec + 1);
   CHECK(t.state() == TrustState::CONFLICT);
   // a gap across the boundary restarts the timer; then 30 s exactly is still fine
   auto u = with_level(10);
-  u.on_power_sample(400, k40 - 1);
+  u.on_power_sample(600, k40 - 1);
   const std::uint64_t restart = k40 + 6 * kSec;
-  for (std::uint64_t s = 0; s <= 30; ++s) u.on_power_sample(400, restart + s * kSec);
+  for (std::uint64_t s = 0; s <= 30; ++s) u.on_power_sample(600, restart + s * kSec);
   CHECK(u.state() == TrustState::ASSUMED);
-  u.on_power_sample(400, restart + 31 * kSec);
+  u.on_power_sample(600, restart + 31 * kSec);
   CHECK(u.state() == TrustState::CONFLICT);
 }

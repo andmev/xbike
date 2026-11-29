@@ -800,7 +800,7 @@ TEST_CASE("app_core: implausible watts for long -> CONFLICT, CPS stops, cadence 
   start_ride(s);
   const float watts = power_watts_f(16, 140.0F);
   MESSAGE("level 16 at the 130 rpm clamp: " << watts << " W");
-  REQUIRE(watts > 350.0F);
+  REQUIRE(watts > 500.0F);  // above the plausibility cap (plan 9)
   s.pedal(140, 45);
   CHECK(s.core.trust().state() == TrustState::CONFLICT);
   CHECK(s.journal_count(JournalType::PowerClampHigh) == 1);

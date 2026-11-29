@@ -39,7 +39,7 @@ TrustChange LevelTrust::on_boot(std::uint8_t restored_level) {
 TrustChange LevelTrust::on_level_set(std::uint8_t level, LevelSource source, std::uint64_t /*ticks*/) {
   // Our own write-back echoing from Home is not a rider decision (no feedback loop).
   // EXTENSION POINT (auto-correction, later task): handle Device-sourced corrections here.
-  if (source != LevelSource::Home || !valid_level(level)) return {};
+  if (source != LevelSource::Rider || !valid_level(level)) return {};
   const TrustChange change{state_ != TrustState::ASSUMED, level_ != level};
   level_ = level;
   state_ = TrustState::ASSUMED;
@@ -66,7 +66,7 @@ LevelTrust::Verdict LevelTrust::judge(TrustCoastKind kind, std::uint8_t estimate
 }
 
 TrustChange LevelTrust::on_coast_result(TrustCoastKind kind, std::uint8_t estimated_level, std::uint64_t /*ticks*/) {
-  if (!watts_allowed()) return {};  // no level, or already in CONFLICT (only a Home level set leaves it)
+  if (!watts_allowed()) return {};  // no level, or already in CONFLICT (only a rider level set leaves it)
   const Verdict verdict = judge(kind, estimated_level);
   if (verdict == Verdict::Neutral) return {};  // neutral results leave both streaks untouched
 
