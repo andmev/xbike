@@ -36,3 +36,11 @@ TEST_CASE("elapsed_ticks") {
   CHECK(elapsed_ticks(UINT64_MAX, 0) == UINT64_MAX);
   CHECK(elapsed_ticks(0, UINT64_MAX) == 0);
 }
+
+TEST_CASE("add_sat: adds, and saturates at UINT64_MAX instead of wrapping") {
+  CHECK(add_sat(2, 3) == 5);
+  CHECK(add_sat(UINT64_MAX - 3, 3) == UINT64_MAX);
+  CHECK(add_sat(UINT64_MAX - 3, 4) == UINT64_MAX);
+  CHECK(add_sat(UINT64_MAX, UINT64_MAX) == UINT64_MAX);
+  CHECK(add_sat(0, UINT64_MAX) == UINT64_MAX);
+}
