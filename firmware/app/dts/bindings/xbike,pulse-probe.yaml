@@ -1,0 +1,14 @@
+# Xbike pulse probe (bench only, src/adapters/pulse_probe.cpp): the hand-grip heart-rate board.
+description: Xbike grip pulse board probe lines
+
+compatible: "xbike,pulse-probe"
+
+properties:
+  out-gpios:
+    type: phandle-array
+    required: true
+    description: The board's O output (one pulse per heartbeat). Read as an input.
+  en-gpios:
+    type: phandle-array
+    required: true
+    description: The board's E line (probably an enable input). Input or driven by the probe.

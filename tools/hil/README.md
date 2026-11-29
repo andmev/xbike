@@ -137,6 +137,37 @@ Further checks, one at a time:
 - **Diagnostics:** read the Diagnostics service with LightBlue as described in `docs/diagnostics.md`; the Status
   value starts with `01` and its "notifications sent" counter grows while a listener is subscribed.
 
+## Pulse board probe
+
+A diagnostic in the `ble_only-bench` image only (`CONFIG_XBIKE_PULSE_PROBE`, never in a release image). It
+finds out what the bike's hand-grip heart-rate board (marked SH601-M1, header `+ E O -`) does. Not a test: it
+only logs.
+
+Wiring (the board ran from about 3 V): `+` to XIAO 3V3, `-` to GND, `O` (output) to D6 (P1.11), `E` to D7 (P1.12).
+
+Phases, 40 s each, repeating forever (a log line at each start):
+
+1. `E: input, no pull`: E is not driven. The probe reads and logs the level E settles at by itself.
+2. `E: driven HIGH`: E is an input for 1 s, then driven high.
+3. `E: driven LOW`: E goes back through input (never straight from high to low), then is driven low after 1 s.
+
+D6 is an input with no pull and an interrupt on both edges in every phase. Read the log on the USB serial port
+(`ble_only-bench` has the debug console on it):
+
+- `probe: phase=<n> "<name>" start t=<ms>`: a phase begins.
+- `probe: phase=<n> t=<ms> E=<0|1> O=<0|1>`: once a second, the levels of E and O.
+- `pulse: t=<ms> level=<0|1> dt_prev_same_edge=<ms|na>`: one line per edge on O (at most 32 lines a second;
+  the rest are counted as `unlogged`).
+- `probe: phase=<n> summary ...`, then four `probe:   <name>(n/min/med/max)=...` lines: edge counts, widths of
+  the high and low levels, the intervals between rising and between falling edges, and `bpm_if_rise` /
+  `bpm_if_fall`, the heart rate the median interval would give if that edge were the beat (0 = fewer than two
+  edges). `overflow` counts edges lost because the 256-entry ring buffer was full.
+
+How to read it: the phase in which pulses appear on O is the one where E enables the board (E driven high or
+low, or E left alone). If E alone reads a steady level in phase 1, that is its idle level. The `bpm_if_*` value
+that matches your real pulse (hold the grips, compare with a watch) tells the edge to use; the widths tell the
+polarity and the pulse length.
+
 ## Status of this bench
 
 Written and unit-tested without boards: the generator builds to a checked UF2, the parser/schedule and the
