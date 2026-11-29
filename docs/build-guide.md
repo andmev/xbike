@@ -51,6 +51,10 @@ This decides whether the 1 MΩ resistor is needed.
 4. Put the probes on the **two pins of the half that goes to the console**. Write down the number (for example "3.01 V").
    - If the number is negative, swap the probes. The pin where the **black probe** sits when the number is
      positive is **GROUND (GND)**. Mark it with a marker. The other pin is **SIGNAL**.
+   - **If the meter shows no minus sign either way** (some auto-ranging meters hide it), find ground another way:
+     take the batteries out of the console, switch the meter to continuity (🔊) and touch one probe to the **"−"
+     contact of the battery compartment** (the spring) and the other to each plug pin in turn. The pin that beeps
+     is **GND**.
 5. Leave the console for **5 minutes** (it goes to sleep) and measure again.
 6. Photograph the plug with the marking and record both numbers.
 
