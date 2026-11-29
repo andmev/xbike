@@ -22,3 +22,19 @@
 		};
 	};
 };
+
+/* --- reed adapter begin --- */
+/* Reed switch on D0 = P0.02 (docs/build-guide.md). Active low: the reed pulls the line to GND. */
+/ {
+	xbike_reed: xbike-reed {
+		compatible = "xbike,reed";
+		gpios = <&gpio0 2 GPIO_ACTIVE_LOW>;
+	};
+};
+
+/* P0.02 uses the SENSE/PORT-event path for edges, not a GPIOTE IN channel (about 2.4 uA instead
+ * of 17 uA idle). Bit 2 = pin 2 of port 0. */
+&gpio0 {
+	sense-edge-mask = <0x00000004>;
+};
+/* --- reed adapter end --- */

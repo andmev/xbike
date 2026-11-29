@@ -23,6 +23,8 @@ config XBIKE_REED_PULLUP
 	help
 	  y: the reed switch shorts the input to GND and the nRF52840 internal pull-up (about 13 kOhm)
 	  holds it high. n: the bike's own circuit drives the line (variant A). Read by the reed adapter.
+	  Cost: while the magnet rests on the reed (line held low) the internal pull-up draws about 230 uA.
+	  For battery use prefer n with the external 1 MOhm resistor from the build guide (about 3 uA).
 
 config XBIKE_EVENT_QUEUE_DEPTH
 	int "Event queue depth (events)"
