@@ -14,8 +14,8 @@ because a volume can be mounted by one container at a time. Delete those volumes
 | FW2.2 | reed adapter (GPIO PORT/SENSE) + gpio_emul test | on-board check later | merged (simulator); board check pending |
 | FW2.3 | BLE adapter: CSC, CPS, Battery, Device Info, advertising, fixed address, diagnostics service | on-board check later | merged (host tests); board check pending |
 | FW2.5 | battery adapter (SAADC, P0.14 LOW, charge status) + adc_emul test, LED | on-board check later | merged (simulator); board check pending |
-| FW2.7 | settings store: level, journal, crash data; diagnostics characteristic | no | queued |
-| FW2.8 | watchdog, reset reason, safe mode, low-battery boot check | on-board check later | queued |
+| FW2.7 | settings store on NVS: level, journal, crash data; diagnostics wiring | on-board reboot check later | merged (simulator) |
+| FW2.8 | watchdog 60 s, reset reason, retained crash record, slow-RESET counter | on-board check later | merged (simulator) |
 | FW2.9 | pulse generator firmware + HIL runner + Mac BLE check tool | second board | merged (untested on boards) |
 | FW2.1 🧑 | first flash: blink, console, double-RESET returns to bootloader | yes | waiting for board |
 | FW2.4 🧑 | experiment X3 with the Watch | yes | waiting |
@@ -31,3 +31,11 @@ Open decisions (owner):
 
 Bench checks waiting for the board: see the "unverified" lists in the FW2.2, FW2.3 and FW2.5 commit messages and
 `tools/hil/README.md`.
+
+Follow-ups in the core (small, not started):
+- A journal record type for "settings were reset/corrupt" so `StoredState.flags` can be journaled (S4).
+- A `Boot` field or journal record for the crash fingerprint (PC, LR, reason) so it shows up in diagnostics.
+- Persist `journal_suppressed`.
+
+CI note: on the new public repository `push` events do not start the `firmware` workflow (cause unknown);
+runs are started with `gh workflow run firmware.yml --ref develop`.

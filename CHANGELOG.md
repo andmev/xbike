@@ -16,5 +16,12 @@ All notable changes to this project are documented here. The format follows
 - Apple Home experiment: the level is exposed as a Matter Thermostat (setpoint 1–16).
 - CI: core tests with sanitizers and coverage gate, Python tools, firmware build.
 
+- Zephyr application for the XIAO nRF52840: event queue and app thread around the core; reed input on the
+  low-power GPIO SENSE path; Bluetooth CSC, Cycling Power, Battery, Device Information and a read-only
+  diagnostics service; battery measurement with the divider pin guarded; settings storage on NVS; watchdog,
+  reset reason and a retained crash record. Release and debug build variants.
+- Hardware-in-the-loop bench: pulse-generator firmware for a second board and Mac-side check tools.
+
 ### Not yet
-- Board adapters (reed input, Bluetooth, battery), Matter integration. No flashable release exists yet.
+- None of the firmware has been verified on real hardware. Matter integration is not started.
+  No flashable release exists yet.

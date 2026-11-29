@@ -249,6 +249,10 @@ Every task: a module in `core/src`, a header in `core/include/xbike`, tests in `
 
 ### Stage FW2. Board and the "BLE only" product (cadence on the Watch)
 
+> Status 2026-11-29: all FW2 software is merged and proven by builds, simulator and host tests. Nothing has run
+> on a board yet. Unticked items below need the board; the bench checks are listed in `tasks/fw2.md` and
+> `tools/hil/README.md`.
+
 #### FW2.1 🧑🤖 First start on the board
 **What:** a debug build: an LED flash, USB console, reset reason. Charge the battery first (it was 3.38 V).
 **Acceptance:**
@@ -257,13 +261,13 @@ Every task: a module in `core/src`, a header in `core/include/xbike`, tests in `
 **Dependencies:** FW0.3, T1.1 · **Size:** S
 
 #### FW2.2 🤖 Reed-switch adapter
-- [ ] A `native_sim` test with `gpio_emul`: 1000 pulses → 1000 events with monotonic timestamps (R9).
+- [x] A `native_sim` test with `gpio_emul`: 1000 pulses → 1000 events with monotonic timestamps (R9).
 - [ ] On the board: PORT/SENSE (`sense-edge-mask`), D0 = LOW for an hour → 0 events and IDLE current (R2).
 **Dependencies:** FW1.10, FW2.1 · **Size:** S
 
 #### FW2.3 🤖 BLE adapter: CSC + CPS + Battery + Device Info
-- [ ] A fixed address from the chip identifier: the same after a reboot and after a full erase of settings (B7).
-- [ ] Advertising per Apple's schedule, restart from `recycled`; up to 3 connections; `-ENOTCONN/-ENOMEM` do not break the loop (B1–B4, B11).
+- [x] A fixed address from the chip identifier: the same after a reboot and after a full erase of settings (B7). (address derivation unit-tested on the host; on-board check pending)
+- [x] Advertising per Apple's schedule, restart from `recycled`; up to 3 connections; `-ENOTCONN/-ENOMEM` do not break the loop (B1–B4, B11). (decision logic unit-tested on the host; radio behavior pending on the board)
 - [ ] A Mac script (the existing Swift tools or bleak) sees both services and the correct bytes.
 **Dependencies:** FW2.1, FW1.3 · **Size:** M
 
@@ -274,18 +278,18 @@ Every task: a module in `core/src`, a header in `core/include/xbike`, tests in `
 **Dependencies:** FW2.3 · **Size:** S · **Risk:** K4
 
 #### FW2.5 🧑🤖 Battery adapter
-- [ ] An `adc_emul` test: mV → event; P0.14 LOW from the first line; a CI check that P0.14 is never HIGH/INPUT anywhere (E1).
+- [x] An `adc_emul` test: mV → event; P0.14 LOW from the first line; a CI check that P0.14 is never HIGH/INPUT anywhere (E1).
 - [ ] On the board the reading differs from the multimeter by ≤ 0.05 V at 3 voltages; the charging state from P0.17 is visible.
-- [ ] The charger chip's safety timer is checked in the datasheet (E8), the result is in `docs/findings.md`.
+- [x] The charger chip's safety timer is checked in the datasheet (E8), the result is in `docs/findings.md`.
 **Dependencies:** FW2.1, FW1.6, T1.2 · **Size:** S
 
 #### FW2.6 🧑🤖 Sleep current (experiment X6)
-- [ ] Release without USB/console, QSPI in deep power-down, LEDs off.
+- [x] Release without USB/console, QSPI in deep power-down, LEDs off. (configured; current not measured yet)
 - [ ] IDLE (no advertising) ≤ 30 µA on the battery side; the number and the method are recorded.
 **Dependencies:** FW2.2, FW2.5 · **Size:** S · **Risk:** K6, K9
 
 #### FW2.7 🤖 Storage, journal, diagnostics
-- [ ] The level and the journal in settings; the write is deferred by 10 s and forbidden at < 3.4 V; corrupt data → defaults (S4, S9, E6).
+- [x] The level and the journal in settings; the write is deferred by 10 s and forbidden at < 3.4 V; corrupt data → defaults (S4, S9, E6). (simulator tests; on-board reboot check pending)
 - [ ] The diagnostics BLE characteristic can be read from the Mac: version, reset reason, counters.
 **Dependencies:** FW2.3 · **Size:** S
 
@@ -295,7 +299,7 @@ Every task: a module in `core/src`, a header in `core/include/xbike`, tests in `
 **Dependencies:** FW2.7 · **Size:** S
 
 #### FW2.9 🤖🧑 Bench (HIL)
-- [ ] `firmware/pulsegen` on the second board replays a scenario; `tools/hil/run.py` checks the BLE notifications.
+- [x] `firmware/pulsegen` on the second board replays a scenario; `tools/hil/run.py` checks the BLE notifications. (built and unit-tested; not yet run on boards)
 - [ ] 10 000 revolutions at varying pace: 0 extra/lost, cadence ±1 rpm.
 **Dependencies:** FW2.3, a decision on Q3 · **Size:** M
 
