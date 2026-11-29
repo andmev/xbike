@@ -175,5 +175,28 @@ Practical notes for flashing:
 - Boot messages are printed before the host opens the USB serial port, so they are lost unless a listener
   reconnects immediately; the firmware now repeats a boot summary for this reason (bench and debug builds).
 
-Not yet observed on hardware: the reset-reason line, Bluetooth on air, the reed input, sleep current, the
-battery reading compared with a multimeter.
+### Bluetooth on air, bench build (same day)
+
+The `bench` build replaces the reed input with scripted pulses (20 s idle, 60 rpm for 60 s, 90 rpm for 60 s,
+15 s stop, 80 rpm for 120 s, 30 s idle, repeating). Checked from a Mac with `tools/hil/XbikeCheck`:
+
+- Advertising started 1 s after the first scripted pulses, fast (20 ms) for 30 s, then slow (1022.5 ms), as designed.
+- The Mac found the device, connected and subscribed; Device Information reads manufacturer `xbike`, model
+  `XIAO nRF52840 bridge`, firmware `0.0.0-dev`.
+- 105 Cycling Speed and Cadence notifications in 104 s (interval 0.73–1.26 s, mean 1.000 s). Cadence computed by
+  the receiver: exactly 60 rpm during the 60 rpm phase, 89.96–90.02 rpm during the 90 rpm phase. Crank
+  revolutions went from 5 to 133 with no gap or repeat.
+- Connection parameters requested by the device were accepted by macOS: 105 ms interval, latency 0, 6 s timeout.
+- The boot summary shows `reset pin, prev uptime 0 s, short resets 0, crash none, store flags 0x00, level 0`.
+- The same Bluetooth address was reported on every boot, including after flashing a different build.
+- A second double press of RESET from our firmware again brought back the bootloader drive.
+- No Cycling Power notifications: expected, the `ble_only` configuration sends cadence only.
+- The earlier buffer-count warning is gone. One benign warning remains at connection time:
+  `bt_l2cap: Ignoring data for unknown channel ID 0x003a`.
+
+Open observation: the boot battery reading was 3758 mV on the first boot and 4156 mV about 15 minutes later, both
+with USB connected and "charging 0". A cell does not gain 0.4 V in 15 minutes at 50 mA, so either the charging
+flag or the reading under USB power is not yet trustworthy. To be checked against a multimeter.
+
+Not yet observed on hardware: the real reed input, an Apple Watch connection, sleep current, the battery
+reading compared with a multimeter, storage surviving a power cycle, the watchdog.

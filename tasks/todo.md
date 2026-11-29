@@ -257,9 +257,9 @@ Every task: a module in `core/src`, a header in `core/include/xbike`, tests in `
 **What:** a debug build: an LED flash, USB console, reset reason. Charge the battery first (it was 3.38 V).
 **Acceptance:**
 - [ ] The UF2 passed `check_uf2.py`, the board blinks, the console shows the version and the reset reason.
-      Done 2026-11-29: UF2 check, flash, boot, version on the console. Still open: the reset-reason line.
-- [ ] A double RESET returns to the bootloader after our firmware (checked twice).
-      Checked once on 2026-11-29; one more time needed.
+      Done 2026-11-29: UF2 check, flash, boot, version and reset reason on the console. Not checked: an LED blink.
+- [x] A double RESET returns to the bootloader after our firmware (checked twice).
+      Checked twice on 2026-11-29.
 **Dependencies:** FW0.3, T1.1 · **Size:** S
 
 #### FW2.2 🤖 Reed-switch adapter
@@ -270,7 +270,8 @@ Every task: a module in `core/src`, a header in `core/include/xbike`, tests in `
 #### FW2.3 🤖 BLE adapter: CSC + CPS + Battery + Device Info
 - [x] A fixed address from the chip identifier: the same after a reboot and after a full erase of settings (B7). (address derivation unit-tested on the host; on-board check pending)
 - [x] Advertising per Apple's schedule, restart from `recycled`; up to 3 connections; `-ENOTCONN/-ENOMEM` do not break the loop (B1–B4, B11). (decision logic unit-tested on the host; radio behavior pending on the board)
-- [ ] A Mac script (the existing Swift tools or bleak) sees both services and the correct bytes.
+- [x] A Mac script (the existing Swift tools or bleak) sees both services and the correct bytes.
+      2026-11-29 on the board: found, connected, 105 CSC notifications, cadence exactly 60 and 90 rpm (bench build).
 **Dependencies:** FW2.1, FW1.3 · **Size:** M
 
 #### FW2.4 🧑🤖 Experiment X3 with the Watch
