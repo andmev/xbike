@@ -21,7 +21,7 @@ namespace xbike {
 enum class JournalType : std::uint8_t {
   Boot = 1,                // arg8 = reset reason
   SafeModeEntered = 2,
-  LevelSet = 3,            // arg8 = level, arg16 = source (LevelSource)
+  LevelSet = 3,            // arg8 = level, arg16 = LevelSetOrigin
   TrustStateChanged = 4,   // arg8 = new state, arg16 = reason
   CoastEstimate = 5,       // arg8 = level set by the rider, arg16 = pack_coast_estimate(...)
   BatteryState = 6,        // arg8 = state, arg16 = millivolts
@@ -37,9 +37,18 @@ enum class JournalType : std::uint8_t {
   CrashLr = 16,            // crash fingerprint 2 of 3: arg8 = lr bits 16-23, arg16 = lr bits 0-15
   CrashFaultHigh = 17,     // crash fingerprint 3 of 3: arg8 = fault reason, arg16 = pc[31:24] | lr[31:24] << 8
   JournalSuppressed = 18,  // arg16 = records the daily budget kept out of flash in the previous window
+  BootloaderRequested = 19,  // both buttons held 10 s: restarting into the UF2 bootloader
 };
 
-constexpr std::uint8_t kJournalLastKnownType = 18;
+constexpr std::uint8_t kJournalLastKnownType = 19;
+
+// LevelSet arg16: where the level came from. Values are fixed forever (0 and 1 are the values the
+// records of LevelSource had before the buttons).
+enum class LevelSetOrigin : std::uint16_t {
+  Home = 0,     // written in Apple Home (optional track)
+  Button = 2,   // stepped with the buttons; one record when the level settles (10 s after the last step)
+  Confirm = 3,  // a press closed LEVEL? or CHECK LEVEL: the rider confirmed the level in use
+};
 constexpr std::size_t kJournalCapacity = 64;
 constexpr std::size_t kJournalRecordSize = 8;
 constexpr std::size_t kJournalHeaderSize = 4;

@@ -8,10 +8,12 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "xbike/button.h"  // ButtonId
 #include "xbike/cps_codec.h"
 #include "xbike/csc_codec.h"
 #include "xbike/journal.h"
 #include "xbike/level_trust.h"  // LevelSource
+#include "xbike/ui_view.h"      // UiBrightness, the display commands
 
 namespace xbike {
 
@@ -44,7 +46,18 @@ enum class MatterPhase : std::uint8_t {
 struct ReedEdge {
   bool closed;  // logical contact state (polarity translated by the adapter)
 };
-struct Tick {};  // 1 s periodic tick while armed (ArmTick), or the one-shot ArmTimer deadline
+enum class TickKind : std::uint8_t {
+  Periodic,  // the 1 Hz ArmTick timer: notifications are due
+  Deadline,  // the one-shot ArmTimer: a deadline of the core (battery, flash, buttons, display)
+};
+struct Tick {
+  TickKind kind = TickKind::Periodic;
+};
+// A raw edge of one button, as the pin changed (no debouncing: the core does it, 3.4.1).
+struct ButtonEdge {
+  ButtonId button;
+  bool pressed;
+};
 struct HomeSetpointWritten {
   std::int16_t centi_degrees;  // OccupiedHeatingSetpoint
   LevelSource source;          // Device = echo of our own ReportHomeSetpoint
@@ -97,6 +110,12 @@ struct Boot {
   // Build configuration.
   std::uint8_t pulses_per_rev;  // reed pulses per crank revolution (T0.5)
   bool matter_enabled;          // false = the `ble_only` build (3.5)
+  // Buttons found pressed when the pins were first read, before any ButtonEdge (U15, U16).
+  bool up_held;
+  bool down_held;
+  // Information screen. fw_version: NUL-terminated, only read during handle(Boot), nullptr = none.
+  const char* fw_version;
+  std::uint16_t address_tail;  // the last two bytes of the Bluetooth address, as it is printed
 };
 
 enum class EventType : std::uint8_t {
@@ -111,6 +130,7 @@ enum class EventType : std::uint8_t {
   ThreadState,
   MatterState,
   Boot,
+  ButtonEdge,
 };
 
 struct Event {
@@ -128,6 +148,7 @@ struct Event {
     ThreadState thread;
     MatterState matter;
     Boot boot;
+    ButtonEdge button;
   };
 
   static Event of(std::uint64_t t, const ReedEdge& p) { Event e = make(EventType::ReedEdge, t); e.reed = p; return e; }
@@ -141,6 +162,7 @@ struct Event {
   static Event of(std::uint64_t t, const ThreadState& p) { Event e = make(EventType::ThreadState, t); e.thread = p; return e; }
   static Event of(std::uint64_t t, const MatterState& p) { Event e = make(EventType::MatterState, t); e.matter = p; return e; }
   static Event of(std::uint64_t t, const Boot& p) { Event e = make(EventType::Boot, t); e.boot = p; return e; }
+  static Event of(std::uint64_t t, const ButtonEdge& p) { Event e = make(EventType::ButtonEdge, t); e.button = p; return e; }
 
  private:
   static Event make(EventType type, std::uint64_t t) {
@@ -203,8 +225,17 @@ struct ArmTick {
   bool on;  // 1 Hz Tick events on/off
 };
 struct ArmTimer {
-  std::uint64_t delay_ticks;  // one Tick event after this delay (replaces the previous); kNoDeadline = cancel
+  std::uint64_t delay_ticks;  // one Tick{Deadline} after this delay (replaces the previous); kNoDeadline = cancel
 };
+// The picture in AppCore::framebuffer() changed: copy it before the next handle() and show it.
+// No pixels in the command (1 kB each would make the queue 32 kB). Never sent while the display
+// was last told Off.
+struct DisplayFrame {};
+struct DisplayPower {
+  UiBrightness level;  // Off = panel asleep; Dim / Full = on at that contrast
+};
+// Restart into the UF2 bootloader (both buttons held 10 s). Comes after DisplayPower{Off}.
+struct EnterBootloader {};
 
 enum class CommandType : std::uint8_t {
   NotifyCsc,
@@ -225,6 +256,9 @@ enum class CommandType : std::uint8_t {
   EnterLowBattery,
   ArmTick,
   ArmTimer,
+  DisplayFrame,
+  DisplayPower,
+  EnterBootloader,
 };
 
 struct Command {
@@ -248,6 +282,9 @@ struct Command {
     EnterLowBattery enter_low_battery;
     ArmTick arm_tick;
     ArmTimer arm_timer;
+    DisplayFrame display_frame;
+    DisplayPower display_power;
+    EnterBootloader enter_bootloader;
   };
 
   static Command of(const NotifyCsc& p) { Command c = make(CommandType::NotifyCsc); c.csc = p; return c; }
@@ -268,6 +305,9 @@ struct Command {
   static Command of(const EnterLowBattery& p) { Command c = make(CommandType::EnterLowBattery); c.enter_low_battery = p; return c; }
   static Command of(const ArmTick& p) { Command c = make(CommandType::ArmTick); c.arm_tick = p; return c; }
   static Command of(const ArmTimer& p) { Command c = make(CommandType::ArmTimer); c.arm_timer = p; return c; }
+  static Command of(const DisplayFrame& p) { Command c = make(CommandType::DisplayFrame); c.display_frame = p; return c; }
+  static Command of(const DisplayPower& p) { Command c = make(CommandType::DisplayPower); c.display_power = p; return c; }
+  static Command of(const EnterBootloader& p) { Command c = make(CommandType::EnterBootloader); c.enter_bootloader = p; return c; }
 
  private:
   static Command make(CommandType type) {

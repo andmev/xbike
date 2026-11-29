@@ -39,9 +39,15 @@ TEST_CASE("journal: type values are fixed forever") {
   CHECK(static_cast<int>(JournalType::CrashFaultHigh) == 17);
   CHECK(static_cast<int>(JournalType::JournalSuppressed) == 18);
   CHECK(journal_type_known(13));
+  CHECK(static_cast<int>(JournalType::BootloaderRequested) == 19);
   CHECK(journal_type_known(18));
+  CHECK(journal_type_known(19));
   CHECK_FALSE(journal_type_known(0));
-  CHECK_FALSE(journal_type_known(19));
+  CHECK_FALSE(journal_type_known(20));
+  // LevelSet arg16: the origins are fixed forever too.
+  CHECK(static_cast<int>(LevelSetOrigin::Home) == 0);
+  CHECK(static_cast<int>(LevelSetOrigin::Button) == 2);
+  CHECK(static_cast<int>(LevelSetOrigin::Confirm) == 3);
   CHECK_FALSE(journal_type_known(255));
 }
 
