@@ -86,7 +86,7 @@ separate, optional track (section 11) and is not on the way to the first release
 | Tactile buttons 12×12 mm, 4 legs, square stem for a cap | in hand | two are used ("+" and "−"); a third position is reserved |
 | LiPo 1S 3.7 V, 1500 mAh, with a protection circuit | in hand, **not soldered yet** | soldered last, after everything works from USB |
 | Male-to-female jumper wires (2.54 mm) | in hand | connect the reed half of the bike plug to the device (they fit it); bench wiring |
-| Hand-grip pulse board from the stock console (green, `CN1` to the console, `CN2` to the grip plates) | in hand, still soldered in the console | moves into our box; pins of `CN1` to be confirmed by measurement (task FW3.10) |
+| Hand-grip pulse board from the stock console (green, marked `SH601-M1`; 4-pin 2.54 mm header `+ E O −`; the four grip wires on `CN2`) | in hand, **taken out of the console** 2026-11-29 | moves into our box; plugs onto female jumper wires, no soldering on it; the role of `E` is confirmed by measurement (FW3.10) |
 | Stock console boards (main board, Bluetooth module, button strip) | in hand | not used; kept in a bag to restore the bike |
 | 1 kΩ resistor | in hand | series protection of the reed input |
 | Soldering iron, solder, flux, heat-shrink, thin wire | in hand | |
@@ -109,8 +109,8 @@ View of the XIAO from above, USB-C at the top.
 | D3 | P0.29 | reserved for a third button (MODE) | not fitted in the first build |
 | D4 | P0.04 | display **SDA** | I2C bus `i2c1`, 400 kHz |
 | D5 | P0.05 | display **SCL** | |
-| D6 | P1.11 | pulse board **output** (one pulse per heartbeat; polarity and width to be measured) | input, interrupt on both edges, only while the pulse board is powered |
-| D7 | P1.12 | pulse board **power** (to be confirmed by its current measurement, task FW3.10) | output: HIGH powers the board during a ride, LOW otherwise; if the board draws more than about 2 mA, a small transistor switch is added instead |
+| D6 | P1.11 | pulse board pin **O** (output; one pulse per heartbeat; polarity and width to be measured) | input, interrupt on both edges, only while the pulse board is on |
+| D7 | P1.12 | pulse board pin **E** if it is an enable input; otherwise pin **+** (power) | decided by FW3.10: drive E to switch the board on during a ride, or power the board from this pin if it draws little enough (about 2 mA), else a transistor switch |
 | 3V3 | — | display **VCC** | the display has its own regulator; it is put to sleep by command, not by cutting power |
 | GND | — | display GND, both buttons, reed GND, pulse board GND | one common ground |
 | BAT+ / BAT− (pads on the back) | — | LiPo red / black | soldered last |
@@ -214,8 +214,10 @@ RESET button. On the real board: boots, advertises as "Xbike", an Apple Watch sh
 - **No stored level** (first start, or after the settings were reset): the screen shows "LEVEL –"; the first press
   selects level 1 and further presses change it. No power is sent until then.
 - **Ride screen.** The level in large digits; cadence (rpm) and power (W) in smaller digits; a battery symbol and a
-  Bluetooth symbol (connected or not); **the grip heart rate** with a heart symbol in the top strip while both hands
-  are on the grips, nothing while they are not (no stale or invented value).
+  Bluetooth symbol (connected or not). **The grip heart rate shares the bottom-right field with power:** while the
+  grips give a believable value, the field alternates every 3 s between power ("152 W") and heart rate (a heart
+  symbol and "72"); while they do not, the field shows power only (no stale or invented value). Decided
+  2026-11-29.
 - **Start of a ride.** When pedalling starts, the level is shown inverted with the word "LEVEL?" for 15 s or until a
   button is pressed. Power is sent from the first second with the remembered level (state "assumed").
   After a firmware reset with no stored level, no power is sent until the rider presses a button.

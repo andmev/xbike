@@ -241,3 +241,17 @@ instead of through Apple Home. Reasons (`tasks/plan.md`, section 1):
 
 The result of the Apple Home experiment above (a Matter Thermostat with limits 1–16 works well in Home and with
 Siri) stays valid for the optional, parked Apple Home track.
+
+## Stock console taken apart (2026-11-29)
+
+Decision: the device replaces the stock console; the console's boards are kept in a bag. What is inside:
+
+| Board | Markings | Connects to |
+|---|---|---|
+| Main board (orange, paper-phenolic) | `25-3633-A-P008`, `2025-6-27`; MCU under a black blob; LCD contacts; buzzer `BZ` | `SENSOR` (the reed plug, 2 wires), `POWER +/−` twice (battery box, and power to the Bluetooth module), `+ M R S` (button strip: MODE, RESET, SET), a 4-pin socket `− O E +` (pulse board) |
+| Hand-grip pulse board (green) | `SH601-M1`; chip under a black blob; `CN2` pads to the four grip wires; 4-pin 2.54 mm header `+ E O −` | plugged into the main board's `− O E +` socket; a separate single black wire from pin `O` runs towards the FitShow Bluetooth module (to be confirmed by continuity) |
+| FitShow FS-BLE-V3X Bluetooth module | `T4125`; pads `+ − R T` | main board (power and UART) |
+| Button strip | `RESET`, `MODE`, `SET` | main board `+ M R S` |
+
+The reed plug goes straight to the main board's `SENSOR` pads; it does not pass through the pulse board.
+The role of the pulse board's pin `E` (ground or an enable input) is not known yet.

@@ -306,24 +306,24 @@ DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
 - [ ] The "power unknown" policy is chosen and written into the architecture (5.2).
 **Dependencies:** FW3.8 · **Size:** S
 
-#### FW3.10 🧑 Pulse board: checks before desoldering
-**What:** the hand-grip pulse board (green, `CN1` towards the console, `CN2` towards the grips) is still soldered in
-the console. Before anything is cut, record what it is and how it is wired. Steps in `docs/build-guide.md`.
+#### FW3.10 🧑🤖 Pulse board: what each pin does
+> 2026-11-29: the board is out of the console. Its 4-pin header is marked `+ E O −` and plugged into the console's
+> main board at a socket marked `− O E +`; a separate single black wire runs from pin `O` towards the FitShow module.
 **Acceptance:**
-- [ ] Sharp photos of both sides of the pulse board, with the labels next to `CN1` and `CN2` readable, and of where
-      each `CN1` wire lands on the console's main board.
-- [ ] `CN1` pins identified by measurement with the console awake (2×AAA in): the pin at about 3 V to the battery
-      minus is the supply, the pin at 0 V is ground, the remaining one is the output.
-- [ ] Current of the pulse board measured (meter in mA in series with its supply wire), with hands off and with both
-      hands on the grips.
-- [ ] Optional: the output pin's DC voltage with hands off and while holding the grips (does it change at all).
-**Dependencies:** none · **Size:** S · **Risk:** R14, R15
+- [x] Photos of both sides of the pulse board and of the console socket.
+- [ ] Continuity with the board unpowered: the single black wire's far end to pin `O` (expected: beeps, so it is only a
+      copy of the output for the stock Bluetooth module and is not needed); `E` to `−` (beeps → `E` is ground; no beep
+      → `E` is an input, probably "enable"); `+` to `−` must not beep.
+- [ ] On the device (female jumper wires, USB power): `+` to 3V3, `−` to GND, `O` to D6, `E` per the result above;
+      the debug build logs every edge on D6; current measured in series with `+` with hands off and on.
+**Dependencies:** none · **Size:** S · **Risk:** R14
 
 #### FW3.11 🧑 Take the pulse board out of the console
+> Done 2026-11-29 by the owner (the board came off the main board's socket; the grip wires stay on it).
 **What:** cut or desolder only the three `CN1` wires, **at the console end**, leaving them as long as possible on the
 pulse board. The grip wires on `CN2` stay soldered. Tape a flag on each `CN1` wire: `+`, `GND`, `OUT`.
 **Acceptance:**
-- [ ] The pulse board with its grip wires and three flagged `CN1` wires is free; continuity from each grip plate to
+- [x] The pulse board with its grip wires and three flagged `CN1` wires is free; continuity from each grip plate to
       its `CN2` pad still beeps.
 - [ ] All console parts are kept in a bag (main board, Bluetooth module, button strip, display glass, battery box).
 **Dependencies:** FW3.10 · **Size:** S
@@ -342,7 +342,8 @@ pulse board. The grip wires on `CN2` stay soldered. Tape a flag on each `CN1` wi
 #### FW3.13 🤖 Pulse board in the firmware
 **What:** adapter for D6 (output) and D7 (power, or a transistor switch if FW3.10 shows more than about 2 mA), the
 board powered only while a ride is active; `UiView` and the ride screen gain the heart rate (heart symbol in the top
-strip, nothing when there is no value); the heart rate goes to the journal. No Heart Rate service to the Watch
+field shares the bottom-right corner with power and alternates every 3 s while a believable value exists, power only
+otherwise; plan §5); the heart rate goes to the journal. No Heart Rate service to the Watch
 (default of Q15).
 **Acceptance:**
 - [ ] Simulator test: emulated pulses on D6 produce the right heart rate on the screen model; the power pin is HIGH
