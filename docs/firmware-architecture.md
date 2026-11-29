@@ -325,8 +325,14 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
     "closed" and the line stays parked until a sample lands in the open part of a revolution (R17). Between the
     release and that sample the line floats with the input buffer connected (at most 1 s; its current is not
     measured).
-  - Glitch-free: the pin is never an output; every change is `GPIO_INPUT` with or without `GPIO_PULL_UP`. System OFF
-    clears SENSE on every pin by itself (5.6).
+  - Glitch-free: the pin is never an output; every change is `GPIO_INPUT` with or without `GPIO_PULL_UP`.
+  - System OFF (5.6): the GPIO configuration survives it, so `system_off` clears SENSE on every pin **and disconnects
+    the reed pin** (`power_hw::reed_pin_off`: no pull, no input buffer, tested in `tests/power`); otherwise a stop
+    with the magnet on the reed, in Normal mode, would leave 230 µA on an already flat cell.
+  - Robustness: after the first arming at init and after every re-arm the line is read once more (a change in that
+    window gives no SENSE event); a failed re-arm (never seen) is logged once and retried every second.
+  - Not observable in the simulator (FW5.3, oscilloscope on D0): the order "interrupt off, then pull-up off" at the
+    park moment, and the settle time against a 1 nF load at unpark.
 - Edges through the **PORT/SENSE** event (`sense-edge-mask` on `gpio0`: bits 2, 3 and 28 = reed, UP, DOWN), not a GPIOTE IN channel: about 2.4 µA
   instead of 17 µA idle [P]. Both edges are posted; the core debounces (`debounce`, 100 ms dead time).
 - **One pulse per crank revolution** [M] (`CONFIG_XBIKE_PULSES_PER_REV=1`, passed to the core in `Boot`).

@@ -468,6 +468,11 @@ on the pulse board inside the box.
       method. Target ≤ 30 µA plus the display's sleep current.
 - [ ] Display current measured when on at full brightness and dimmed; the battery budget in the plan is replaced by
       measured numbers.
+- [ ] Reed pull-up (FW3.15, architecture 5.1, R14–R16), cannot be observed in `gpio_emul`: with an oscilloscope on
+      D0, at the park moment the edge interrupt goes off before the pull-up (no PORT event, no glitch; the pin is
+      never driven); at each sample and at unpark the line settles within the 100 µs, also with a 1 nF load added
+      to D0; the average current with the magnet parked is measured against the 0.4–0.5 µA estimate; in System OFF
+      with the magnet on the reed no current flows through D0.
 **Dependencies:** FW5.1 · **Size:** S · **Risk:** R3, R10
 
 #### FW5.4 🤖🧑 Robustness on hardware
