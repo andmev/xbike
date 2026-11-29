@@ -129,7 +129,7 @@ which keeps "cadence is untouchable" true for display faults by construction.
 | `k_timer` expiry (ISR) | `ArmTick` / `ArmTimer` → `Tick` event | implemented |
 | `app` (ours) | event → `AppCore::handle` → execute commands → feed the watchdog; waits at most 20 s for an event (`CONFIG_XBIKE_WDT_FEED_INTERVAL_MS`) | priority −9 (`K_PRIO_COOP(7)`): cooperative, above the Bluetooth host RX thread (−8) and the system work queue (−1), below the SoftDevice Controller RX thread (−10). Stack 3 kB. Calls `bt_gatt_notify` and settings writes. The only place with logic |
 | Bluetooth host RX, system work queue | callbacks → events; advertising (re)start in `adv_work`; the battery burst (5 conversions 3 ms apart) | implemented |
-| `display` (planned FW3.6) | owns `i2c1` and the SSD1306; takes the newest frame and the newest power state from a one-slot mailbox (older ones are overwritten, never queued) and writes them with bounded timeouts | preemptible, the lowest priority of our threads; see below |
+| `display` (FW3.6) | owns `i2c1` and the SSD1306; takes the newest frame and the newest power state from a one-slot mailbox (older ones are overwritten, never queued) and writes them with bounded timeouts | preemptible, priority 10, the lowest of our threads; stack 2 kB (not yet measured); see below |
 | Watchdog | 60 s hardware watchdog, keeps running in sleep; fed only by the `app` thread | the display thread is deliberately not watched: a hung display must not reset the device (D17) |
 | Logging, USB, thread analyzer | debug and bench variants only | not in release |
 
@@ -138,7 +138,10 @@ which keeps "cadence is untouchable" true for display faults by construction.
 moves the bytes by EasyDMA and does not lock interrupts for the transfer [H: confirm in the NCS v3.4.2 driver,
 FW3.6]. (2) The app thread is cooperative and has a higher priority than the display thread: when a `Tick` or a
 reed event arrives, the app thread runs at the next scheduling point, whatever the display thread is doing.
-(3) The app thread never waits for the display: executing `DisplayFrame` copies 1 kB and gives a semaphore. A full
+(3) The app thread never waits for the display while running: executing `DisplayFrame` copies 1 kB and gives a
+semaphore. The one exception is a shutdown: right before `EnterLowBattery` and `EnterBootloader` the dispatcher
+(`AppThread::execute`) calls `Display::wait_idle(300 ms)` so the `DisplayPower{Off}` just queued reaches the panel
+(D14); on a timeout the shutdown goes on. A full
 frame at 400 kHz is about 1024 bytes × 9 bits plus a few control bytes ≈ 25 ms [H]; FW3.6 measures the worst case
 and records it here. (4) Settings writes use partial erase (`CONFIG_SOC_FLASH_NRF_PARTIAL_ERASE`, 3 ms slices), so a
 page erase delays an interrupt by at most about 3 ms.
@@ -380,8 +383,11 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 - Driver: Zephyr's SSD1306 display driver (`drivers/display/display_ssd1306.c`, compatible `solomon,ssd1306`) through
   the display API (write, set contrast, blanking on/off) [P: read in the NCS v3.4.2 sources]. Its init sequence
   (display off, clock, precharge, VCOMH, multiplex, COM pins, segment remap and COM scan direction, charge pump
-  `8D 14`, contrast, display on) runs once: the node is `zephyr,deferred-init` and the display thread calls
-  `device_init()`, so boot never waits for the bus. The driver has no re-initialisation entry point.
+  `8D 14`, then `33`, contrast, display on) runs once: the node is `zephyr,deferred-init` and the display thread calls
+  `device_init()`, so boot never waits for the bus. The driver has no re-initialisation entry point. The `33` after
+  `8D 14` is the driver's `SSD1306_SET_PUMP_VOLTAGE_90` (pump voltage 9.0 V); that command (`30`–`33`) exists in the
+  SH1106 datasheet, not in the SSD1306 command table, where `8D` takes only the one argument `14`. An SSD1306 should
+  ignore it [H: confirm at first light on this module, FW3.8].
   Orientation is set in the devicetree (`segment-remap` + `com-invdir`; delete both to turn the picture 180°).
 - Bus: `i2c1`, SDA P0.04 (D4), SCL P0.05 (D5), 400 kHz, no internal pull-ups. Nothing else is on this bus. (The Sense
   variant's IMU is on another bus and stays off [H].) The board file selects the legacy TWI driver; the overlay
@@ -404,8 +410,9 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 - Blanking: the driver's `blanking_on` sends only `AE` (display off = sleep); VCC stays on, the RAM keeps the picture,
   and the internal charge pump runs only while the display is on (command `8D`, bit 2: "enable during display on").
   Datasheet sleep current of the controller is at most 10 µA [datasheet]; the module's regulator adds its quiescent
-  current; the whole module is measured in X8 [H]. Before System OFF the core sends `DisplayPower{off}` (D14); the
-  adapter offers `display_wait_idle(timeout)` for the power and bootloader adapters to wait until it is applied.
+  current; the whole module is measured in X8 [H]. Before System OFF and the bootloader restart the core sends
+  `DisplayPower{off}`, and the dispatcher waits up to 300 ms (`Display::wait_idle`) until the panel is blank and the
+  bus asleep (D14). The power and bootloader adapters know nothing of the display.
 - Error handling: every call is bounded in time; an error is counted and the frame dropped; the next frame is tried
   normally. After 3 failures in a row the adapter recovers the bus (`i2c_recover_bus`) and leaves it alone for 5 s
   (`XBIKE_DISPLAY_BACKOFF_MS`), then one attempt per pause until a call succeeds; a power state that failed is retried
@@ -662,7 +669,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | D11 | Garbage on the screen after a glitch (ESD, the panel lost its init) | full frames only, re-initialised at every wake and after errors: the glitch lasts at most until then | S, HW |
 | D12 | The contrast command fails | the brightness stays as it was; counted; retried with the next state change, never in a loop | S |
 | D13 | The blank (sleep) command fails | retried at the next state change and every 60 s while the display should be off (proposed); counted (battery cost) | S |
-| D14 | System OFF with the panel lit | `DisplayPower{off}` is sent before `EnterLowBattery` and `EnterBootloader`; the power adapter waits a bounded time for the display thread | U, S |
+| D14 | System OFF with the panel lit | `DisplayPower{off}` is sent before `EnterLowBattery` and `EnterBootloader`; the dispatcher (`AppThread::execute`) waits up to 300 ms for the display thread (`Display::wait_idle`) and then shuts down whatever the result; also at boot while the panel is still being brought up; an absent display costs no wait | U, S |
 | D15 | Burn-in from static content | dim, pixel shift, off when idle, short prompts; inspected after months of use | U, HW |
 | D16 | Sleep current of the display higher than expected | measured in X8 / FW5.3; fallback: switch the display's VCC with a transistor (K13) | HW |
 | D17 | The display thread hangs in the driver | cadence, power and the watchdog unaffected; a frame-age counter shows it (planned) | S |
