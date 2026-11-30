@@ -54,8 +54,10 @@ def numeral(ch, a):
         rb = (a - mid) / 2
         return [arc(0.48, rt, 0.46, rt, 205, 450), arc(0.5, mid + rb, 0.5, rb, 270, 515)]
     if ch == "4":
-        y = a * 0.68
-        return [line(0.72, 0, 0, y), line(0, y, 1, y), line(0.72, 0, 0.72, a)]
+        # Open form: a left stem down to the crossbar, a right stem through it, and a gap between the stems.
+        # (A diagonal made the medium size a solid triangle: its counter was narrower than the pen.)
+        y = a * 0.6
+        return [line(0, 0, 0, y), line(0, y, 1, y), line(0.85, a * 0.25, 0.85, a)]
     if ch == "5":
         rb = a * 0.35
         cy = a - rb

@@ -112,3 +112,29 @@ TEST_CASE("screen_font: a glyph's rows are (width + 7) / 8 bytes, most significa
   CHECK(none.height == 0);
   CHECK(none.bits == nullptr);
 }
+
+// FW3.18: the medium "4" is open. Above the crossbar the left and right stems are separated by unlit pixels, so the
+// numeral keeps a counter at 10 x 15 and does not fill in as a solid triangle.
+TEST_CASE("screen_font: the medium '4' has an unlit gap between its stems in every row above the crossbar") {
+  const font::Glyph g = font::glyph(font::kMedium, '4');
+  REQUIRE(g.width > 0);
+  int bar = 0;
+  while (bar < g.height) {
+    bool full = true;
+    for (int x = 0; x < g.width - 1; ++x) full = full && g.lit(x, bar);
+    if (full) break;
+    ++bar;
+  }
+  REQUIRE(bar > 0);
+  REQUIRE(bar < g.height);
+  int two_stem_rows = 0;
+  for (int y = 0; y < bar; ++y) {
+    CHECK(g.lit(0, y));
+    if (!g.lit(g.width - 2, y)) continue;  // the right stem starts below the top of the left one
+    ++two_stem_rows;
+    bool gap = false;
+    for (int x = 1; x < g.width - 2; ++x) gap = gap || !g.lit(x, y);
+    CHECK_MESSAGE(gap, "row " << y << " has no unlit pixel between the stems");
+  }
+  CHECK(two_stem_rows > 0);
+}
