@@ -128,7 +128,8 @@ struct Summary {
   double wake_button_irq = 0;      // GPIO interrupt per button edge
   double wake_battery = 0;         // SampleBattery: 5 SAADC conversions on the work queue
   double wake_i2c = 0;             // TWIM end-of-transaction interrupts while the display thread
-                                   // waits in WFI: 2 per full frame today, 1 per power command
+                                   // waits in WFI: the transactions the panel logic sent (2 per
+                                   // device write, 1 per power call)
   double wake_total = 0;
   struct Kind {
     std::size_t n = 0;

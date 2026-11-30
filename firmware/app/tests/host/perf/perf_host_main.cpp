@@ -255,6 +255,31 @@ int main(int argc, char** argv) {
                   "  diff_frames (page/column diff)     %8.0f ns [%.0f..%.0f]\n",
                   conv.median, conv.min, conv.max, dif.median, dif.min, dif.max);
     tab << line;
+    // The product's whole frame path on the display thread (R4): PanelControl::show() of a ride
+    // frame that alternates between two cadences (conversion, diff, rectangle, repack), against a
+    // device that does nothing; host wall time, a proxy.
+    struct NullPanel final : app::display::DisplayDevice {
+      int start() override { return 0; }
+      int write(const app::display::Region&, const std::uint8_t* d) override { return d[0] == 0x5A ? 0 : 0; }
+      int blanking_on() override { return 0; }
+      int blanking_off() override { return 0; }
+      int set_contrast(std::uint8_t) override { return 0; }
+    } null_panel;
+    app::display::PanelControl control(null_panel, product_panel_config());
+    control.bring_up();
+    (void)control.apply_power(UiBrightness::Dim);
+    Framebuffer scratch{};
+    bool odd = false;
+    const Dist show = time_ns(o, [&] {
+      scratch = odd ? fb2 : fb;
+      odd = !odd;
+      g_sink = g_sink + static_cast<std::uint32_t>(control.show(scratch, 0));
+    });
+    js << ",\"panel_show\":{\"ns_median\":" << num(show.median) << ",\"ns_min\":" << num(show.min)
+       << ",\"ns_max\":" << num(show.max) << "}";
+    std::snprintf(line, sizeof(line), "  PanelControl::show (convert, diff, rectangle) %8.0f ns [%.0f..%.0f]\n",
+                  show.median, show.min, show.max);
+    tab << line;
   }
 
   // ---- 3. bus model -----------------------------------------------------------------------------
@@ -288,7 +313,7 @@ int main(int argc, char** argv) {
   bus_tab << "\nBUS-ACTIVE SECONDS PER HOUR by driver time per transaction (full | per-page | rectangle)\n"
           << "  session                    0 us                    150 us                  300 us\n";
   wake_tab << "\nCPU WAKE-UPS PER MINUTE (modelled; Bluetooth radio events not included, see the ledger)\n"
-           << "  session                  core-timer  wdt-feed  reed-irq  button-irq  battery  i2c(full)   total\n";
+           << "  session                  core-timer  wdt-feed  reed-irq  button-irq  battery  i2c(sent)   total\n";
   first = true;
   for (Session& sess : all_sessions()) {
     const SessionResult r = run_session(sess);
@@ -303,7 +328,7 @@ int main(int argc, char** argv) {
        << ",\"cpu_wakeups_per_min_model\":{\"core_timers\":" << num(m.wake_core_timers)
        << ",\"wdt_feed\":" << num(m.wake_wdt_feed) << ",\"reed_irq\":" << num(m.wake_reed_irq)
        << ",\"button_irq\":" << num(m.wake_button_irq) << ",\"battery_saadc\":" << num(m.wake_battery)
-       << ",\"i2c_full_frames\":" << num(m.wake_i2c) << ",\"total_without_ble\":" << num(m.wake_total) << "}";
+       << ",\"i2c_transactions\":" << num(m.wake_i2c) << ",\"total_without_ble\":" << num(m.wake_total) << "}";
     js << ",\"events_by_type\":{";
     bool f2 = true;
     for (std::size_t i = 0; i < kEventTypes; ++i) {

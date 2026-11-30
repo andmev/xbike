@@ -363,10 +363,10 @@ Summary summarize(const SessionResult& r) {
   s.wake_button_irq = static_cast<double>(c.events[static_cast<std::size_t>(EventType::ButtonEdge)]) * per_min;
   s.wake_battery = 5.0 * static_cast<double>(c.commands[static_cast<std::size_t>(CommandType::SampleBattery)]) * per_min;
   // The display thread's pass itself runs in the app thread's wake-up (it is woken by the command);
-  // what wakes the CPU again is the end of each I2C transaction.
-  s.wake_i2c = (2.0 * static_cast<double>(c.commands[static_cast<std::size_t>(CommandType::DisplayFrame)]) +
-                static_cast<double>(c.commands[static_cast<std::size_t>(CommandType::DisplayPower)])) *
-               per_min;
+  // what wakes the CPU again is the end of each I2C transaction. Since R4 counted from what the
+  // product's panel logic actually sent (frame writes: 2 transactions each; power calls: 1 each),
+  // R2 modelled 2 per DisplayFrame and 1 per DisplayPower command.
+  s.wake_i2c = static_cast<double>(r.engine.transactions + r.engine.power_calls) * per_min;
   s.wake_total = s.wake_core_timers + s.wake_wdt_feed + s.wake_reed_irq + s.wake_button_irq + s.wake_battery +
                  s.wake_i2c;
   return s;
