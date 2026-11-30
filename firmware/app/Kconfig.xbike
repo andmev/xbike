@@ -157,6 +157,28 @@ config XBIKE_WDT_FEED_INTERVAL_MS
 	  The app thread waits for an event at most this long, then feeds the watchdog anyway, so an
 	  IDLE device with no events does not trip the 60 s watchdog (5.7).
 
+# --- ble adapter begin --- (R6, docs/apple-ble-compliance.md "Peripheral latency", H9)
+config XBIKE_BLE_PERIPHERAL_LATENCY_4
+	bool "Bluetooth: request peripheral latency 4 instead of 0 (needs bench check H9)"
+	depends on BT_GAP_PERIPHERAL_PREF_PARAMS
+	default n
+	help
+	  n (default, today's behaviour): the connection parameter request asks for latency 0, so
+	  the bridge listens in every connection event (8.3-11.1 per second at 90-120 ms).
+	  y: it asks for ble::kRecommendedLatency = 4 (Apple-legal with these intervals and the 6 s
+	  timeout; ble_cycling_zephyr.cpp checks it at compile time): the radio may skip up to 4
+	  events in a row, about 3.4-3.7x fewer events while connected (model, not a current
+	  figure). Notifications are not delayed (the controller's latency mode "enable" wakes for
+	  every packet to send); requests from the central wait up to 600 ms. Leave n until bench
+	  check H9 (current with a Watch connected, CSC once per second, reconnect B3) has passed.
+	  Sets CONFIG_BT_PERIPHERAL_PREF_LATENCY, which no .conf file may set directly.
+
+config BT_PERIPHERAL_PREF_LATENCY
+	int
+	depends on BT_GAP_PERIPHERAL_PREF_PARAMS
+	default 4 if XBIKE_BLE_PERIPHERAL_LATENCY_4
+# --- ble adapter end ---
+
 # --- power adapter begin --- (FW2.5, architecture 5.6)
 config XBIKE_BATTERY_BOOT_SAMPLES
 	int "SAADC conversions of the boot battery measurement (median)"
