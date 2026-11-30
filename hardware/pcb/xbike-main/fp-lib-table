@@ -1,0 +1,4 @@
+(fp_lib_table
+	(version 7)
+	(lib (name "xbike") (type "KiCad") (uri "${KIPRJMOD}/xbike.pretty") (options "") (descr "xbike project footprints: XIAO in sockets, XIAO battery pads"))
+)

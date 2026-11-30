@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "xbike") (type "KiCad") (uri "${KIPRJMOD}/xbike.kicad_sym") (options "") (descr "xbike project symbols: Seeed XIAO nRF52840"))
+)
