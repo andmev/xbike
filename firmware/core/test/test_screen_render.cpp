@@ -782,3 +782,10 @@ TEST_CASE("screen_render: the caption part is as wide as the widest caption") {
   CHECK(caption.y0 == r.y);
   CHECK(caption.y1 == r.y + r.h - 1);
 }
+
+TEST_CASE("screen_render: the design area is the panel less the burn-in offset at the right and the bottom") {
+  CHECK(kDesignArea.x == 0);
+  CHECK(kDesignArea.y == 0);
+  CHECK(kDesignArea.x + kDesignArea.w + kMaxShift == kDisplayWidth);
+  CHECK(kDesignArea.y + kDesignArea.h + kMaxShift == kDisplayHeight);
+}

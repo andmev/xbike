@@ -93,3 +93,22 @@ TEST_CASE("screen_font: the icons and the wordmark are clean outside their width
     CHECK(any_lit(*g));
   }
 }
+
+// Mutation campaign: the bitmap layout of screen_font.h, with a glyph whose width is a whole number of bytes.
+TEST_CASE("screen_font: a glyph's rows are (width + 7) / 8 bytes, most significant bit leftmost; a default glyph is empty") {
+  const std::uint8_t one_byte[] = {0x80, 0x01};  // 8 x 2: top left and bottom right
+  const font::Glyph g{8, 2, one_byte};
+  CHECK(g.lit(0, 0));
+  CHECK_FALSE(g.lit(7, 0));
+  CHECK_FALSE(g.lit(0, 1));
+  CHECK(g.lit(7, 1));
+  const std::uint8_t two_bytes[] = {0x00, 0x80, 0x01, 0x00};  // 9 x 2: a row is two bytes
+  const font::Glyph h{9, 2, two_bytes};
+  CHECK(h.lit(8, 0));
+  CHECK_FALSE(h.lit(0, 1));
+  CHECK(h.lit(7, 1));
+  const font::Glyph none;
+  CHECK(none.width == 0);
+  CHECK(none.height == 0);
+  CHECK(none.bits == nullptr);
+}
