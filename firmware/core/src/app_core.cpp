@@ -1,5 +1,6 @@
 #include "xbike/app_core.h"
 
+#include <algorithm>
 #include <cmath>
 #include <optional>
 
@@ -114,7 +115,7 @@ void AppCore::on_boot(const Boot& b, std::uint64_t now, CommandQueue& out) {
   const std::uint8_t ppr = b.pulses_per_rev == 0 ? std::uint8_t{1} : b.pulses_per_rev;
   crank_ = Crank(ppr);
   coast_cfg_.pulses_per_rev = ppr;
-  coast_ = CoastDetector(coast_cfg_);
+  coast_.reset(coast_cfg_);
 
   if (b.journal_bytes != nullptr) journal_.deserialize(b.journal_bytes, b.journal_len);
   budget_.set_suppressed(b.journal_suppressed);
@@ -278,8 +279,14 @@ void AppCore::notify(std::uint64_t now, CommandQueue& out) {
   }
 }
 
+// The fit runs in steps of at most coast_evals_per_step evaluations, one per Tick (next_deadline()
+// asks for the next one), so no single event waits for the whole fit (5.3, "the coast check in
+// steps"). Events between the steps are handled as usual. DECISION: a pulse arriving meanwhile
+// (pedalling resumed) does not stop the fit: the coast it judges is already captured and complete.
+// A rider level decision meanwhile drops it (rider_level, confirm_level: P11, as for a coast in
+// progress); so does System OFF (nothing runs any more) and the bootloader (the chip resets).
 void AppCore::poll_coast(std::uint64_t now, CommandQueue& out) {
-  const std::optional<CoastResult> r = coast_.poll(now);
+  const std::optional<CoastResult> r = coast_.poll(now, cfg_.coast_evals_per_step);
   if (!r) return;
   // DECISION: a refused coast has no level, so its level byte carries the CoastReason instead
   // (kind 0 tells the reader which). Every result is journaled: the data for tuning (FW4).
@@ -465,6 +472,7 @@ std::uint64_t AppCore::next_deadline() const {
   // empty then: a deadline Tick has no commands of its own before it).
   if (bootloader_pending_) return now_;
   std::uint64_t d = ui_deadline();
+  if (coast_.busy()) d = std::min(d, add_sat(now_, cfg_.coast_step_gap_ticks));
   if (state_ != DeviceState::Idle) return d;  // ACTIVE: the 1 Hz Tick serves battery and flash
   if (battery_due_ < d) d = battery_due_;
   // A level write that is due but blocked waits for a battery sample, not for a timer.

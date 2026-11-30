@@ -47,6 +47,12 @@ struct AppConfig {
   AdvConfig adv{};                                                          // 5.2
   LevelTrustConfig trust{};                                                 // 5.3, shadow mode on
   CoastConfig coast{};  // pulses_per_rev is replaced by Boot
+  // The coast fit runs in steps (5.3, "the coast check in steps"): at most this many cost
+  // evaluations per handled Tick (0 = the whole fit in one Tick, the behaviour before the steps),
+  // the next step a Tick{Deadline} this long after the previous one. 416 evaluations in all:
+  // 52 steps of about 2.5 ms on the board (estimate), the result about 0.4 s after the stop is found.
+  std::uint16_t coast_evals_per_step = 8;
+  std::uint64_t coast_step_gap_ticks = kTicksPerSecond / 128;  // 7.8 ms: the app thread blocks in between
   ButtonConfig buttons{};                                                   // 3.4.1, 5.4
   UiConfig ui{};                                                            // 3.4.1
   std::uint64_t level_persist_delay_ticks = 10ULL * kTicksPerSecond;        // 5.3, M5
@@ -84,6 +90,7 @@ class AppCore {
   const JournalBudget& journal_budget() const { return budget_; }
   const Battery& battery() const { return battery_; }
   const Crank& crank() const { return crank_; }
+  const CoastDetector& coast() const { return coast_; }
   const CrashLoop& crash_loop() const { return crash_; }
   std::uint8_t persisted_level() const { return persisted_level_; }
   bool level_persist_pending() const { return level_pending_; }
@@ -91,8 +98,8 @@ class AppCore {
   std::uint32_t accepted_pulses() const { return accepted_pulses_; }
 
   // Absolute time of the next deadline that needs a Tick{Deadline}, as of the last event handled:
-  // the buttons' and the display's own deadlines, and while IDLE also the battery sample and a due
-  // level write (while ACTIVE the 1 Hz Tick serves those).
+  // the buttons' and the display's own deadlines, the next step of a coast fit in progress, and
+  // while IDLE also the battery sample and a due level write (while ACTIVE the 1 Hz Tick serves those).
   std::uint64_t next_deadline() const;
 
  private:
