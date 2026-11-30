@@ -87,7 +87,7 @@ class CoastDetector {
 
   explicit CoastDetector(const CoastConfig& config = CoastConfig{});
 
-  // Back to the constructed state (history and any unfinished analysis dropped), in place: the
+  // As constructed with `config` (history and any unfinished analysis dropped), in place: the
   // detector is over 1 kB, too large to assign from a temporary on a 3 kB stack.
   void reset(const CoastConfig& config);
   void reset() { reset(config_); }

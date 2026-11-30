@@ -356,9 +356,15 @@ TEST_CASE("coast steps: a fit of the longest coast stays within the bound in eve
   std::uint32_t worst = 0;
   std::optional<CoastResult> got;
   int calls = 0;
+  // Exact counts: an evaluation is 256 speed steps + 126 intervals + 1; the first step also
+  // captures (126 passes back over the run, 1 trim check, 126 copies), the last also brackets (16).
+  constexpr std::uint32_t kEval = 256 + 126 + 1;
   while (!got) {
     got = d.poll(stop, 8);
     ++calls;
+    CHECK(d.last_poll_evals() == 8);
+    const std::uint32_t extra = calls == 1 ? 126 + 1 + 126 : (got ? 16U : 0U);
+    CHECK(d.last_poll_ops() == 8 * kEval + extra);
     worst = std::max(worst, d.last_poll_ops());
   }
   CHECK(want->intervals_used == 126);
@@ -488,6 +494,41 @@ TEST_CASE("coast steps: reset drops a fit in progress; the steps do not depend o
   CHECK_FALSE(e.busy());
   for (int i = 0; i < 100; ++i) CHECK_FALSE(e.poll(stop + static_cast<std::uint64_t>(i), 8).has_value());
   CHECK(e.last_poll_ops() == 0);
+  // A reset in the middle of a level's search, then a new stop: the new fit starts from scratch.
+  CoastDetector m;
+  feed_record(m, recs[5], 1, 0.0, t0);
+  REQUIRE_FALSE(m.poll(stop, 13).has_value());  // half of level 1
+  m.reset();
+  const std::uint64_t t2 = stop + 100 * kS;
+  MonolithicCoast ref3;
+  feed_record(m, recs[40], 1, 0.0, t2);
+  feed_record(ref3, recs[40], 1, 0.0, t2);
+  const std::uint64_t stop3 = t2 + recs[40].ticks.back() + CoastConfig{}.stop_timeout_ticks;
+  const auto want3 = ref3.poll(stop3);
+  const Stepped got3 = drain(m, stop3, 13);
+  REQUIRE(want3.has_value());
+  REQUIRE(got3.result.has_value());
+  CHECK(same(*want3, *got3.result));
+  CHECK(got3.calls == 32);
+
+  // reset(config) takes the new configuration whole: 0 pulses per revolution count as 1, and the
+  // new stop timeout applies.
+  CoastConfig other;
+  other.pulses_per_rev = 0;
+  other.stop_timeout_ticks = 2 * kS;
+  other.min_intervals = 1;
+  m.reset(other);
+  MonolithicCoast ref4(other);
+  feed_record(m, recs[7], 1, 0.0, t0);
+  feed_record(ref4, recs[7], 1, 0.0, t0);
+  const std::uint64_t stop4 = t0 + recs[7].ticks.back() + 2 * kS;
+  CHECK_FALSE(m.poll(stop4 - 1, 0).has_value());
+  const auto want4 = ref4.poll(stop4);
+  const auto got4 = m.poll(stop4, 0);
+  REQUIRE(want4.has_value());
+  REQUIRE(got4.has_value());
+  CHECK(same(*want4, *got4));
+
   // reset(config) also takes a new configuration: 2 pulses per revolution halves the step angle.
   CoastConfig two;
   two.pulses_per_rev = 2;

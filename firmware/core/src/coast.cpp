@@ -98,21 +98,14 @@ CoastDetector::CoastDetector(const CoastConfig& config)
       step_rad_(kTwoPi /
                 static_cast<float>(config.pulses_per_rev == 0 ? 1 : config.pulses_per_rev)) {}
 
+// Only what is read before it is written again: the ring beyond count_, last_ without has_last_
+// and the fit state before capture() are never read.
 void CoastDetector::reset(const CoastConfig& config) {
   config_ = config;
   step_rad_ = kTwoPi / static_cast<float>(config.pulses_per_rev == 0 ? 1 : config.pulses_per_rev);
-  intervals_.fill(0);
   clear();
-  last_ = 0;
   has_last_ = false;
   fitting_ = false;
-  cap_ = Captured{};
-  search_ = Search{};
-  costs_.fill(0.0F);
-  level_ = 0;
-  best_ = 0;
-  ops_ = 0;
-  evals_ = 0;
 }
 
 void CoastDetector::clear() {
@@ -209,9 +202,10 @@ std::optional<CoastResult> CoastDetector::capture() {
   }
   cap_.w0_ref = step_rad_ / (static_cast<float>(at(m)) * kSecondsPerTick);
   cap_.steady = steady_reference(m);
+  // A fit dropped by reset() may have stopped inside a level. costs_ needs no clearing: every
+  // entry is written before it is read.
   fitting_ = true;
   search_ = Search{};
-  costs_.fill(0.0F);
   level_ = 0;
   best_ = 0;
   return std::nullopt;
