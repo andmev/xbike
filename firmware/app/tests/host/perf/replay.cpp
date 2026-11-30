@@ -61,6 +61,7 @@ Counters Counters::operator-(const Counters& e) const {
   for (std::size_t i = 0; i < commands.size(); ++i) d.commands[i] = commands[i] - e.commands[i];
   d.ticks_periodic = ticks_periodic - e.ticks_periodic;
   d.ticks_deadline = ticks_deadline - e.ticks_deadline;
+  d.feed_wakes = feed_wakes - e.feed_wakes;
   d.handled = handled - e.handled;
   return d;
 }
@@ -78,6 +79,17 @@ void Replay::post(const Event& e) {
 void Replay::run_until(std::uint64_t ticks) {
   advance_to(ticks);
   if (ticks > now_) now_ = ticks;
+  account_feed(ticks);
+}
+
+// k_msgq_get(K_MSEC(20000)) in a loop: every 20 s without an event the thread wakes, feeds, and
+// waits again for 20 s.
+void Replay::account_feed(std::uint64_t t) {
+  if (stopped_) return;
+  while (t >= last_wake_ + kWdtFeedTicks) {
+    last_wake_ += kWdtFeedTicks;
+    ++counters_.feed_wakes;
+  }
 }
 
 // Timers and replies due at or before `t`, earliest first (a timer due at the same tick as a
@@ -107,15 +119,17 @@ void Replay::advance_to(std::uint64_t t) {
 
 void Replay::handle(const Event& e) {
   if (stopped_) return;
+  account_feed(e.ticks);
+  if (e.ticks > last_wake_) last_wake_ = e.ticks;
   ++counters_.events[static_cast<std::size_t>(e.type)];
   ++counters_.handled;
   out_.clear();
   core_.handle(e, out_);
-  for (std::size_t i = 0; i < out_.size(); ++i) execute(out_[i]);
+  for (std::size_t i = 0; i < out_.size(); ++i) apply(out_[i]);
   out_.clear();
 }
 
-void Replay::execute(const Command& c) {
+void Replay::apply(const Command& c) {
   ++counters_.commands[static_cast<std::size_t>(c.type)];
   switch (c.type) {
     case CommandType::ArmTick:
@@ -134,9 +148,6 @@ void Replay::execute(const Command& c) {
     }
     case CommandType::DisconnectAll:
       for (std::uint16_t conn = 1; conn <= 3; ++conn) replies_.push_back(Event::of(now_, BleDisconnected{conn}));
-      break;
-    case CommandType::DisplayPower:
-      panel_ = c.display_power.level;
       break;
     case CommandType::DisplayFrame:
       if (sink_) {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace xbike::perf {
 
@@ -200,6 +201,88 @@ SessionResult run_session(Session s) {
   return r;
 }
 
+double BusTotals::seconds_per_hour(double minutes, double tx_overhead_us) const {
+  if (minutes <= 0) return 0;
+  return (wire_us + transactions * tx_overhead_us) / 1e6 * 60.0 / minutes;
+}
+
+Summary summarize(const SessionResult& r) {
+  Summary s;
+  s.name = r.name;
+  s.what = r.what;
+  s.minutes = r.minutes;
+  s.frames = r.frames.size();
+  s.power_commands = r.power_commands;
+  const Counters& c = r.counters;
+  std::vector<double> pages, changed, span, bbox, runs, pp, bb;
+  std::map<std::string, std::vector<const FrameStat*>> kinds;
+  const BusCost full = cost_full();
+  for (const FrameStat& f : r.frames) {
+    pages.push_back(f.diff.pages);
+    changed.push_back(f.diff.changed_bytes);
+    span.push_back(f.diff.span_bytes);
+    bbox.push_back(f.diff.bbox_bytes);
+    runs.push_back(f.diff.runs);
+    const BusCost cp = cost_per_page(f.diff), cb = cost_bbox(f.diff);
+    pp.push_back(cp.bytes);
+    bb.push_back(cb.bytes);
+    if (f.diff.pages == 0) ++s.identical;
+    kinds[f.kind].push_back(&f);
+    s.full.bytes += full.bytes;
+    s.full.transactions += full.transactions;
+    s.full.wire_us += wire_us(full);
+    s.per_page.bytes += cp.bytes;
+    s.per_page.transactions += cp.transactions;
+    s.per_page.wire_us += wire_us(cp);
+    s.bbox.bytes += cb.bytes;
+    s.bbox.transactions += cb.transactions;
+    s.bbox.wire_us += wire_us(cb);
+  }
+  s.pages = dist(pages);
+  s.changed_bytes = dist(changed);
+  s.span_bytes = dist(span);
+  s.bbox_bytes = dist(bbox);
+  s.runs = dist(runs);
+  s.per_page_bus_bytes = dist(pp);
+  s.bbox_bus_bytes = dist(bb);
+  for (const auto& [kind, list] : kinds) {
+    Summary::Kind k;
+    k.n = list.size();
+    std::vector<double> kp, ks, kb;
+    for (const FrameStat* f : list) {
+      kp.push_back(f->diff.pages);
+      ks.push_back(cost_per_page(f->diff).bytes);
+      kb.push_back(cost_bbox(f->diff).bytes);
+    }
+    k.pages = dist(kp);
+    k.per_page_bus_bytes = dist(ks);
+    k.bbox_bus_bytes = dist(kb);
+    s.by_kind.emplace_back(kind, k);
+  }
+  if (r.minutes <= 0) return s;
+  const double per_min = 1.0 / r.minutes;
+  const double secs = r.minutes * 60.0;
+  s.events_per_s = static_cast<double>(c.handled) / secs;
+  s.commands_per_s = static_cast<double>(c.commands_total()) / secs;
+  s.frames_per_min = static_cast<double>(s.frames) * per_min;
+  s.core_ticks_periodic_per_min = static_cast<double>(c.ticks_periodic) * per_min;
+  s.core_ticks_deadline_per_min = static_cast<double>(c.ticks_deadline) * per_min;
+  s.arm_timer_per_min = static_cast<double>(c.commands[static_cast<std::size_t>(CommandType::ArmTimer)]) * per_min;
+  s.wake_core_timers = s.core_ticks_periodic_per_min + s.core_ticks_deadline_per_min;
+  s.wake_wdt_feed = static_cast<double>(c.feed_wakes) * per_min;
+  s.wake_reed_irq = static_cast<double>(c.events[static_cast<std::size_t>(EventType::ReedEdge)]) * per_min;
+  s.wake_button_irq = static_cast<double>(c.events[static_cast<std::size_t>(EventType::ButtonEdge)]) * per_min;
+  s.wake_battery = 5.0 * static_cast<double>(c.commands[static_cast<std::size_t>(CommandType::SampleBattery)]) * per_min;
+  // The display thread's pass itself runs in the app thread's wake-up (it is woken by the command);
+  // what wakes the CPU again is the end of each I2C transaction.
+  s.wake_i2c = (2.0 * static_cast<double>(c.commands[static_cast<std::size_t>(CommandType::DisplayFrame)]) +
+                static_cast<double>(c.commands[static_cast<std::size_t>(CommandType::DisplayPower)])) *
+               per_min;
+  s.wake_total = s.wake_core_timers + s.wake_wdt_feed + s.wake_reed_irq + s.wake_button_irq + s.wake_battery +
+                 s.wake_i2c;
+  return s;
+}
+
 Dist dist(std::vector<double> v) {
   Dist d;
   d.n = v.size();
@@ -209,6 +292,7 @@ Dist dist(std::vector<double> v) {
     std::size_t i = static_cast<std::size_t>(std::ceil(q * static_cast<double>(v.size())));
     return v[i == 0 ? 0 : i - 1];
   };
+  d.min = v.front();
   d.median = rank(0.5);
   d.p95 = rank(0.95);
   d.max = v.back();

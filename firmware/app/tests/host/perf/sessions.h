@@ -56,9 +56,54 @@ SessionResult run_session(Session s);
 
 // Order statistics of a sample (nearest-rank percentiles); all 0 for an empty sample.
 struct Dist {
-  double median = 0, p95 = 0, max = 0, mean = 0;
+  double median = 0, p95 = 0, max = 0, mean = 0, min = 0;
   std::size_t n = 0;
 };
 Dist dist(std::vector<double> v);
+
+// Bus totals of one strategy over a window.
+struct BusTotals {
+  double bytes = 0;
+  double transactions = 0;
+  double wire_us = 0;  // wire time only (frame_diff.h)
+  // Bus-active seconds per hour of this window with `tx_overhead_us` of driver time per transaction.
+  double seconds_per_hour(double minutes, double tx_overhead_us) const;
+};
+
+// Bluetooth radio events per minute, a MODEL from the configuration (prj.conf, adv_policy.h), not
+// a measurement: a connection event every 90-105 ms (CONFIG_BT_PERIPHERAL_PREF_MIN/MAX_INT 72/84 x
+// 1.25 ms, latency 0) while a Watch is connected; slow advertising every 1022.5 ms otherwise.
+inline constexpr double kBleConnEventsPerMinMin = 60000.0 / 105.0;  // 571
+inline constexpr double kBleConnEventsPerMinMax = 60000.0 / 90.0;   // 667
+inline constexpr double kBleSlowAdvEventsPerMin = 60000.0 / 1022.5;  // 58.7
+
+// The headline numbers of a session (perf_host prints them; test_perf_replay.cpp pins them).
+struct Summary {
+  std::string name, what;
+  double minutes = 0;
+  std::size_t frames = 0, identical = 0;
+  std::uint64_t power_commands = 0;
+  Dist pages, changed_bytes, span_bytes, bbox_bytes, runs, per_page_bus_bytes, bbox_bus_bytes;
+  BusTotals full, per_page, bbox;
+  double events_per_s = 0, commands_per_s = 0, frames_per_min = 0;
+  // Core timer ticks per minute: the expiries of the core's ArmTick and ArmTimer timers.
+  double core_ticks_periodic_per_min = 0, core_ticks_deadline_per_min = 0, arm_timer_per_min = 0;
+  // All CPU wake-ups per minute, modelled from the replay (Bluetooth not included, see above):
+  double wake_core_timers = 0;     // = the two core timer tick rates
+  double wake_wdt_feed = 0;        // app thread take() timeouts (every 20 s without an event)
+  double wake_reed_irq = 0;        // GPIO interrupt per reed edge (2 per revolution)
+  double wake_button_irq = 0;      // GPIO interrupt per button edge
+  double wake_battery = 0;         // SampleBattery: 5 SAADC conversions on the work queue
+  double wake_i2c = 0;             // TWIM end-of-transaction interrupts while the display thread
+                                   // waits in WFI: 2 per full frame today, 1 per power command
+  double wake_total = 0;
+  struct Kind {
+    std::size_t n = 0;
+    Dist pages, per_page_bus_bytes, bbox_bus_bytes;
+  };
+  std::vector<std::pair<std::string, Kind>> by_kind;  // sorted by name
+};
+
+Summary summarize(const SessionResult& r);
 
 }  // namespace xbike::perf

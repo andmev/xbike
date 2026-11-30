@@ -3,7 +3,9 @@
 // with a script of events, emulates the adapter layer the way the app thread does (1 Hz ArmTick
 // timer, one-shot ArmTimer, SampleBattery replies, DisconnectAll), and hands every DisplayFrame
 // to a sink in the SSD1306 page layout (display/frame_convert.h) together with the view it shows.
-// It counts events, commands and timer wake-ups so that rates per state can be computed.
+// It counts events, commands, the core's timer ticks and the app thread's watchdog-feed wake-ups
+// (modelled: the thread's take() times out after CONFIG_XBIKE_WDT_FEED_INTERVAL_MS without an
+// event), so that rates per state can be computed.
 //
 // Reusable: R4 (partial updates) can replay the same sessions through its own frame sink.
 // Not part of the product image; plain C++17, no Zephyr.
@@ -25,6 +27,8 @@ using xbike::app::display::PageFrame;
 
 constexpr std::uint64_t kSec = kTicksPerSecond;
 constexpr std::uint64_t kMin = 60ULL * kSec;
+// CONFIG_XBIKE_WDT_FEED_INTERVAL_MS (20000): the app thread's longest wait for an event.
+constexpr std::uint64_t kWdtFeedTicks = 20ULL * kSec;
 constexpr std::size_t kEventTypes = static_cast<std::size_t>(EventType::ButtonEdge) + 1;
 constexpr std::size_t kCommandTypes = static_cast<std::size_t>(CommandType::EnterBootloader) + 1;
 
@@ -34,8 +38,9 @@ const char* command_name(CommandType t);
 struct Counters {
   std::array<std::uint64_t, kEventTypes> events{};
   std::array<std::uint64_t, kCommandTypes> commands{};
-  std::uint64_t ticks_periodic = 0;  // 1 Hz timer expiries (each a wake-up of the app thread)
-  std::uint64_t ticks_deadline = 0;  // one-shot timer expiries
+  std::uint64_t ticks_periodic = 0;  // core timer ticks: 1 Hz ArmTick expiries
+  std::uint64_t ticks_deadline = 0;  // core timer ticks: one-shot ArmTimer expiries
+  std::uint64_t feed_wakes = 0;      // app thread woke with no event, only to feed the watchdog
   std::uint64_t handled = 0;         // events handled in all
 
   std::uint64_t commands_total() const;
@@ -63,13 +68,16 @@ class Replay {
   std::uint64_t now() const { return now_; }
   const Counters& counters() const { return counters_; }
   const AppCore& core() const { return core_; }
-  UiBrightness panel() const { return panel_; }
   bool stopped() const { return stopped_; }  // EnterLowBattery or EnterBootloader was executed
+
+  // The emulated adapter layer for one command (what AppThread::execute does). Public so that its
+  // timer semantics can be tested directly.
+  void apply(const Command& c);
 
  private:
   void advance_to(std::uint64_t t);
   void handle(const Event& e);
-  void execute(const Command& c);
+  void account_feed(std::uint64_t t);
 
   AppCore core_;
   CommandQueue out_;
@@ -79,7 +87,7 @@ class Replay {
   std::uint64_t periodic_at_ = kNoDeadline;
   std::uint64_t deadline_at_ = kNoDeadline;
   std::vector<Event> replies_;  // adapter replies, in time order
-  UiBrightness panel_ = UiBrightness::Off;
+  std::uint64_t last_wake_ = 0;  // the app thread's last event or feed wake-up
   bool stopped_ = false;
 };
 

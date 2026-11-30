@@ -8,8 +8,8 @@
 //      the core's events, commands and timer wake-ups per state.
 // Output: one JSON object between the lines "PERF-JSON-BEGIN" and "PERF-JSON-END", then a table.
 // Options: --repeats N (timing repeats, default 7), --iterations N (renders per repeat, default 4000),
-//          --json FILE (also write the JSON there), --tx-overhead-us X (driver time per I2C
-//          transaction for the bus model, default 0 = wire time only).
+//          --json FILE (also write the JSON there). Bus time is given for 0, 150 and 300 us of driver
+//          time per I2C transaction (unmeasured; the board's disp_wr gives the real figure).
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -140,7 +140,6 @@ class CountingCanvas : public Canvas {
 struct Options {
   int repeats = 7;
   int iterations = 4000;
-  double tx_overhead_us = 0.0;
   std::string json_path;
 };
 
@@ -148,7 +147,7 @@ volatile std::uint32_t g_sink = 0;  // keeps the timed work from being optimised
 
 using Clock = std::chrono::steady_clock;
 
-// Nanoseconds per call of `f`: median, min and max over the repeats.
+// Nanoseconds per call of `f`: median, min and max over the repeats (Dist::min is the minimum).
 template <typename F>
 Dist time_ns(const Options& o, F&& f) {
   std::vector<double> per_call;
@@ -158,9 +157,7 @@ Dist time_ns(const Options& o, F&& f) {
     const auto t1 = Clock::now();
     per_call.push_back(std::chrono::duration<double, std::nano>(t1 - t0).count() / o.iterations);
   }
-  Dist d = dist(per_call);
-  d.mean = *std::min_element(per_call.begin(), per_call.end());  // reused as "min" below
-  return d;
+  return dist(per_call);
 }
 
 std::string num(double v) {
@@ -178,10 +175,6 @@ std::string dist_json(const Dist& d) {
          ",\"mean\":" + num(d.mean) + ",\"n\":" + num(static_cast<double>(d.n)) + "}";
 }
 
-struct StrategyTotals {
-  double bytes = 0, transactions = 0, wire_us = 0;
-};
-
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -191,16 +184,15 @@ int main(int argc, char** argv) {
     if (a == "--repeats" && i + 1 < argc) o.repeats = std::max(1, std::atoi(argv[++i]));
     else if (a == "--iterations" && i + 1 < argc) o.iterations = std::max(1, std::atoi(argv[++i]));
     else if (a == "--json" && i + 1 < argc) o.json_path = argv[++i];
-    else if (a == "--tx-overhead-us" && i + 1 < argc) o.tx_overhead_us = std::atof(argv[++i]);
     else {
-      std::fprintf(stderr, "usage: %s [--repeats N] [--iterations N] [--json FILE] [--tx-overhead-us X]\n", argv[0]);
+      std::fprintf(stderr, "usage: %s [--repeats N] [--iterations N] [--json FILE]\n", argv[0]);
       return 2;
     }
   }
   std::ostringstream js;
   std::ostringstream tab;
   js << "{\"schema\":1,\"tool\":\"perf_host\",\"repeats\":" << o.repeats << ",\"iterations\":" << o.iterations
-     << ",\"tx_overhead_us\":" << num(o.tx_overhead_us);
+     << "";
 
   // ---- 1. render cost ---------------------------------------------------------------------------
   js << ",\"render\":[";
@@ -225,13 +217,13 @@ int main(int argc, char** argv) {
     }
     worst_ns = std::max(worst_ns, t.median);
     js << (first ? "" : ",") << "{\"view\":\"" << n.name << "\",\"pixel_writes\":" << c.pixels
-       << ",\"fills\":" << c.fills << ",\"ns_median\":" << num(t.median) << ",\"ns_min\":" << num(t.mean)
+       << ",\"fills\":" << c.fills << ",\"ns_median\":" << num(t.median) << ",\"ns_min\":" << num(t.min)
        << ",\"ns_max\":" << num(t.max) << "}";
     first = false;
     char line[160];
     std::snprintf(line, sizeof(line), "  %-26s %7llu %6llu  %8.0f [%.0f..%.0f]\n", n.name.c_str(),
                   static_cast<unsigned long long>(c.pixels), static_cast<unsigned long long>(c.fills), t.median,
-                  t.mean, t.max);
+                  t.min, t.max);
     tab << line;
   }
   js << "],\"render_worst\":{\"view\":\"" << worst_name << "\",\"pixel_writes\":" << worst_pixels
@@ -255,13 +247,13 @@ int main(int argc, char** argv) {
       const FrameDiff d = diff_frames(a, b);
       g_sink = g_sink + static_cast<std::uint32_t>(d.pages);
     });
-    js << ",\"convert\":{\"to_pages_ns_median\":" << num(conv.median) << ",\"to_pages_ns_min\":" << num(conv.mean)
+    js << ",\"convert\":{\"to_pages_ns_median\":" << num(conv.median) << ",\"to_pages_ns_min\":" << num(conv.min)
        << ",\"to_pages_ns_max\":" << num(conv.max) << ",\"diff_ns_median\":" << num(dif.median)
-       << ",\"diff_ns_min\":" << num(dif.mean) << ",\"diff_ns_max\":" << num(dif.max) << "}";
+       << ",\"diff_ns_min\":" << num(dif.min) << ",\"diff_ns_max\":" << num(dif.max) << "}";
     char line[200];
     std::snprintf(line, sizeof(line), "  to_pages (frame conversion)        %8.0f ns [%.0f..%.0f]\n"
                   "  diff_frames (page/column diff)     %8.0f ns [%.0f..%.0f]\n",
-                  conv.median, conv.mean, conv.max, dif.median, dif.mean, dif.max);
+                  conv.median, conv.min, conv.max, dif.median, dif.min, dif.max);
     tab << line;
   }
 
@@ -270,62 +262,41 @@ int main(int argc, char** argv) {
   const double full_wire = wire_us(full);
   js << ",\"bus\":{\"scl_hz\":400000,\"bits_per_byte\":" << kBitsPerByte << ",\"full_frame_bytes\":" << full.bytes
      << ",\"full_frame_transactions\":" << full.transactions << ",\"full_frame_wire_us\":" << num(full_wire)
-     << ",\"full_frame_us_with_overhead\":" << num(full_wire + full.transactions * o.tx_overhead_us) << "}";
+     << "}";
   {
     char line[200];
     std::snprintf(line, sizeof(line),
                   "\nBUS MODEL: full frame = %d bytes in %d transactions = %.1f us on the wire at 400 kHz "
-                  "(+%.0f us per transaction assumed)\n",
-                  full.bytes, full.transactions, full_wire, o.tx_overhead_us);
+                  "(plus the driver's time per transaction: see the sensitivity table)\n",
+                  full.bytes, full.transactions, full_wire);
     tab << line;
   }
 
   // ---- 4. sessions ------------------------------------------------------------------------------
-  js << ",\"sessions\":{";
+  js << ",\"bus_overheads_us\":[0,150,300],\"sessions\":{";
   tab << "\nSESSIONS (deterministic: identical on every run)\n";
-  tab << "  session                  min    ev/s   cmd/s  tickP/min tickD/min armT/min frames/min ident  "
-         "pages med/p95/max  bytes/frame full|page med,p95|bbox med,p95   bus s/h full|page|bbox\n";
+  tab << "  session                   min    ev/s   cmd/s  coreTickP/min coreTickD/min armT/min frames/min ident  "
+         "pages med/p95/max  bus bytes/frame full|page med,p95|rect med,p95\n";
+  std::ostringstream bus_tab, wake_tab;
+  bus_tab << "\nBUS-ACTIVE SECONDS PER HOUR by driver time per transaction (full | per-page | rectangle)\n"
+          << "  session                    0 us                    150 us                  300 us\n";
+  wake_tab << "\nCPU WAKE-UPS PER MINUTE (modelled; Bluetooth radio events not included, see the ledger)\n"
+           << "  session                  core-timer  wdt-feed  reed-irq  button-irq  battery  i2c(full)   total\n";
   first = true;
-  for (Session& s : all_sessions()) {
-    const SessionResult r = run_session(s);
-    const double secs = r.minutes * 60.0;
+  for (Session& sess : all_sessions()) {
+    const SessionResult r = run_session(sess);
+    const Summary m = summarize(r);
     const Counters& c = r.counters;
-    std::vector<double> pages, changed, span, bbox, runs, page_bytes, bbox_bytes;
-    std::map<std::string, std::vector<const FrameStat*>> by_kind;
-    StrategyTotals tf, tp, tb;
-    std::size_t identical = 0;
-    for (const FrameStat& f : r.frames) {
-      pages.push_back(f.diff.pages);
-      changed.push_back(f.diff.changed_bytes);
-      span.push_back(f.diff.span_bytes);
-      bbox.push_back(f.diff.bbox_bytes);
-      runs.push_back(f.diff.runs);
-      const BusCost cp = cost_per_page(f.diff), cb = cost_bbox(f.diff);
-      page_bytes.push_back(cp.bytes);
-      bbox_bytes.push_back(cb.bytes);
-      if (f.diff.pages == 0) ++identical;
-      by_kind[f.kind].push_back(&f);
-      tf.bytes += full.bytes;
-      tf.transactions += full.transactions;
-      tf.wire_us += wire_us(full) + full.transactions * o.tx_overhead_us;
-      tp.bytes += cp.bytes;
-      tp.transactions += cp.transactions;
-      tp.wire_us += wire_us(cp) + cp.transactions * o.tx_overhead_us;
-      tb.bytes += cb.bytes;
-      tb.transactions += cb.transactions;
-      tb.wire_us += wire_us(cb) + cb.transactions * o.tx_overhead_us;
-    }
-    const double per_min = r.minutes > 0 ? 1.0 / r.minutes : 0;
-    const double per_hour_s = r.minutes > 0 ? 60.0 / r.minutes / 1e6 : 0;  // us in window -> s per hour
-    const Dist dp = dist(pages), dpb = dist(page_bytes), dbb = dist(bbox_bytes);
-    js << (first ? "" : ",") << "\"" << r.name << "\":{\"what\":\"" << r.what << "\",\"minutes\":" << num(r.minutes)
-       << ",\"events\":" << c.handled << ",\"events_per_s\":" << num(c.handled / secs)
-       << ",\"commands\":" << c.commands_total() << ",\"commands_per_s\":" << num(c.commands_total() / secs)
-       << ",\"ticks_periodic_per_min\":" << num(c.ticks_periodic * per_min)
-       << ",\"ticks_deadline_per_min\":" << num(c.ticks_deadline * per_min)
-       << ",\"timer_wakeups_per_min\":" << num((c.ticks_periodic + c.ticks_deadline) * per_min)
-       << ",\"arm_timer_per_min\":"
-       << num(c.commands[static_cast<std::size_t>(CommandType::ArmTimer)] * per_min);
+    js << (first ? "" : ",") << "\"" << m.name << "\":{\"what\":\"" << m.what << "\",\"minutes\":" << num(m.minutes)
+       << ",\"events\":" << c.handled << ",\"events_per_s\":" << num(m.events_per_s)
+       << ",\"commands\":" << c.commands_total() << ",\"commands_per_s\":" << num(m.commands_per_s)
+       << ",\"core_timer_ticks_periodic_per_min\":" << num(m.core_ticks_periodic_per_min)
+       << ",\"core_timer_ticks_deadline_per_min\":" << num(m.core_ticks_deadline_per_min)
+       << ",\"arm_timer_per_min\":" << num(m.arm_timer_per_min)
+       << ",\"cpu_wakeups_per_min_model\":{\"core_timers\":" << num(m.wake_core_timers)
+       << ",\"wdt_feed\":" << num(m.wake_wdt_feed) << ",\"reed_irq\":" << num(m.wake_reed_irq)
+       << ",\"button_irq\":" << num(m.wake_button_irq) << ",\"battery_saadc\":" << num(m.wake_battery)
+       << ",\"i2c_full_frames\":" << num(m.wake_i2c) << ",\"total_without_ble\":" << num(m.wake_total) << "}";
     js << ",\"events_by_type\":{";
     bool f2 = true;
     for (std::size_t i = 0; i < kEventTypes; ++i) {
@@ -340,54 +311,69 @@ int main(int argc, char** argv) {
       js << (f2 ? "" : ",") << "\"" << command_name(static_cast<CommandType>(i)) << "\":" << c.commands[i];
       f2 = false;
     }
-    js << "},\"frames\":" << r.frames.size() << ",\"frames_per_min\":" << num(r.frames.size() * per_min)
-       << ",\"identical_frames\":" << identical << ",\"display_power_commands\":" << r.power_commands
-       << ",\"pages\":" << dist_json(dp) << ",\"changed_bytes\":" << dist_json(dist(changed))
-       << ",\"span_bytes\":" << dist_json(dist(span)) << ",\"bbox_bytes\":" << dist_json(dist(bbox))
-       << ",\"column_runs\":" << dist_json(dist(runs)) << ",\"bus_bytes_per_frame\":{\"full\":" << full.bytes
-       << ",\"per_page\":" << dist_json(dpb) << ",\"bbox\":" << dist_json(dbb) << "}"
-       << ",\"bus\":{\"full\":{\"bytes\":" << num(tf.bytes) << ",\"transactions\":" << num(tf.transactions)
-       << ",\"active_s_per_hour\":" << num(tf.wire_us * per_hour_s) << "},\"per_page\":{\"bytes\":" << num(tp.bytes)
-       << ",\"transactions\":" << num(tp.transactions) << ",\"active_s_per_hour\":" << num(tp.wire_us * per_hour_s)
-       << "},\"bbox\":{\"bytes\":" << num(tb.bytes) << ",\"transactions\":" << num(tb.transactions)
-       << ",\"active_s_per_hour\":" << num(tb.wire_us * per_hour_s) << "}}";
-    js << ",\"by_transition\":{";
+    js << "},\"frames\":" << m.frames << ",\"frames_per_min\":" << num(m.frames_per_min)
+       << ",\"identical_frames\":" << m.identical << ",\"display_power_commands\":" << m.power_commands
+       << ",\"pages\":" << dist_json(m.pages) << ",\"changed_bytes\":" << dist_json(m.changed_bytes)
+       << ",\"span_bytes\":" << dist_json(m.span_bytes) << ",\"bbox_bytes\":" << dist_json(m.bbox_bytes)
+       << ",\"column_runs\":" << dist_json(m.runs) << ",\"bus_bytes_per_frame\":{\"full\":" << cost_full().bytes
+       << ",\"per_page\":" << dist_json(m.per_page_bus_bytes) << ",\"bbox\":" << dist_json(m.bbox_bus_bytes) << "}";
+    js << ",\"bus\":{";
+    const std::pair<const char*, const BusTotals*> strategies[] = {{"full", &m.full}, {"per_page", &m.per_page}, {"bbox", &m.bbox}};
     f2 = true;
-    for (const auto& [kind, list] : by_kind) {
-      std::vector<double> kp, ks, kb;
-      for (const FrameStat* f : list) {
-        kp.push_back(f->diff.pages);
-        ks.push_back(cost_per_page(f->diff).bytes);
-        kb.push_back(cost_bbox(f->diff).bytes);
-      }
-      js << (f2 ? "" : ",") << "\"" << kind << "\":{\"n\":" << list.size() << ",\"pages\":" << dist_json(dist(kp))
-         << ",\"per_page_bytes\":" << dist_json(dist(ks)) << ",\"bbox_bytes\":" << dist_json(dist(kb)) << "}";
+    for (const auto& [sname, t] : strategies) {
+      js << (f2 ? "" : ",") << "\"" << sname << "\":{\"bytes\":" << num(t->bytes) << ",\"transactions\":"
+         << num(t->transactions) << ",\"active_s_per_hour\":{\"0\":" << num(t->seconds_per_hour(m.minutes, 0))
+         << ",\"150\":" << num(t->seconds_per_hour(m.minutes, 150)) << ",\"300\":"
+         << num(t->seconds_per_hour(m.minutes, 300)) << "}}";
+      f2 = false;
+    }
+    js << "},\"by_transition\":{";
+    f2 = true;
+    for (const auto& [kind, k] : m.by_kind) {
+      js << (f2 ? "" : ",") << "\"" << kind << "\":{\"n\":" << k.n << ",\"pages\":" << dist_json(k.pages)
+         << ",\"per_page_bytes\":" << dist_json(k.per_page_bus_bytes) << ",\"bbox_bytes\":" << dist_json(k.bbox_bus_bytes)
+         << "}";
       f2 = false;
     }
     js << "}}";
     first = false;
     char line[400];
     std::snprintf(line, sizeof(line),
-                  "  %-23s %5.1f %6.3f %6.3f %9.2f %9.2f %8.2f %10.2f %5zu  %4.0f/%3.0f/%3.0f      %d|%4.0f,%4.0f|%4.0f,%4.0f   "
-                  "%5.2f|%5.2f|%5.2f\n",
-                  r.name.c_str(), r.minutes, c.handled / secs, c.commands_total() / secs, c.ticks_periodic * per_min,
-                  c.ticks_deadline * per_min, c.commands[static_cast<std::size_t>(CommandType::ArmTimer)] * per_min,
-                  r.frames.size() * per_min, identical, dp.median, dp.p95, dp.max, full.bytes, dpb.median, dpb.p95,
-                  dbb.median, dbb.p95, tf.wire_us * per_hour_s, tp.wire_us * per_hour_s, tb.wire_us * per_hour_s);
+                  "  %-24s %5.1f %7.3f %7.3f %13.2f %13.3f %8.2f %10.2f %5zu  %4.0f/%3.0f/%3.0f      %d|%4.0f,%4.0f|%4.0f,%4.0f\n",
+                  m.name.c_str(), m.minutes, m.events_per_s, m.commands_per_s, m.core_ticks_periodic_per_min,
+                  m.core_ticks_deadline_per_min, m.arm_timer_per_min, m.frames_per_min, m.identical, m.pages.median,
+                  m.pages.p95, m.pages.max, cost_full().bytes, m.per_page_bus_bytes.median, m.per_page_bus_bytes.p95,
+                  m.bbox_bus_bytes.median, m.bbox_bus_bytes.p95);
     tab << line;
-    for (const auto& [kind, list] : by_kind) {
-      std::vector<double> kp, ks;
-      for (const FrameStat* f : list) {
-        kp.push_back(f->diff.pages);
-        ks.push_back(cost_per_page(f->diff).bytes);
-      }
-      const Dist a = dist(kp), b = dist(ks);
+    for (const auto& [kind, k] : m.by_kind) {
       std::snprintf(line, sizeof(line), "      %-8s n=%-5zu pages med %.0f p95 %.0f max %.0f; per-page bytes med %.0f p95 %.0f\n",
-                    kind.c_str(), list.size(), a.median, a.p95, a.max, b.median, b.p95);
+                    kind.c_str(), k.n, k.pages.median, k.pages.p95, k.pages.max, k.per_page_bus_bytes.median,
+                    k.per_page_bus_bytes.p95);
       tab << line;
     }
+    std::snprintf(line, sizeof(line), "  %-24s %6.2f|%6.2f|%6.2f    %6.2f|%6.2f|%6.2f    %6.2f|%6.2f|%6.2f\n", m.name.c_str(),
+                  m.full.seconds_per_hour(m.minutes, 0), m.per_page.seconds_per_hour(m.minutes, 0),
+                  m.bbox.seconds_per_hour(m.minutes, 0), m.full.seconds_per_hour(m.minutes, 150),
+                  m.per_page.seconds_per_hour(m.minutes, 150), m.bbox.seconds_per_hour(m.minutes, 150),
+                  m.full.seconds_per_hour(m.minutes, 300), m.per_page.seconds_per_hour(m.minutes, 300),
+                  m.bbox.seconds_per_hour(m.minutes, 300));
+    bus_tab << line;
+    std::snprintf(line, sizeof(line), "  %-24s %10.2f %9.2f %9.2f %11.2f %8.3f %10.2f %8.2f\n", m.name.c_str(),
+                  m.wake_core_timers, m.wake_wdt_feed, m.wake_reed_irq, m.wake_button_irq, m.wake_battery, m.wake_i2c,
+                  m.wake_total);
+    wake_tab << line;
   }
-  js << "}}";
+  js << "},\"ble_model_events_per_min\":{\"connected_min\":" << num(kBleConnEventsPerMinMin)
+     << ",\"connected_max\":" << num(kBleConnEventsPerMinMax) << ",\"slow_advertising\":" << num(kBleSlowAdvEventsPerMin)
+     << "}}";
+  tab << bus_tab.str() << wake_tab.str();
+  {
+    char line[200];
+    std::snprintf(line, sizeof(line),
+                  "  + Bluetooth (model): %.0f-%.0f connection events/min while connected, %.1f/min slow advertising\n",
+                  kBleConnEventsPerMinMin, kBleConnEventsPerMinMax, kBleSlowAdvEventsPerMin);
+    tab << line;
+  }
 
   std::printf("PERF-JSON-BEGIN\n%s\nPERF-JSON-END\n%s", js.str().c_str(), tab.str().c_str());
   if (!o.json_path.empty()) {
