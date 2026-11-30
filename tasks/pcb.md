@@ -24,8 +24,8 @@ PCB later (both sit in sockets).
 | # | Package | Status |
 |---|---|---|
 | P1 | Schematic, project XIAO symbol and footprint, footprints for every part, ERC clean, a netlist test against the table above, PDF/SVG of the schematic | done 2026-11-30 (ERC 0, 11 netlist tests) |
-| P2 | Board outline and placement, after the owner's photos and the box concept (display, buttons, USB-C edge, mounting holes) | waits for photos |
-| P3 | Routing, ground pour on both layers, DRC clean, 3D render and STEP | after P2 |
+| P2 | Board outline and placement | rev 0.1 done 2026-12-01: 30 x 49.6 mm sandwich (display and buttons front, XIAO back); dimensions still to be measured on the real parts |
+| P3 | Routing, ground pour on both layers, DRC clean, 3D render and STEP | rev 0.1 done 2026-12-01: DRC 0 errors, 27 tests |
 | P4 | Fabrication outputs (Gerbers, drill, BOM, placement), checked against the manufacturer's rules; ordering only with the owner's word | after P3 |
 | P5 | Enclosure in Fusion around the PCB STEP: window, button caps, USB-C, cable exits, mount, battery; interference check; STL | after P3 and photos |
 | P6 | Build guide for the PCB version | last |
