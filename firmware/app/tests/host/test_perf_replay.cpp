@@ -278,4 +278,14 @@ TEST_CASE("perf sessions: the harness replays the product's display configuratio
   CHECK(c.contrast_dim == kconfig_default("XBIKE_DISPLAY_CONTRAST_DIM"));
   CHECK(c.full_refresh_ms == kconfig_default("XBIKE_DISPLAY_FULL_REFRESH_S") * 1000);
   CHECK(c.promote_permille == kconfig_default("XBIKE_DISPLAY_PROMOTE_PERMILLE"));
+  // display_ssd1306.cpp: the largest write is i2c1's concatenation buffer minus the control byte.
+  std::ifstream in(XBIKE_BOARD_OVERLAY);
+  REQUIRE(in.good());
+  std::string line;
+  long concat = -1;
+  while (std::getline(in, line)) {
+    const std::size_t at = line.find("zephyr,concat-buf-size = <");
+    if (at != std::string::npos) concat = std::stol(line.substr(at + 26));
+  }
+  CHECK(c.max_write_bytes == concat - 1);
 }

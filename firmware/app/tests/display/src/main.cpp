@@ -55,6 +55,9 @@ class FakeDevice final : public DisplayDevice {
 	int write(const Region &r, const std::uint8_t *data) override
 	{
 		region_ = r;
+		if (!r.valid() || r.bytes() > max_bytes) {  // the board: -EINVAL, or -ENOSPC (TWIM)
+			return record(Op::Write, 0, -ENOSPC);
+		}
 		const int rc = record(Op::Write, 0, next_rc());
 		for (int p = 0; p < r.pages; ++p) {
 			for (int c = 0; c < r.cols; ++c) {
@@ -87,6 +90,7 @@ class FakeDevice final : public DisplayDevice {
 	int fail_next = 0;          // the next n calls fail with -EIO
 	std::int32_t bus_ms = 0;    // bus time per call: the thread blocks (the TWIM DMA wait)
 	std::uint32_t cpu_us = 0;   // CPU time per call (busy)
+	std::size_t max_bytes = kFramebufferBytes;  // larger writes fail like an overfull TWIM buffer
 	Call calls[kMaxCalls] = {};
 	atomic_t ncalls = ATOMIC_INIT(0);
 	atomic_t recovers = ATOMIC_INIT(0);
@@ -140,12 +144,12 @@ K_THREAD_STACK_ARRAY_DEFINE(g_stacks, kEngines, 4096);
 alignas(DisplayEngine) unsigned char g_engine_mem[kEngines][sizeof(DisplayEngine)];
 int g_engines;
 
-DisplayEngine &make_engine(DisplayDevice &device)
+DisplayEngine &make_engine(DisplayDevice &device, const EngineConfig &config = kConfig)
 {
 	zassert_true(g_engines < kEngines, "raise kEngines");
 	const int i = g_engines++;
 	return *new (g_engine_mem[i])
-		DisplayEngine(device, g_stacks[i], K_THREAD_STACK_SIZEOF(g_stacks[i]), kConfig);
+		DisplayEngine(device, g_stacks[i], K_THREAD_STACK_SIZEOF(g_stacks[i]), config);
 }
 
 // Started and settled: Start, BlankOn, Write(clear). Returns the call count after that.
@@ -634,6 +638,44 @@ ZTEST(display, test_the_panel_always_ends_equal_to_the_latest_frame)
 	}
 	zassert_true(failures >= 10, "failures injected: %d", failures);
 	zassert_true(e.stats().errors >= 10);
+}
+
+// R4: the board's i2c1 concatenation buffer is 257 bytes (boards/xiao_ble.overlay): no write may
+// carry more than 256 data bytes. A ride, the clear, wakes, the burn-in shift and failures, with a
+// device that fails every larger write: never a write too large, and the panel equals each frame.
+ZTEST(display, test_no_write_exceeds_the_concatenation_buffer)
+{
+	static FakeDevice dev;
+	dev.max_bytes = 256;
+	EngineConfig config = kConfig;
+	config.max_write_bytes = 256;
+	DisplayEngine &e = make_engine(dev, config);
+	zassert_ok(e.init());
+	zassert_true(e.wait_idle(1000));
+	expect_ops(dev, 0, {Op::Start, Op::BlankOn, Op::Write, Op::Write, Op::Write, Op::Write});
+	e.set_power(UiBrightness::Dim);
+	for (std::uint16_t i = 0; i < 30; ++i) {
+		if (i == 10) {
+			dev.fail_next = 1;
+		}
+		if (i == 20) {
+			e.set_power(UiBrightness::Off);
+			e.write_frame(ride_frame(90, 200));
+			zassert_true(e.wait_idle(1000));
+			e.set_power(UiBrightness::Full);
+		}
+		g_frames[1] = ride_frame(static_cast<std::uint16_t>(70 + i), 180, static_cast<std::uint8_t>(i % 7 == 0));
+		e.write_frame(g_frames[1]);
+		zassert_true(e.wait_idle(static_cast<std::int32_t>(kBackoffMs + 1000)));
+		zassert_true(same(dev.ram, pages_of(g_frames[1])), "frame %u", i);
+	}
+	for (int i = 0; i < dev.count() && i < kMaxCalls; ++i) {
+		if (dev.calls[i].op == Op::Write) {
+			zassert_true(dev.calls[i].region.bytes() <= 256, "call %d: %zu bytes", i,
+				     dev.calls[i].region.bytes());
+		}
+	}
+	zassert_equal(e.stats().errors, 1u);
 }
 
 // D3, D4: every call fails. After 3 failures in a row the bus is recovered and left alone for the

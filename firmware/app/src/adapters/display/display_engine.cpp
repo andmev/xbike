@@ -13,7 +13,7 @@ DisplayEngine::DisplayEngine(DisplayDevice &device, k_thread_stack_t *stack, std
 			     const EngineConfig &config)
     : device_(device), stack_(stack), stack_size_(stack_size), config_(config),
       panel_(device, ControlConfig{config.contrast_full, config.contrast_dim, config.full_refresh_ms,
-			     config.promote_permille})
+			     config.promote_permille, config.max_write_bytes})
 {
 	k_mutex_init(&lock_);
 	k_condvar_init(&idle_cv_);

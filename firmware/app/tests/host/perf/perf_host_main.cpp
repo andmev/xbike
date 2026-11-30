@@ -439,6 +439,27 @@ int main(int argc, char** argv) {
         first_row = false;
       }
     }
+    // ---- 6. the largest write (R4: the I2C concatenation buffer must hold 1 + this) ------------
+    tab << "\nWRITE SIZE CAP (most data bytes per device write; i2c1 concat buffer = cap + 1; product = "
+        << product_panel_config().max_write_bytes
+        << ")\n  session                  cap    writes/frame med p95 max | bus bytes | s/hour 0 / 150 / 300 us\n";
+    for (const Session& sess : pick) {
+      bool first_row = true;
+      for (const std::uint16_t cap : {1024, 512, 256, 128}) {
+        app::display::ControlConfig cfg = product_panel_config();
+        cfg.max_write_bytes = cap;
+        const SessionResult r = run_session(sess, cfg);
+        const Summary m = summarize(r);
+        char line[300];
+        std::snprintf(line, sizeof(line), "  %-24s %5u      %4.0f %4.0f %4.0f | %9llu | %6.2f %6.2f %6.2f\n",
+                      first_row ? sess.name.c_str() : "", static_cast<unsigned>(cap), m.engine_writes_per_frame.median,
+                      m.engine_writes_per_frame.p95, m.engine_writes_per_frame.max,
+                      static_cast<unsigned long long>(r.engine.bus_bytes), m.engine.seconds_per_hour(m.minutes, 0),
+                      m.engine.seconds_per_hour(m.minutes, 150), m.engine.seconds_per_hour(m.minutes, 300));
+        tab << line;
+        first_row = false;
+      }
+    }
   }
   js << "},\"ble_model_events_per_min\":{\"connected_min\":" << num(kBleConnEventsPerMinMin)
      << ",\"connected_max\":" << num(kBleConnEventsPerMinMax) << ",\"slow_advertising\":" << num(kBleSlowAdvEventsPerMin)

@@ -3,6 +3,7 @@
 // give the new frame exactly, and the region must be the smallest rectangle that does.
 #include "third_party/doctest.h"
 
+#include <algorithm>
 #include <cstring>
 #include <vector>
 
@@ -234,4 +235,35 @@ TEST_CASE("regions: random frame pairs against the oracle") {
           static_cast<std::uint8_t>(1u << (rnd() % 8));
     check_pair(before, after);
   }
+}
+
+TEST_CASE("regions: split_rows covers every region in order, within the cap, in the fewest writes") {
+  for (const std::size_t cap : {128u, 200u, 256u, 512u, 1024u}) {
+    for (int p0 = 0; p0 < kPages; ++p0)
+      for (int pages = 1; p0 + pages <= kPages; ++pages)
+        for (int c0 = 0; c0 < kDisplayWidth; c0 += 3)
+          for (int cols = 1; c0 + cols <= kDisplayWidth; cols += 5) {
+            const Region r{static_cast<std::uint8_t>(p0), static_cast<std::uint8_t>(pages),
+                           static_cast<std::uint8_t>(c0), static_cast<std::uint8_t>(cols)};
+            const RegionWrites w = split_rows(r, cap);
+            const int per = std::min<int>(pages, static_cast<int>(cap / static_cast<std::size_t>(cols)));
+            REQUIRE(w.count == (pages + per - 1) / per);
+            int next = p0;
+            for (int i = 0; i < w.count; ++i) {
+              const Region& part = w.parts[i];
+              REQUIRE(part.valid());
+              REQUIRE(part.page0 == next);
+              REQUIRE(part.col0 == r.col0);
+              REQUIRE(part.cols == r.cols);
+              REQUIRE(part.bytes() <= cap);
+              next += part.pages;
+            }
+            REQUIRE(next == p0 + pages);
+          }
+  }
+  // The whole panel at the board's 256: four bands of two pages, full width.
+  const RegionWrites w = split_rows(kWholePanel, 256);
+  REQUIRE(w.count == 4);
+  for (int i = 0; i < 4; ++i) CHECK(w.parts[i] == Region{static_cast<std::uint8_t>(2 * i), 2, 0, 128});
+  CHECK(split_rows(kWholePanel, 1024).count == 1);
 }

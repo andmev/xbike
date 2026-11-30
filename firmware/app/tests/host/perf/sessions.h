@@ -77,8 +77,8 @@ struct SessionResult {
 };
 
 // The display adapter's configuration in the product image (Kconfig.xbike defaults:
-// CONFIG_XBIKE_DISPLAY_CONTRAST_FULL / _DIM, _FULL_REFRESH_S, _PROMOTE_PERMILLE); test_perf_replay.cpp
-// checks it against Kconfig.xbike.
+// CONFIG_XBIKE_DISPLAY_CONTRAST_FULL / _DIM, _FULL_REFRESH_S, _PROMOTE_PERMILLE; the largest write
+// from i2c1's zephyr,concat-buf-size in boards/xiao_ble.overlay); test_perf_replay.cpp checks it.
 app::display::ControlConfig product_panel_config();
 
 SessionResult run_session(Session s, const app::display::ControlConfig& panel = product_panel_config());

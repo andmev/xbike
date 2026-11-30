@@ -40,6 +40,10 @@ struct ControlConfig {
 	// A rectangle covering at least this share of the panel (permille) is sent as the whole panel
 	// instead: it costs little more and counts as a full refresh. 0 = never.
 	std::uint16_t promote_permille = 0;
+	// The most data bytes one device write may carry (on the board: i2c1's zephyr,concat-buf-size
+	// minus the control byte). Larger rectangles, the whole panel included, go out as several
+	// writes of whole pages (frame_regions.h split_rows). At least kDisplayWidth.
+	std::uint16_t max_write_bytes = kFramebufferBytes;
 };
 
 // What one show() (or bring_up()) put on the bus, written or not.
@@ -100,7 +104,7 @@ class PanelControl {
 
  private:
 	bool check(int rc, const char *what);
-	bool write(const Region &r, const std::uint8_t *data);
+	bool send(const Region &r, std::uint8_t *scratch);
 
 	DisplayDevice &device_;
 	ControlConfig config_;

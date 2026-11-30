@@ -54,6 +54,7 @@ struct EngineConfig {
 	int thread_priority;
 	std::uint32_t full_refresh_ms = 0;    // ControlConfig (panel_control.h)
 	std::uint16_t promote_permille = 0;  // ControlConfig
+	std::uint16_t max_write_bytes = kFramebufferBytes;  // ControlConfig
 };
 
 class DisplayEngine final : public Display {

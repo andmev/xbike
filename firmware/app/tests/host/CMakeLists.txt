@@ -47,7 +47,8 @@ target_compile_options(xbike_app_host_tests PRIVATE -Wall -Wextra -Werror -Wconv
 target_link_options(xbike_app_host_tests PRIVATE ${HOST_FLAGS})
 # test_perf_replay.cpp checks that the harness replays the product's display configuration.
 target_compile_definitions(xbike_app_host_tests PRIVATE
-  XBIKE_KCONFIG_XBIKE="${CMAKE_CURRENT_LIST_DIR}/../../Kconfig.xbike")
+  XBIKE_KCONFIG_XBIKE="${CMAKE_CURRENT_LIST_DIR}/../../Kconfig.xbike"
+  XBIKE_BOARD_OVERLAY="${CMAKE_CURRENT_LIST_DIR}/../../boards/xiao_ble.overlay")
 add_test(NAME app_host COMMAND xbike_app_host_tests)
 
 # The files under test must stay Zephyr-free.

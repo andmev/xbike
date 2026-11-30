@@ -199,8 +199,13 @@
  * 10 pF, the module's traces, 10 cm of wire) the rise time is 0.8473 x 4.7 kOhm x 50 pF = 0.20 us,
  * inside the 0.30 us fast-mode limit; 4.7 kOhm stays inside it up to 75 pF, and is far above the
  * 3 mA sink minimum of (3.3 - 0.4) V / 3 mA = 0.97 kOhm. The Zephyr SSD1306 driver writes the
- * control byte and the data as two messages, which the TWIM driver joins in its concatenation buffer:
- * it must hold 1 + 1024 bytes (one frame) or every frame fails with -ENOSPC.
+ * control byte and the data as two messages, which the TWIM driver joins in its concatenation buffer
+ * (i2c_nrfx_twim.c: a larger write fails with -ENOSPC). The display adapter never writes more than
+ * concat-buf-size - 1 data bytes at once: larger rectangles and the whole panel go out in bands of
+ * whole pages (display/frame_regions.h split_rows; display_ssd1306.cpp passes the size).
+ * DECISION (R4, docs/perf-ledger.md section 3): 257 = 1 + two pages, 768 B of RAM less than one
+ * frame (1025) for +0.05 / +0.11 / +0.16 s of bus time per riding hour (0 / 150 / 300 us per
+ * transaction: a whole panel is 4 writes instead of 1). At least 129 (one page).
  *
  * Orientation: the usual mounting of these modules (header pins above the glass) needs column 127 on
  * SEG0 (segment-remap) and the COM scan from COM63 (com-invdir). If the picture is upside down,
@@ -216,7 +221,7 @@
 &i2c1 {
 	compatible = "nordic,nrf-twim";
 	clock-frequency = <I2C_BITRATE_FAST>;
-	zephyr,concat-buf-size = <1025>;
+	zephyr,concat-buf-size = <257>;
 
 	xbike_display: ssd1306@3c {
 		compatible = "solomon,ssd1306";

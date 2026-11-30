@@ -14,7 +14,7 @@ void PanelControl::bring_up()
 	(void)apply_power(UiBrightness::Off);
 	shadow_ = PageFrame{};
 	traffic_ = Traffic{};
-	(void)write(kWholePanel, shadow_.bytes);
+	(void)send(kWholePanel, nullptr);
 }
 
 bool PanelControl::apply_power(UiBrightness target)
@@ -70,13 +70,13 @@ Shown PanelControl::show(Framebuffer &frame, std::int64_t now_ms)
 	if (whole_next() || refresh_due ||
 	    (changed && config_.promote_permille != 0 &&
 	     r.bytes() * 1000 >= kFramebufferBytes * config_.promote_permille)) {
-		return write(kWholePanel, shadow_.bytes) ? Shown::Full : Shown::Failed;
+		return send(kWholePanel, nullptr) ? Shown::Full : Shown::Failed;
 	}
 	if (!changed) {
 		return Shown::Skipped;
 	}
 	// `frame` is converted: its bytes are scratch now.
-	const bool ok = write(r, region_data(shadow_, r, frame.data()));
+	const bool ok = send(r, frame.data());
 	return !ok ? Shown::Failed : r == kWholePanel ? Shown::Full : Shown::Partial;
 }
 
@@ -87,14 +87,22 @@ Shown PanelControl::repair(std::int64_t now_ms)
 	if (content_known_) {
 		return Shown::Skipped;
 	}
-	return write(kWholePanel, shadow_.bytes) ? Shown::Full : Shown::Failed;
+	return send(kWholePanel, nullptr) ? Shown::Full : Shown::Failed;
 }
 
-bool PanelControl::write(const Region &r, const std::uint8_t *data)
+// Writes `r` of the shadow, in as many writes as max_write_bytes needs; stops at the first failure.
+// Parts of the whole panel are full width, so contiguous in the shadow: `scratch` (r.bytes() bytes)
+// is needed only for a narrower rectangle and may be null for the whole panel.
+bool PanelControl::send(const Region &r, std::uint8_t *scratch)
 {
-	++traffic_.writes;
-	traffic_.bus_bytes += write_bus_bytes(r.bytes());
-	const bool ok = check(device_.write(r, data), "write");
+	const RegionWrites w = split_rows(r, config_.max_write_bytes);
+	bool ok = true;
+	for (int i = 0; i < w.count && ok; ++i) {
+		const Region &part = w.parts[i];
+		++traffic_.writes;
+		traffic_.bus_bytes += write_bus_bytes(part.bytes());
+		ok = check(device_.write(part, region_data(shadow_, part, scratch)), "write");
+	}
 	if (ok && r == kWholePanel) {
 		content_known_ = true;
 		rewrite_on_wake_ = false;

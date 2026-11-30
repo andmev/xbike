@@ -17,10 +17,12 @@ BUILD_ASSERT(DT_NODE_HAS_STATUS_OKAY(XBIKE_DISPLAY_NODE),
 BUILD_ASSERT(DT_PROP(XBIKE_DISPLAY_NODE, width) == xbike::kDisplayWidth &&
 		     DT_PROP(XBIKE_DISPLAY_NODE, height) == xbike::kDisplayHeight,
 	     "the panel must match the core's 128 x 64 framebuffer");
-BUILD_ASSERT(DT_PROP_OR(DT_BUS(XBIKE_DISPLAY_NODE), zephyr_concat_buf_size, 0) >=
-		     xbike::kFramebufferBytes + 1,
-	     "i2c1 needs zephyr,concat-buf-size >= 1025: the driver sends the control byte and the "
-	     "1024 frame bytes as two messages that the TWIM driver joins into one transaction");
+// The SSD1306 driver sends the control byte and the data as two messages that the TWIM driver joins
+// in its concatenation buffer: the adapter's largest write is that buffer minus the control byte.
+#define XBIKE_DISPLAY_CONCAT_BUF DT_PROP_OR(DT_BUS(XBIKE_DISPLAY_NODE), zephyr_concat_buf_size, 0)
+BUILD_ASSERT(XBIKE_DISPLAY_CONCAT_BUF >= xbike::kDisplayWidth + 1 &&
+		     XBIKE_DISPLAY_CONCAT_BUF <= xbike::kFramebufferBytes + 1,
+	     "i2c1 needs zephyr,concat-buf-size of 129 (one page + the control byte) to 1025 (a frame)");
 
 namespace xbike::app {
 
@@ -42,6 +44,7 @@ display::DisplayEngine &engine()
 			CONFIG_XBIKE_DISPLAY_THREAD_PRIORITY,
 			CONFIG_XBIKE_DISPLAY_FULL_REFRESH_S * 1000u,
 			CONFIG_XBIKE_DISPLAY_PROMOTE_PERMILLE,
+			XBIKE_DISPLAY_CONCAT_BUF - 1,
 		});
 	return adapter;
 }

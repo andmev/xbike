@@ -88,6 +88,27 @@ inline bool bounding_region(const PageSpans &spans, Region &out)
 	return true;
 }
 
+// The writes that carry `r` when one write may hold at most `max_bytes` data bytes (the I2C
+// concatenation buffer minus the control byte; max_bytes >= kDisplayWidth): bands of whole pages,
+// as many pages per write as fit, top to bottom.
+struct RegionWrites {
+	int count = 0;
+	Region parts[kPages];
+};
+
+inline RegionWrites split_rows(const Region &r, std::size_t max_bytes)
+{
+	RegionWrites w;
+	const std::size_t fit = max_bytes / r.cols;
+	const int per = fit == 0 ? 1 : fit >= static_cast<std::size_t>(r.pages) ? r.pages : static_cast<int>(fit);
+	for (int p = 0; p < r.pages; p += per) {
+		const int pages = r.pages - p < per ? r.pages - p : per;
+		w.parts[w.count++] = Region{static_cast<std::uint8_t>(r.page0 + p), static_cast<std::uint8_t>(pages),
+					    r.col0, r.cols};
+	}
+	return w;
+}
+
 // The bytes of `r` taken from a whole frame in page layout, as a write of `r` needs them (r.pages
 // rows of r.cols bytes). A region one page high or the full panel width is already contiguous in
 // `frame`: returned in place. Otherwise the rows are copied to `scratch` (r.bytes() bytes) and

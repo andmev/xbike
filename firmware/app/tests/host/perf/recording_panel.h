@@ -34,6 +34,10 @@ class RecordingPanel final : public DisplayDevice {
       ++invalid_writes;
       return record(Op::Write, r, 0, -22);
     }
+    if (r.bytes() > max_write_bytes) {  // the TWIM concatenation buffer would not hold it
+      ++oversize_writes;
+      return record(Op::Write, r, 0, -28);
+    }
     const int rc = record(Op::Write, r, 0, next_rc());
     for (int p = 0; p < r.pages; ++p) {
       for (int c = 0; c < r.cols; ++c) {
@@ -63,6 +67,8 @@ class RecordingPanel final : public DisplayDevice {
   int set_contrast(std::uint8_t c) override { return record(Op::Contrast, {}, c, next_rc()); }
   void recover() override { ++recovers; }
 
+  // The board's limit: i2c1's zephyr,concat-buf-size minus the control byte (-ENOSPC above it).
+  std::size_t max_write_bytes = kFramebufferBytes;
   // Failure injection: the next `fail_next` calls fail; or every call while fail_all.
   int fail_next = 0;
   bool fail_all = false;
@@ -71,7 +77,7 @@ class RecordingPanel final : public DisplayDevice {
   PageFrame ram{};
   bool lit = true;  // the driver's init ends with the display on
   std::uint64_t writes_ok = 0, data_bytes = 0, bus_bytes = 0, transactions = 0, whole_panel_writes = 0;
-  std::uint64_t invalid_writes = 0, recovers = 0;
+  std::uint64_t invalid_writes = 0, oversize_writes = 0, recovers = 0;
 
   bool shows(const PageFrame& f) const { return std::memcmp(ram.bytes, f.bytes, sizeof(f.bytes)) == 0; }
 

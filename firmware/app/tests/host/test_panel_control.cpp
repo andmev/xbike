@@ -454,3 +454,59 @@ TEST_CASE("panel: repair rewrites the whole panel with what it should show, only
   CHECK(c.content_known());
   CHECK(c.traffic().bus_bytes == 1036);
 }
+
+// ---- the write size cap (the board's 257-byte I2C concatenation buffer) ------------------------
+
+TEST_CASE("panel: with a write size cap no write is larger, and the oracle still holds under failures") {
+  for (const int cap_bytes : {128, 256, 512}) {
+    const auto cap = static_cast<std::uint16_t>(cap_bytes);
+    std::uint32_t rng = 1234u + cap;
+    const auto rnd = [&] {
+      rng = rng * 1664525u + 1013904223u;
+      return rng >> 8;
+    };
+    RecordingPanel d;
+    d.max_write_bytes = cap;  // a larger write fails as on the board (-ENOSPC)
+    ControlConfig cfg = kConfig;
+    cfg.max_write_bytes = cap;
+    PanelControl c(d, cfg);
+    c.bring_up();
+    REQUIRE(c.content_known());
+    CHECK(c.traffic().writes == 1024u / cap);  // the clear, in bands
+    REQUIRE(c.apply_power(UiBrightness::Dim));
+    Framebuffer f{};
+    bool must_be_full = true;
+    int partials = 0;
+    for (int step = 0; step < 4000; ++step) {
+      d.fail_next = rnd() % 20 == 0 ? 1 : 0;
+      if (rnd() % 10 < 8) {
+        for (std::uint32_t k = rnd() % 6; k > 0; --k) flip(f, static_cast<int>(rnd() % 128), static_cast<int>(rnd() % 64));
+      } else {
+        for (auto& b : f) b = static_cast<std::uint8_t>(rnd());
+      }
+      const std::size_t n = d.calls.size();
+      const Shown s = show(c, f);
+      if (s == Shown::Failed) {
+        must_be_full = true;
+        REQUIRE(d.calls.back().rc != 0);  // it stopped at the failing write
+        continue;
+      }
+      REQUIRE(d.shows(pages_of(f)));
+      partials += s == Shown::Partial;
+      if (must_be_full) {
+        REQUIRE(s == Shown::Full);
+        int next = 0;  // the whole panel in full-width bands, top to bottom
+        for (std::size_t i = n; i < d.calls.size(); ++i) {
+          REQUIRE(d.calls[i].region.page0 == next);
+          REQUIRE(d.calls[i].region.cols == 128);
+          next += d.calls[i].region.pages;
+        }
+        REQUIRE(next == kPages);
+        must_be_full = false;
+      }
+    }
+    CHECK(partials > 1000);
+    CHECK(d.oversize_writes == 0);
+    CHECK(d.invalid_writes == 0);
+  }
+}

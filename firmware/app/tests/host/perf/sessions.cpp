@@ -158,6 +158,7 @@ app::display::ControlConfig product_panel_config() {
   app::display::ControlConfig c{255, 16};
   c.full_refresh_ms = 60000;
   c.promote_permille = 750;
+  c.max_write_bytes = 256;
   return c;
 }
 
@@ -175,6 +176,7 @@ SessionResult run_session(Session s, const app::display::ControlConfig& panel_co
   // The product's panel logic with the product's configuration, brought up as the display thread
   // does at boot (blank, clear).
   RecordingPanel panel;
+  panel.max_write_bytes = panel_config.max_write_bytes;  // the board fails a larger write
   app::display::PanelControl control(panel, panel_config);
   control.bring_up();
   UiBrightness target = UiBrightness::Off;
