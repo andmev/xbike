@@ -162,7 +162,8 @@ TEST_CASE("panel: after bring_up the RAM is known clear, but a wake forgets it (
   c.bring_up();
   CHECK(c.content_known());
   REQUIRE(c.apply_power(UiBrightness::Dim));
-  CHECK_FALSE(c.content_known());
+  CHECK(c.content_known());  // believed right ...
+  CHECK(c.whole_next());      // ... but rewritten whole
   CHECK(show(c, Framebuffer{}) == Shown::Full);  // even a dark frame is written after the wake
   CHECK(show(c, Framebuffer{}) == Shown::Skipped);
 }
@@ -209,9 +210,10 @@ TEST_CASE("panel: a wake from Off writes the whole panel even for the same pictu
   PanelControl c(d, kConfig);
   lit_with(d, c, pattern(1));
   REQUIRE(c.apply_power(UiBrightness::Off));
-  CHECK(c.content_known());  // blanking keeps the RAM
+  CHECK_FALSE(c.whole_next());  // blanking keeps the RAM
   REQUIRE(c.apply_power(UiBrightness::Full));
-  CHECK_FALSE(c.content_known());
+  CHECK(c.whole_next());
+  CHECK(c.repair(0) == Shown::Skipped);  // a wake alone wants no repair: the RAM is believed right
   const std::size_t n = d.calls.size();
   CHECK(show(c, pattern(1)) == Shown::Full);
   CHECK(d.calls.size() == n + 1);
@@ -357,4 +359,98 @@ TEST_CASE("panel: random sequences with failures keep the panel equal to the fra
   CHECK(fulls > 100);
   CHECK(skips > 100);
   CHECK(fails > 100);
+}
+
+// ---- robustness: full refresh, promotion, repair (R4 step 3) -----------------------------------
+
+TEST_CASE("panel: the periodic full refresh comes with the first frame after the period") {
+  RecordingPanel d;
+  ControlConfig cfg = kConfig;
+  cfg.full_refresh_ms = 60000;
+  PanelControl c(d, cfg);
+  c.bring_up();
+  REQUIRE(c.apply_power(UiBrightness::Dim));
+  REQUIRE(show(c, pattern(1), 1000) == Shown::Full);  // after the wake: whole, at 1 s
+  Framebuffer f = pattern(1);
+  flip(f, 3, 3);
+  CHECK(show(c, f, 30000) == Shown::Partial);
+  CHECK(show(c, f, 60999) == Shown::Skipped);  // 59.999 s after the last whole write
+  CHECK(show(c, f, 61000) == Shown::Full);     // due: even the same picture is rewritten whole
+  CHECK(d.calls.back().region == kWholePanel);
+  CHECK(show(c, f, 61001) == Shown::Skipped);  // the period starts again
+  flip(f, 4, 4);
+  CHECK(show(c, f, 120000) == Shown::Partial);
+  flip(f, 5, 5);
+  CHECK(show(c, f, 121000) == Shown::Full);  // due, and changed: whole
+  CHECK(d.shows(pages_of(f)));
+}
+
+TEST_CASE("panel: a whole write for any reason restarts the refresh period; 0 = never") {
+  RecordingPanel d;
+  ControlConfig cfg = kConfig;
+  cfg.full_refresh_ms = 60000;
+  PanelControl c(d, cfg);
+  c.bring_up();
+  REQUIRE(c.apply_power(UiBrightness::Dim));
+  REQUIRE(show(c, pattern(1), 0) == Shown::Full);
+  d.fail_next = 1;
+  Framebuffer f = pattern(1);
+  flip(f, 9, 9);
+  CHECK(show(c, f, 50000) == Shown::Failed);
+  CHECK(show(c, f, 50001) == Shown::Full);     // after the failure
+  CHECK(show(c, f, 100000) == Shown::Skipped);  // 50 s after that one, not 100 s after the first
+  CHECK(show(c, f, 110001) == Shown::Full);
+
+  RecordingPanel d2;
+  PanelControl never(d2, kConfig);  // full_refresh_ms = 0
+  never.bring_up();
+  REQUIRE(never.apply_power(UiBrightness::Dim));
+  REQUIRE(show(never, pattern(1), 0) == Shown::Full);
+  CHECK(show(never, pattern(1), 24LL * 3600 * 1000) == Shown::Skipped);
+}
+
+TEST_CASE("panel: a rectangle of at least promote_permille of the panel goes out whole") {
+  RecordingPanel d;
+  ControlConfig cfg = kConfig;
+  cfg.promote_permille = 750;  // 768 of 1024 bytes
+  PanelControl c(d, cfg);
+  lit_with(d, c, Framebuffer{});
+  const auto change = [&](int pages, int cols) {
+    Framebuffer f{};
+    flip(f, 0, 0);
+    flip(f, cols - 1, pages * 8 - 1);
+    const Shown s = show(c, f);
+    CHECK(d.shows(pages_of(f)));
+    REQUIRE(show(c, Framebuffer{}) != Shown::Failed);  // back to dark (a rectangle again)
+    return s;
+  };
+  CHECK(change(6, 128) == Shown::Full);     // 768 bytes
+  CHECK(change(8, 96) == Shown::Full);      // 768
+  CHECK(change(8, 95) == Shown::Partial);   // 760
+  CHECK(change(5, 128) == Shown::Partial);  // 640
+  CHECK(change(1, 1) == Shown::Partial);
+}
+
+TEST_CASE("panel: repair rewrites the whole panel with what it should show, only when unknown") {
+  RecordingPanel d;
+  PanelControl c(d, kConfig);
+  lit_with(d, c, pattern(1));
+  std::size_t n = d.calls.size();
+  CHECK(c.repair(0) == Shown::Skipped);  // known: nothing to do
+  CHECK(d.calls.size() == n);
+  Framebuffer f = pattern(1);
+  flip(f, 64, 32);
+  d.fail_next = 1;
+  CHECK(show(c, f) == Shown::Failed);
+  CHECK_FALSE(d.shows(pages_of(f)));
+  d.fail_next = 1;
+  CHECK(c.repair(0) == Shown::Failed);
+  CHECK_FALSE(c.content_known());
+  n = d.calls.size();
+  CHECK(c.repair(0) == Shown::Full);
+  CHECK(d.calls.size() == n + 1);
+  CHECK(d.calls[n].region == kWholePanel);
+  CHECK(d.shows(pages_of(f)));  // the frame that failed, not the one before it
+  CHECK(c.content_known());
+  CHECK(c.traffic().bus_bytes == 1036);
 }

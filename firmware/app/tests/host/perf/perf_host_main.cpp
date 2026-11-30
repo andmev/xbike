@@ -403,6 +403,43 @@ int main(int argc, char** argv) {
                   m.wake_total);
     wake_tab << line;
   }
+  // ---- 5. full-refresh policy (R4 step 3): the same sessions with other panel configurations -----
+  {
+    struct Variant {
+      const char* name;
+      std::uint32_t refresh_ms;
+      std::uint16_t promote;
+    };
+    const Variant variants[] = {{"none", 0, 0},          {"every 60 s", 60000, 0},   {"every 300 s", 300000, 0},
+                                {"promote 75%", 0, 750}, {"promote 75% + 60 s", 60000, 750},
+                                {"promote 75% + 300 s", 300000, 750},
+                                {"promote 90% + 300 s", 300000, 900}};
+    tab << "\nFULL-REFRESH POLICY (the product's panel logic, other configurations; product = "
+        << product_panel_config().full_refresh_ms / 1000 << " s, promote " << product_panel_config().promote_permille
+        << " permille)\n  session                  policy                full  part  skip | s/hour 0 / 150 / 300 us | longest "
+           "without a full write\n";
+    std::vector<Session> pick;
+    for (Session& sess : all_sessions())
+      if (sess.name == "ride_60min" || sess.name == "buttons_5min" || sess.name == "state_riding") pick.push_back(sess);
+    for (const Session& sess : pick) {
+      bool first_row = true;
+      for (const Variant& v : variants) {
+        app::display::ControlConfig cfg = product_panel_config();
+        cfg.full_refresh_ms = v.refresh_ms;
+        cfg.promote_permille = v.promote;
+        const SessionResult r = run_session(sess, cfg);
+        const Summary m = summarize(r);
+        char line[300];
+        std::snprintf(line, sizeof(line), "  %-24s %-20s %5llu %5llu %5llu | %6.2f %6.2f %6.2f | %7.0f s\n",
+                      first_row ? sess.name.c_str() : "", v.name, static_cast<unsigned long long>(r.engine.full),
+                      static_cast<unsigned long long>(r.engine.partial), static_cast<unsigned long long>(r.engine.skipped),
+                      m.engine.seconds_per_hour(m.minutes, 0), m.engine.seconds_per_hour(m.minutes, 150),
+                      m.engine.seconds_per_hour(m.minutes, 300), r.engine.max_full_gap_s);
+        tab << line;
+        first_row = false;
+      }
+    }
+  }
   js << "},\"ble_model_events_per_min\":{\"connected_min\":" << num(kBleConnEventsPerMinMin)
      << ",\"connected_max\":" << num(kBleConnEventsPerMinMax) << ",\"slow_advertising\":" << num(kBleSlowAdvEventsPerMin)
      << "}}";

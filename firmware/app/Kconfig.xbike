@@ -238,6 +238,27 @@ config XBIKE_DISPLAY_BACKOFF_MS
 	  attempt per pause. DECISION: 5 s. 5.4 and D3 propose 60 s; 5 s brings a display back
 	  within seconds after a glitch during a ride, and a failed attempt costs at most two bus
 	  timeouts (2 x 100 ms) of the lowest-priority thread.
+
+config XBIKE_DISPLAY_FULL_REFRESH_S
+	int "Rewrite the whole panel at least this often while frames come (s, 0 = never)"
+	default 60
+	range 0 3600
+	help
+	  R4: the display sends only the rectangle that changed; a glitch that corrupts the panel
+	  RAM without a failed call (no reset pin, no read-back) would otherwise stay until those
+	  pixels change. The first frame this long after the last whole-panel write is sent whole.
+	  DECISION: 60 s, the burn-in shift period: the shift frame is sent whole anyway
+	  (XBIKE_DISPLAY_PROMOTE_PERMILLE), so while riding this costs nothing extra (measured:
+	  docs/perf-ledger.md section 3). No timer of its own: a static screen gets no refresh.
+
+config XBIKE_DISPLAY_PROMOTE_PERMILLE
+	int "Send a rectangle this large (permille of the panel) as the whole panel (0 = never)"
+	default 750
+	range 0 1000
+	help
+	  R4: a rectangle of at least this share of the 1024 bytes is sent as the whole panel: at
+	  most a quarter more bytes, and it counts as the full refresh. The burn-in shift (once a
+	  minute) moves the whole picture: its rectangle is about 98 % of the panel.
 # --- display adapter end ---
 
 module = XBIKE

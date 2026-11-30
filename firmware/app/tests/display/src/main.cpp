@@ -131,7 +131,9 @@ constexpr std::uint8_t kDim = 20;
 constexpr std::int64_t kBackoffMs = CONFIG_XBIKE_DISPLAY_BACKOFF_MS;
 constexpr EngineConfig kConfig{kFull, kDim, CONFIG_XBIKE_DISPLAY_BACKOFF_MS,
 			       CONFIG_XBIKE_DISPLAY_ERRORS_BEFORE_BACKOFF,
-			       CONFIG_XBIKE_DISPLAY_THREAD_PRIORITY};
+			       CONFIG_XBIKE_DISPLAY_THREAD_PRIORITY,
+			       CONFIG_XBIKE_DISPLAY_FULL_REFRESH_S * 1000u,
+			       CONFIG_XBIKE_DISPLAY_PROMOTE_PERMILLE};
 
 constexpr int kEngines = 40;
 K_THREAD_STACK_ARRAY_DEFINE(g_stacks, kEngines, 4096);
@@ -344,7 +346,7 @@ ZTEST(display, test_one_failed_write_drops_only_that_frame)
 
 	dev.fail_next = 1;
 	e.write_frame(pattern(1));
-	zassert_true(e.wait_idle(1000));
+	k_sleep(K_MSEC(50));  // failed; the thread now waits to repair the panel (not idle)
 	e.write_frame(pattern(2));
 	zassert_true(e.wait_idle(1000));
 
@@ -411,7 +413,7 @@ ZTEST(display, test_a_failed_write_is_never_followed_by_a_skip)
 	zassert_true(e.wait_idle(1000));
 	dev.fail_next = 1;
 	e.write_frame(pattern(1));
-	zassert_true(e.wait_idle(1000));
+	k_sleep(K_MSEC(50));
 	zassert_false(same(dev.ram, pages_of(pattern(1))), "the fake did not garble the region");
 	const int n = dev.count();
 	e.write_frame(pattern(1));
@@ -490,7 +492,7 @@ ZTEST(display, test_a_failed_partial_write_forces_a_full_frame)
 	zassert_true(e.wait_idle(1000));
 	dev.fail_next = 1;
 	e.write_frame(ride_frame(81, 150));
-	zassert_true(e.wait_idle(1000));
+	k_sleep(K_MSEC(50));
 	const int failed = dev.count() - 1;
 	zassert_equal(dev.calls[failed].rc, -EIO);
 	zassert_false(dev.calls[failed].region == kWholePanel, "the failed write was not partial");
@@ -506,6 +508,132 @@ ZTEST(display, test_a_failed_partial_write_forces_a_full_frame)
 	zassert_true(e.wait_idle(1000));
 	zassert_false(dev.calls[dev.count() - 1].region == kWholePanel);
 	zassert_true(same(dev.ram, pages_of(ride_frame(83, 150))));
+}
+
+// R4: the safety net. While frames come, the first one CONFIG_XBIKE_DISPLAY_FULL_REFRESH_S after
+// the last whole-panel write rewrites the whole panel, even if only a digit changed.
+ZTEST(display, test_the_periodic_full_refresh_happens)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	e.write_frame(ride_frame(80, 150));
+	zassert_true(e.wait_idle(1000));
+	const std::int64_t full_at = dev.calls[dev.count() - 1].ms;
+	const std::int64_t period = CONFIG_XBIKE_DISPLAY_FULL_REFRESH_S * 1000LL;
+	int refreshes = 0;
+	std::int64_t refreshed_at = 0;
+	for (std::uint16_t i = 1; i <= 15; ++i) {  // a frame every 5 s for 75 s
+		k_sleep(K_MSEC(5000));
+		const int n = dev.count();
+		e.write_frame(ride_frame(static_cast<std::uint16_t>(80 + i), 150));
+		zassert_true(e.wait_idle(1000));
+		zassert_equal(dev.count(), n + 1);
+		zassert_true(same(dev.ram, pages_of(ride_frame(static_cast<std::uint16_t>(80 + i), 150))));
+		if (dev.calls[n].region == kWholePanel) {
+			++refreshes;
+			refreshed_at = dev.calls[n].ms;
+		}
+	}
+	zassert_equal(refreshes, 1, "refreshes %d", refreshes);
+	zassert_true(refreshed_at - full_at >= period && refreshed_at - full_at < period + 5000,
+		     "refreshed %lld ms after the last full write", static_cast<long long>(refreshed_at - full_at));
+	zassert_equal(e.stats().full_writes, 2u);
+}
+
+// R4: a failed partial write and no further frame (a static screen): after the back-off time the
+// display thread rewrites the whole panel by itself with the picture that failed, then sleeps.
+ZTEST(display, test_a_lit_panel_left_unknown_is_repaired_without_a_new_frame)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	e.write_frame(ride_frame(80, 150));
+	zassert_true(e.wait_idle(1000));
+	dev.fail_next = 1;
+	e.write_frame(ride_frame(81, 150));
+	k_sleep(K_MSEC(50));
+	const int failed = dev.count() - 1;
+	zassert_equal(dev.calls[failed].rc, -EIO);
+	zassert_false(e.wait_idle(100), "idle with a garbled panel");
+	zassert_true(e.wait_idle(static_cast<std::int32_t>(kBackoffMs + 500)));
+	zassert_equal(dev.count(), failed + 2);
+	zassert_true(dev.calls[failed + 1].region == kWholePanel);
+	zassert_true(dev.calls[failed + 1].ms - dev.calls[failed].ms >= kBackoffMs);
+	zassert_true(same(dev.ram, pages_of(ride_frame(81, 150))), "repaired with the wrong picture");
+	// Repaired: no further wake-ups.
+	const int n = dev.count();
+	k_sleep(K_SECONDS(30));
+	zassert_equal(dev.count(), n);
+	zassert_equal(e.stats().backoffs, 0u);
+}
+
+// R4: after the back-off (three failures, bus recovery, pause) the first write is the whole panel.
+ZTEST(display, test_after_a_bus_recovery_the_whole_panel_is_rewritten)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	e.write_frame(ride_frame(80, 150));
+	zassert_true(e.wait_idle(1000));
+	dev.fail_next = 3;
+	for (std::uint16_t i = 1; i <= 3; ++i) {
+		e.write_frame(ride_frame(static_cast<std::uint16_t>(80 + i), 150));
+		k_sleep(K_MSEC(10));
+	}
+	zassert_equal(e.stats().backoffs, 1u);
+	zassert_equal(atomic_get(&dev.recovers), 1);
+	const int n = dev.count();
+	e.write_frame(ride_frame(84, 150));  // waits out the pause in the mailbox
+	zassert_true(e.wait_idle(static_cast<std::int32_t>(kBackoffMs + 500)));
+	zassert_equal(dev.count(), n + 1);
+	zassert_true(dev.calls[n].region == kWholePanel);
+	zassert_true(same(dev.ram, pages_of(ride_frame(84, 150))));
+}
+
+// R4, the oracle under injected failures: random frames (small changes, big changes, the same
+// again), power changes and failing calls. Once the thread is idle again, the panel RAM rebuilt
+// from the recorded writes equals the latest frame, every time.
+ZTEST(display, test_the_panel_always_ends_equal_to_the_latest_frame)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	std::uint32_t rng = 7;
+	const auto rnd = [&rng] {
+		rng = rng * 1664525u + 1013904223u;
+		return rng >> 8;
+	};
+	Framebuffer f = ride_frame(80, 150);
+	int failures = 0;
+	for (int step = 0; step < 80; ++step) {
+		const std::uint32_t what = rnd() % 10;
+		if (what < 6) {
+			f = ride_frame(static_cast<std::uint16_t>(60 + rnd() % 60),
+				       static_cast<std::uint16_t>(rnd() % 400),
+				       static_cast<std::uint8_t>(rnd() % 3 == 0 ? 1 : 0));
+		} else if (what < 8) {
+			f = pattern(rnd());
+		} else if (what == 8) {
+			e.set_power(UiBrightness::Off);
+			e.set_power(rnd() % 2 == 0 ? UiBrightness::Dim : UiBrightness::Full);
+		}  // else: the same frame again
+		if (rnd() % 5 == 0) {
+			dev.fail_next = 1 + static_cast<int>(rnd() % 3);
+			failures += dev.fail_next;
+		}
+		e.write_frame(f);
+		// Worst case: three failures in a row, each retried after the back-off time.
+		zassert_true(e.wait_idle(static_cast<std::int32_t>(4 * kBackoffMs + 1000)), "step %d: never idle",
+			     step);
+		zassert_true(same(dev.ram, pages_of(f)), "step %d: the panel differs from the frame", step);
+	}
+	zassert_true(failures >= 10, "failures injected: %d", failures);
+	zassert_true(e.stats().errors >= 10);
 }
 
 // D3, D4: every call fails. After 3 failures in a row the bus is recovered and left alone for the

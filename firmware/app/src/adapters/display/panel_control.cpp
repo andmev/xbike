@@ -33,12 +33,13 @@ bool PanelControl::apply_power(UiBrightness target)
 			want == Power::Full ? config_.contrast_full : config_.contrast_dim;
 		ok = check(device_.set_contrast(contrast), "contrast");
 		if (ok && (power_ == Power::Off || power_ == Power::Unknown)) {
-			// DECISION: a wake rewrites the whole panel. The SSD1306 keeps its RAM while
-			// blanked (0xAE is sleep, VDD stays on: no supply switch on this board), so the
-			// shadow is very likely still right; but the panel has no reset pin and a
+			// DECISION: the first frame after a wake rewrites the whole panel. The SSD1306
+			// keeps its RAM while blanked (0xAE is sleep, VDD stays on: no supply switch on
+			// this board), so the shadow is very likely still right and the wake itself
+			// shows the old picture as before; but the panel has no reset pin and a
 			// brown-out or ESD event while dark would go unnoticed, and a wake is rare (one
 			// per press after the timeout) while a full frame costs 23 ms. Safe choice.
-			invalidate();
+			rewrite_on_wake_ = true;
 			ok = check(device_.blanking_off(), "unblank");
 		}
 	}
@@ -46,9 +47,10 @@ bool PanelControl::apply_power(UiBrightness target)
 	return ok;
 }
 
-Shown PanelControl::show(Framebuffer &frame, std::int64_t)
+Shown PanelControl::show(Framebuffer &frame, std::int64_t now_ms)
 {
 	traffic_ = Traffic{};
+	now_ms_ = now_ms;
 	// Convert page by page into the shadow, noting the changed columns of each page.
 	PageSpans spans;
 	for (int page = 0; page < kPages; ++page) {
@@ -61,16 +63,31 @@ Shown PanelControl::show(Framebuffer &frame, std::int64_t)
 		}
 		spans[static_cast<std::size_t>(page)] = s;
 	}
-	if (!content_known_) {
+	const bool refresh_due =
+		config_.full_refresh_ms != 0 && now_ms - last_full_ms_ >= config_.full_refresh_ms;
+	Region r;
+	const bool changed = bounding_region(spans, r);
+	if (whole_next() || refresh_due ||
+	    (changed && config_.promote_permille != 0 &&
+	     r.bytes() * 1000 >= kFramebufferBytes * config_.promote_permille)) {
 		return write(kWholePanel, shadow_.bytes) ? Shown::Full : Shown::Failed;
 	}
-	Region r;
-	if (!bounding_region(spans, r)) {
+	if (!changed) {
 		return Shown::Skipped;
 	}
 	// `frame` is converted: its bytes are scratch now.
 	const bool ok = write(r, region_data(shadow_, r, frame.data()));
 	return !ok ? Shown::Failed : r == kWholePanel ? Shown::Full : Shown::Partial;
+}
+
+Shown PanelControl::repair(std::int64_t now_ms)
+{
+	traffic_ = Traffic{};
+	now_ms_ = now_ms;
+	if (content_known_) {
+		return Shown::Skipped;
+	}
+	return write(kWholePanel, shadow_.bytes) ? Shown::Full : Shown::Failed;
 }
 
 bool PanelControl::write(const Region &r, const std::uint8_t *data)
@@ -80,6 +97,8 @@ bool PanelControl::write(const Region &r, const std::uint8_t *data)
 	const bool ok = check(device_.write(r, data), "write");
 	if (ok && r == kWholePanel) {
 		content_known_ = true;
+		rewrite_on_wake_ = false;
+		last_full_ms_ = now_ms_;
 	}
 	return ok;
 }

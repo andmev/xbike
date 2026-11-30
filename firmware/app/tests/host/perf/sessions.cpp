@@ -154,7 +154,14 @@ std::string transition_kind(const UiView& a, const UiView& b) {
   return "none";
 }
 
-SessionResult run_session(Session s) {
+app::display::ControlConfig product_panel_config() {
+  app::display::ControlConfig c{255, 16};
+  c.full_refresh_ms = 60000;
+  c.promote_permille = 750;
+  return c;
+}
+
+SessionResult run_session(Session s, const app::display::ControlConfig& panel_config) {
   SessionResult r;
   r.name = s.name;
   r.what = s.what;
@@ -168,10 +175,11 @@ SessionResult run_session(Session s) {
   // The product's panel logic with the product's configuration, brought up as the display thread
   // does at boot (blank, clear).
   RecordingPanel panel;
-  app::display::PanelControl control(panel, app::display::ControlConfig{255, 16});
+  app::display::PanelControl control(panel, panel_config);
   control.bring_up();
   UiBrightness target = UiBrightness::Off;
   EngineTraffic& et = r.engine;
+  std::uint64_t last_full = s.window_from;
   const auto ms = [](std::uint64_t ticks) { return static_cast<std::int64_t>(ticks * 1000 / kSec); };
   replay.set_power_sink([&](std::uint64_t, UiBrightness level) {
     target = level;
@@ -219,6 +227,11 @@ SessionResult run_session(Session s) {
       ++et.dropped_off;
       return;
     }
+    if (shown == app::display::Shown::Full) {
+      const double gap = static_cast<double>(f.ticks - last_full) / kSec;
+      if (gap > et.max_full_gap_s) et.max_full_gap_s = gap;
+      last_full = f.ticks;
+    }
     switch (shown) {
       case app::display::Shown::Full: ++et.full; break;
       case app::display::Shown::Partial: ++et.partial; break;
@@ -249,6 +262,9 @@ SessionResult run_session(Session s) {
   }
   // Timers due exactly at the end belong to the next window.
   if (s.window_to > 0) replay.run_until(s.window_to - 1);
+  if (et.frames > 0 && s.window_to > last_full) {
+    et.max_full_gap_s = std::max(et.max_full_gap_s, static_cast<double>(s.window_to - last_full) / kSec);
+  }
   r.counters = replay.counters() - before;
   r.power_commands = replay.counters().commands[static_cast<std::size_t>(CommandType::DisplayPower)] - power_before;
   return r;

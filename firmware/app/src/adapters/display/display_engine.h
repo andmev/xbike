@@ -22,6 +22,9 @@
 // the thread ran collapse into "on": the panel never blinks.
 //
 // Failures: a failed call is counted and its frame dropped; the next request is tried normally.
+// After any failure the panel content is unknown (PanelControl::content_known()): the next write is
+// the whole panel, and if no frame comes the thread rewrites the whole panel by itself after
+// `backoff_ms` (repair), so a glitch cannot leave a half-written picture on a lit panel.
 // After `errors_before_backoff` failures in a row the bus is recovered and the thread leaves the
 // bus alone for `backoff_ms`; requests keep replacing each other in the mailbox meanwhile. Until a
 // call succeeds again, each later failure starts another pause: a dead display costs one attempt
@@ -49,6 +52,8 @@ struct EngineConfig {
 	std::uint32_t backoff_ms;
 	std::uint32_t errors_before_backoff;
 	int thread_priority;
+	std::uint32_t full_refresh_ms = 0;    // ControlConfig (panel_control.h)
+	std::uint16_t promote_permille = 0;  // ControlConfig
 };
 
 class DisplayEngine final : public Display {
@@ -75,6 +80,7 @@ class DisplayEngine final : public Display {
 	void account_errors();
 	k_timeout_t next_wait(std::int64_t now) const;
 	bool nothing_to_do() const;  // caller holds lock_
+	bool repair_wanted() const;  // lit, but what the panel shows is unknown
 
 	DisplayDevice &device_;
 	k_thread_stack_t *stack_;
@@ -102,11 +108,12 @@ class DisplayEngine final : public Display {
 	bool logged_run_ = false;   // this run of errors was logged (once per run)
 	bool backing_off_ = false;  // since the last success (logs once per run of errors)
 	std::int64_t backoff_until_ = 0;  // k_uptime_get() ms
-	std::int64_t retry_at_ = 0;       // a failed power state is retried from then on
+	std::int64_t retry_at_ = 0;       // a failed power state or a repair is retried from then on
 
 	// Any thread.
 	atomic_t written_ = ATOMIC_INIT(0);
 	atomic_t skipped_ = ATOMIC_INIT(0);
+	atomic_t full_ = ATOMIC_INIT(0);
 	atomic_t dropped_ = ATOMIC_INIT(0);
 	atomic_t errors_ = ATOMIC_INIT(0);
 	atomic_t backoffs_ = ATOMIC_INIT(0);

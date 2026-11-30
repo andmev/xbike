@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "display/panel_control.h"
 #include "frame_diff.h"
 #include "region_strategies.h"
 #include "replay.h"
@@ -60,6 +61,7 @@ struct EngineTraffic {
   double wire_us = 0;                                          // their wire time
   std::uint64_t power_calls = 0, power_bytes = 0;             // blank, unblank, contrast
   std::uint64_t mismatches = 0;  // the modelled panel RAM differed from the frame (must be 0)
+  double max_full_gap_s = 0;     // longest time without a write of the whole panel (window)
   std::vector<double> bytes_per_frame;  // per DisplayFrame (0 when skipped or dropped)
   std::vector<double> writes_per_frame;
 };
@@ -74,7 +76,12 @@ struct SessionResult {
   EngineTraffic engine;
 };
 
-SessionResult run_session(Session s);
+// The display adapter's configuration in the product image (Kconfig.xbike defaults:
+// CONFIG_XBIKE_DISPLAY_CONTRAST_FULL / _DIM, _FULL_REFRESH_S, _PROMOTE_PERMILLE); test_perf_replay.cpp
+// checks it against Kconfig.xbike.
+app::display::ControlConfig product_panel_config();
+
+SessionResult run_session(Session s, const app::display::ControlConfig& panel = product_panel_config());
 
 // Order statistics of a sample (nearest-rank percentiles); all 0 for an empty sample.
 struct Dist {

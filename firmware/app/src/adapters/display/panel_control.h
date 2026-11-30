@@ -34,6 +34,12 @@ inline constexpr std::uint32_t kContrastBusBytes = 4;
 struct ControlConfig {
 	std::uint8_t contrast_full;
 	std::uint8_t contrast_dim;
+	// Safety net: the whole panel is rewritten when it was last written whole this long ago
+	// (a glitch that corrupted the panel RAM without a failed call cannot stay longer). 0 = never.
+	std::uint32_t full_refresh_ms = 0;
+	// A rectangle covering at least this share of the panel (permille) is sent as the whole panel
+	// instead: it costs little more and counts as a full refresh. 0 = never.
+	std::uint16_t promote_permille = 0;
 };
 
 // What one show() (or bring_up()) put on the bus, written or not.
@@ -69,12 +75,18 @@ class PanelControl {
 	// is known, the whole panel if it is not. `frame` is clobbered: its 1024 bytes are free once
 	// converted and serve as the repack buffer of the rectangle.
 	Shown show(Framebuffer &frame, std::int64_t now_ms);
-	// Forget what the panel shows: the next show() writes the whole panel. The engine calls it
-	// after a bus recovery; this class calls it after every failed device call and every unblank.
+	// If content_known() is false: rewrite the whole panel with shadow() (what it should show).
+	// Full, Failed, or Skipped when the content is known (nothing to repair).
+	Shown repair(std::int64_t now_ms);
+	// Forget what the panel shows: the next show() writes the whole panel, and repair() is
+	// wanted. The engine calls it after a bus recovery; this class after every failed call.
 	void invalidate() { content_known_ = false; }
-	// The panel RAM is known to hold shadow(): the last write of the whole panel, and every write
-	// since, succeeded, no device call failed since, and the panel was not woken since.
+	// The panel RAM is believed to hold shadow(): the last write of the whole panel, and every
+	// write since, succeeded, and no device call failed since.
 	bool content_known() const { return content_known_; }
+	// The next show() writes the whole panel: the content is not known, or the panel was woken
+	// since the last write of the whole panel.
+	bool whole_next() const { return !content_known_ || rewrite_on_wake_; }
 
 	Power power() const { return power_; }
 	// Counted over every device call. consecutive_errors() is 0 after any success.
@@ -95,6 +107,9 @@ class PanelControl {
 	Power power_ = Power::Unknown;
 	PageFrame shadow_{};
 	bool content_known_ = false;
+	bool rewrite_on_wake_ = false;
+	std::int64_t now_ms_ = 0;        // of the show() in progress
+	std::int64_t last_full_ms_ = 0;  // the last successful write of the whole panel
 	Traffic traffic_{};
 	std::uint32_t errors_ = 0;
 	std::uint32_t consecutive_errors_ = 0;

@@ -12,7 +12,8 @@ namespace xbike::app::display {
 DisplayEngine::DisplayEngine(DisplayDevice &device, k_thread_stack_t *stack, std::size_t stack_size,
 			     const EngineConfig &config)
     : device_(device), stack_(stack), stack_size_(stack_size), config_(config),
-      panel_(device, ControlConfig{config.contrast_full, config.contrast_dim})
+      panel_(device, ControlConfig{config.contrast_full, config.contrast_dim, config.full_refresh_ms,
+			     config.promote_permille})
 {
 	k_mutex_init(&lock_);
 	k_condvar_init(&idle_cv_);
@@ -64,6 +65,7 @@ DisplayStats DisplayEngine::stats() const
 	DisplayStats s;
 	s.frames_written = static_cast<std::uint32_t>(atomic_get(&written_));
 	s.frames_skipped = static_cast<std::uint32_t>(atomic_get(&skipped_));
+	s.full_writes = static_cast<std::uint32_t>(atomic_get(&full_));
 	s.frames_dropped = static_cast<std::uint32_t>(atomic_get(&dropped_));
 	s.errors = static_cast<std::uint32_t>(atomic_get(&errors_));
 	s.backoffs = static_cast<std::uint32_t>(atomic_get(&backoffs_));
@@ -149,7 +151,13 @@ void DisplayEngine::thread_main()
 
 bool DisplayEngine::nothing_to_do() const
 {
-	return !frame_pending_ && want_ == target_ && panel_.power() != PanelControl::Power::Unknown;
+	return !frame_pending_ && want_ == target_ && panel_.power() != PanelControl::Power::Unknown &&
+	       !repair_wanted();
+}
+
+bool DisplayEngine::repair_wanted() const
+{
+	return target_ != UiBrightness::Off && !panel_.content_known();
 }
 
 k_timeout_t DisplayEngine::next_wait(std::int64_t now) const
@@ -157,7 +165,7 @@ k_timeout_t DisplayEngine::next_wait(std::int64_t now) const
 	if (now < backoff_until_) {
 		return K_MSEC(backoff_until_ - now);
 	}
-	if (panel_.power() == PanelControl::Power::Unknown) {  // a power state failed: retry it later
+	if (panel_.power() == PanelControl::Power::Unknown || repair_wanted()) {  // retry it later
 		return now < retry_at_ ? K_MSEC(retry_at_ - now) : K_NO_WAIT;
 	}
 	return K_FOREVER;
@@ -186,6 +194,9 @@ void DisplayEngine::pass()
 			// work_ is the display thread's until the next swap: show() may use it as scratch.
 			const perf::Stamp write_start = perf::begin();
 			const Shown shown = panel_.show(*work_, k_uptime_get());
+			if (shown == Shown::Full) {
+				atomic_inc(&full_);
+			}
 			if (shown == Shown::Skipped) {
 				atomic_inc(&skipped_);
 			} else {
@@ -194,12 +205,25 @@ void DisplayEngine::pass()
 				atomic_inc(written ? &written_ : &dropped_);
 			}
 		}
+	} else if (repair_wanted() && panel_.power() != PanelControl::Power::Unknown &&
+		   k_uptime_get() >= retry_at_) {
+		// Lit, and a failed call or a recovery left the panel unknown, and no frame came:
+		// rewrite the whole panel with what it should show.
+		const perf::Stamp write_start = perf::begin();
+		const bool ok = panel_.repair(k_uptime_get()) == Shown::Full;
+		perf::display_write(write_start, ok, panel_.traffic().bus_bytes);
+		if (ok) {
+			atomic_inc(&full_);
+		}
 	}
 	account_errors();
 
 	// Only a pass that failed again starts a pause: a pass with nothing to do (the mailbox
 	// emptied during the pause) leaves the counter as it is and the thread goes idle.
 	const bool failed_now = atomic_get(&errors_) != errors_before;
+	if (failed_now) {
+		retry_at_ = k_uptime_get() + config_.backoff_ms;  // a repair, if one is wanted, waits
+	}
 	const std::uint32_t in_a_row = panel_.consecutive_errors();
 	if (failed_now && in_a_row >= config_.errors_before_backoff) {
 		atomic_inc(&backoffs_);

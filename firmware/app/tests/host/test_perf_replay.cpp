@@ -2,6 +2,10 @@
 // docs/perf-ledger.md rest on tested code.
 #include "third_party/doctest.h"
 
+#include <fstream>
+#include <sstream>
+#include <string>
+
 #include "frame_diff.h"
 #include "replay.h"
 #include "sessions.h"
@@ -247,4 +251,31 @@ TEST_CASE("perf baseline: wake-ups per state") {
   const Summary stuck = summarize(run_session(state_stuck_button()));
   CHECK(stuck.wake_core_timers == 0);
   CHECK(stuck.wake_wdt_feed == doctest::Approx(3.0));
+}
+
+namespace {
+
+// The default of `config <name>` in Kconfig.xbike.
+long kconfig_default(const std::string& name) {
+  std::ifstream in(XBIKE_KCONFIG_XBIKE);
+  REQUIRE(in.good());
+  std::string line;
+  bool inside = false;
+  while (std::getline(in, line)) {
+    if (line.rfind("config ", 0) == 0) inside = line == "config " + name;
+    const std::size_t at = line.find("default ");
+    if (inside && at != std::string::npos) return std::stol(line.substr(at + 8));
+  }
+  FAIL("no default for " << name);
+  return -1;
+}
+
+}  // namespace
+
+TEST_CASE("perf sessions: the harness replays the product's display configuration") {
+  const app::display::ControlConfig c = product_panel_config();
+  CHECK(c.contrast_full == kconfig_default("XBIKE_DISPLAY_CONTRAST_FULL"));
+  CHECK(c.contrast_dim == kconfig_default("XBIKE_DISPLAY_CONTRAST_DIM"));
+  CHECK(c.full_refresh_ms == kconfig_default("XBIKE_DISPLAY_FULL_REFRESH_S") * 1000);
+  CHECK(c.promote_permille == kconfig_default("XBIKE_DISPLAY_PROMOTE_PERMILLE"));
 }
