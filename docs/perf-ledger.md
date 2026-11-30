@@ -669,7 +669,7 @@ capture loop pass and bracket pass), so the bound is deterministic and is a core
 | Time of that event on the board | 128 104 us measured (`h_tick` max) | about 2.5 ms **estimated** (8/416 of 128 ms, plus the ~0.1 ms of a normal Tick); to be confirmed with `h_tick` max on the bench after a stop | estimate; board _ |
 | Stop found -> result | 0 (same Tick) | 51 gaps of 7.8 ms = 0.398 s in core time (test); on the board each gap starts after its step: about 51 x (7.8 + 2.5) ms = 0.53 s | core test; board estimate |
 | Core timer wake-ups per stop | 0 extra | +51 one-shot Ticks (52 steps, the first in the Tick that finds the stop), only after a stop; the 1 Hz Tick may take one of them | core test (`test_app_coast_steps.cpp`) |
-| RAM | 512 B ring | + 512 B captured coast + about 100 B search state (release total below) | `build.sh` |
+| Release image (`build.sh ble_only release -p`): flash / RAM | 180 780 B / 51 132 B | 181 280 B / 51 769 B | +500 B flash; +637 B RAM (512 B captured coast, the search state and the 16 level costs) |
 
 The sessions of section 2.4 have no stop inside their windows (the ride ends with the window), so their numbers do
 not change: `test_perf_replay.cpp` pins them and passes unchanged. A ride with a stop every few minutes adds about
