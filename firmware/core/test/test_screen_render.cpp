@@ -411,3 +411,35 @@ TEST_CASE("screen_render: thousands of garbage views stay inside the buffer and 
   MESSAGE("worst pixel writes over the random views: " << worst);
   CHECK(worst <= kMaxPixelWrites);
 }
+
+// Mutation campaign: numbers in text keep every digit (a leading 1 included), and a battery percent
+// above 100 is drawn as 100.
+TEST_CASE("screen_render: INFO numbers keep all their digits; a percent above 100 is drawn as 100") {
+  UiView a;
+  a.screen = UiScreen::Info;
+  a.brightness = UiBrightness::Full;
+  a.battery_mv = 1500;
+  UiView b = a;
+  b.battery_mv = 500;
+  Framebuffer fa{}, fb{};
+  render(a, fa);
+  render(b, fb);
+  CHECK(fa != fb);
+  UiView r;
+  r.screen = UiScreen::Ride;
+  r.brightness = UiBrightness::Full;
+  r.battery_percent = 100;
+  UiView over = r;
+  over.battery_percent = 101;
+  Framebuffer f100{}, f101{};
+  render(r, f100);
+  render(over, f101);
+  CHECK(f100 == f101);
+  UiView low = r;
+  low.screen = UiScreen::LowBattery;
+  UiView low_over = low;
+  low_over.battery_percent = 101;
+  render(low, f100);
+  render(low_over, f101);
+  CHECK(f100 == f101);
+}

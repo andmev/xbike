@@ -91,6 +91,18 @@ TEST_CASE("app_core edges: journal records leave their unused arguments at 0") {
     s.idle(15 * kSec);
     CHECK(s.core.level_persist_pending());
     CHECK(s.journal_count(JournalType::FlashWriteDeferred) == 1);
+    // The settled level is journaled once, even though its write keeps waiting (S9).
+    for (int i = 0; i < 3; ++i) s.battery(3350);
+    s.idle(30 * kSec);
+    std::size_t button_sets = 0;
+    for (std::size_t i = 0; i < s.core.journal().size(); ++i) {
+      const JournalRecord r = s.core.journal().at(i);
+      button_sets += r.type == static_cast<std::uint8_t>(JournalType::LevelSet) &&
+                             r.arg16 == static_cast<std::uint16_t>(LevelSetOrigin::Button)
+                         ? 1
+                         : 0;
+    }
+    CHECK(button_sets == 1);
     check_unused_args(s.core.journal());
   }
 }
@@ -160,6 +172,46 @@ TEST_CASE("app_core edges: after a ride ends the ride screen shows 0 rpm and 0 W
   CHECK(s.core.ui_view().screen != UiScreen::Off);
   CHECK(s.core.ui_view().cadence_rpm == 0);
   CHECK(s.core.ui_view().power_w == 0);
+}
+
+TEST_CASE("app_core edges: after a ride the battery is sampled on the idle schedule (an hour), not sooner") {
+  Sim s;
+  s.boot(product_boot(8));
+  start_ride(s);
+  s.pedal(80, 400);  // samples every 300 s while riding
+  s.stop_pedalling();
+  while (s.core.state() == DeviceState::Active) s.idle(kSec);
+  const std::size_t m = s.mark();
+  s.idle(3590 * kSec);
+  CHECK(s.count(CommandType::SampleBattery, m) == 0);
+  s.idle(20 * kSec);
+  CHECK(s.count(CommandType::SampleBattery, m) == 1);
+}
+
+TEST_CASE("app_core edges: a LEVEL? prompt the display never showed lapses when the ride ends") {
+  AppConfig cfg;
+  cfg.ui.on_while_riding = false;  // pedalling does not light the display: the prompt waits unseen
+  Sim s(cfg);
+  s.boot(product_boot(8));
+  s.idle(61 * kSec);
+  REQUIRE(s.core.ui_view().screen == UiScreen::Off);
+  start_ride(s);
+  s.pedal(80, 30);
+  s.idle(11 * kMin);
+  REQUIRE(s.core.state() == DeviceState::Idle);
+  s.press(ButtonId::Up);  // wake
+  CHECK(s.core.ui_view().screen == UiScreen::Ride);
+}
+
+TEST_CASE("app_core edges: S9 an unchanged crash history is not written again") {
+  Sim s;
+  Boot b = product_boot(8);
+  b.reset_reason = ResetReason::Watchdog;
+  b.previous_uptime_s = 5;
+  for (std::size_t i = 0; i < 5; ++i) b.crash_uptimes[i] = 5;
+  b.crash_count = 5;
+  s.boot(b);
+  CHECK(s.count(CommandType::PersistCrashLoop) == 0);
 }
 
 TEST_CASE("app_core edges: P3 PowerClampHigh once per excursion above the model, not at the limit itself") {
@@ -273,6 +325,8 @@ TEST_CASE("app_core edges: E11 shutdown: the tick stops only if it ran; EnterLow
     }
     CHECK(ticks_off == (active ? 1u : 0u));
     CHECK(ticks_on == 0);
+    CHECK(s.journal_count(JournalType::LowBatteryShutdown) == 1);
+    check_unused_args(s.core.journal());
   }
 }
 
@@ -368,6 +422,8 @@ TEST_CASE("app_core edges: the INFO fields come from the boot and the live state
   c.fw_version = "1.2";
   t.boot(c);
   for (std::size_t i = 3; i < t.core.ui_view().fw_version.size(); ++i) CHECK(t.core.ui_view().fw_version[i] == '\0');
+  t.press(ButtonId::Up);
+  CHECK(t.core.ui_view().battery_percent == 65);  // 3.90 V
 }
 
 TEST_CASE("app_core edges: U17 the first level set from NO_LEVEL is a trust state change in the journal") {

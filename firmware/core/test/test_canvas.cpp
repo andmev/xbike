@@ -118,3 +118,12 @@ TEST_CASE("canvas: the fill hook counts the written pixels only") {
   CHECK(c.pixels == 47);
   CHECK(c.calls == before);
 }
+
+TEST_CASE("canvas: an empty rectangle on the panel writes nothing and calls no hook") {
+  Framebuffer fb{};
+  CountingCanvas c(fb, 0, 0);
+  c.fill({10, 10, 0, 5}, true);
+  c.fill({10, 10, 5, 0}, true);
+  CHECK(c.calls == 0);
+  CHECK(c.pixels == 0);
+}

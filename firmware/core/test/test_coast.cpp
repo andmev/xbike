@@ -695,3 +695,16 @@ TEST_CASE("coast: heavy-only with a reference exactly 10 % shorter than the inte
   CHECK(r->kind == CoastKind::kHeavyOnly);
   CHECK(r->reason == CoastReason::kOk);
 }
+
+TEST_CASE("coast: a reference more than 10 % shorter than the interval before it is not steady: no heavy-only") {
+  CoastDetector d;
+  const std::uint64_t prev = 11 * 1787 + 1;  // 19658 ticks: just over 10 % longer than the reference
+  const std::uint64_t ref = 10 * 1787;
+  std::uint64_t t = 1000;
+  d.on_pulse(t);
+  for (int i = 0; i < 8; ++i) d.on_pulse(t += prev);
+  d.on_pulse(t += ref);
+  const auto r = d.poll(t + CoastConfig{}.stop_timeout_ticks);
+  REQUIRE(r.has_value());
+  CHECK(r->kind == CoastKind::kNone);
+}

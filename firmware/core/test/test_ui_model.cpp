@@ -997,8 +997,8 @@ TEST_CASE("ui_model: D15 the pixel shift walks the 2 x 2 square in order, one st
   Rig r;
   r.button(press(kUp, kT0 + 1));  // wake
   const std::uint64_t t0 = kT0 + 1;
-  const std::uint8_t want[5][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}};
-  for (int step = 0; step < 5; ++step) {
+  const std::uint8_t want[6][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}};
+  for (int step = 0; step < 6; ++step) {
     CAPTURE(step);
     for (int p = 0; p < 6; ++p) r.pulse(t0 + sec(60) * static_cast<std::uint64_t>(step) + sec(10) * static_cast<std::uint64_t>(p));
     CHECK(r.m.view().shift_x == want[step][0]);

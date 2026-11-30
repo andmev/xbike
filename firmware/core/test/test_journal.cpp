@@ -550,3 +550,13 @@ TEST_CASE("crash_loop: a sixth reset drops exactly the oldest, the others keep t
   CHECK(c.uptime_at(3) == 55);
   CHECK(c.uptime_at(4) == 66);
 }
+
+TEST_CASE("journal: at(size()) of a full, wrapped ring is all zeros, not the oldest record") {
+  Journal j;
+  fill(j, kJournalCapacity + 6, 1);
+  const JournalRecord r = j.at(j.size());
+  CHECK(r.uptime_s == 0);
+  CHECK(r.type == 0);
+  CHECK(r.arg8 == 0);
+  CHECK(r.arg16 == 0);
+}
