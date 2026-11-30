@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "third_party/doctest.h"
@@ -993,16 +994,28 @@ TEST_CASE("ui: a zero configuration cannot hang (periods are at least one tick)"
 
 // ---- Mutation campaign (docs/mutation-report.md) ---------------------------------------------------
 
-TEST_CASE("ui_model: D15 the pixel shift walks the 2 x 2 square in order, one step per minute while on") {
+// Architecture 3.4.1 "Pixel shift": one pixel once per minute while on, cycling through the 4 offsets
+// of a 2 x 2 square and wrapping. The order of the offsets is not specified, so it is not pinned.
+TEST_CASE("ui_model: D15 the pixel shift moves one pixel per minute, visits all four offsets and wraps") {
   Rig r;
   r.button(press(kUp, kT0 + 1));  // wake
   const std::uint64_t t0 = kT0 + 1;
-  const std::uint8_t want[6][2] = {{0, 0}, {1, 0}, {1, 1}, {0, 1}, {0, 0}, {1, 0}};
-  for (int step = 0; step < 6; ++step) {
-    CAPTURE(step);
-    for (int p = 0; p < 6; ++p) r.pulse(t0 + sec(60) * static_cast<std::uint64_t>(step) + sec(10) * static_cast<std::uint64_t>(p));
-    CHECK(r.m.view().shift_x == want[step][0]);
-    CHECK(r.m.view().shift_y == want[step][1]);
+  std::vector<std::pair<int, int>> seen;
+  for (int step = 0; step < 9; ++step) {
+    for (int p = 0; p < 6; ++p) {  // pulses keep the display on
+      r.pulse(t0 + sec(60) * static_cast<std::uint64_t>(step) + sec(10) * static_cast<std::uint64_t>(p));
+    }
+    seen.emplace_back(r.m.view().shift_x, r.m.view().shift_y);
+  }
+  CHECK(seen[0] == std::make_pair(0, 0));
+  std::set<std::pair<int, int>> first_cycle(seen.begin(), seen.begin() + 4);
+  CHECK(first_cycle.size() == 4);  // all four offsets of the square
+  for (std::size_t k = 1; k < seen.size(); ++k) {
+    CAPTURE(k);
+    const int dx = seen[k].first - seen[k - 1].first;
+    const int dy = seen[k].second - seen[k - 1].second;
+    CHECK(dx * dx + dy * dy == 1);  // one pixel per step
+    if (k >= 4) CHECK(seen[k] == seen[k - 4]);  // a cycle of four, wrapping
   }
 }
 
