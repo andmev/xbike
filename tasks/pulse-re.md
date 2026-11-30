@@ -27,6 +27,13 @@ shows a rough, plausible pulse, and zero groups per minute (or 480 / mean interv
 lines at ~119 and ~160/min look like aliased 50 Hz mains pickup. **Owner's decision (2026-11-30):** never send the grip
 pulse over BLE; show it on our display as a rough number. Next: match the display's formula closely enough for that.
 
+## Final result (2026-11-30, FW3.12)
+
+Board alone on the device: a fixed 10 Hz train (2 ms lows, 100.15 ± 0.11 ms), no beat in width or spacing. The FitShow
+slot stream was the module's 8 Hz grid beating against that train (the fixed ~119/min line). **H0 holds: the board
+gives no usable heart rate.** The display-only plan (FW3.13, FW3.14, FW3.17) is dropped. Left for the owner: keep the
+grips without heart rate, or an ECG front-end (AD8232 or similar) on the same plates.
+
 ## Hypotheses (what could carry the beat)
 
 - **H1 spacing:** the beat shifts the spacing of the 100 ms pulses (one longer or shorter gap per beat).

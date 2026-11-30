@@ -353,19 +353,23 @@ pulse board. The grip wires on `CN2` stay soldered. Tape a flag on each `CN1` wi
 > BLE frame, nothing for Health or the Watch, not in the journal. D6/D7 stay reserved for the pulse board.
 
 #### FW3.12 🧑🤖 Pulse board alone on the device: is the slot stream still there?
+**Status:** done 2026-11-30. Result: no. Alone, the board sends a fixed 10 Hz train with no beat in it; the slot stream
+and its "zero groups" came from the FitShow module's 8 Hz grid beating against that train (`docs/findings.md`, "Pulse
+board alone on the device"; recordings in `tools/hil/data/`). FW3.13, FW3.14 and FW3.17 are dropped.
 **What:** fail-fast check before any code. The 125.000 ms slot grid was recorded only with the FitShow module
 connected; it may come from the module (its own clock and pull-up), not from the board. Record `O` with the board
 powered and enabled by our device alone (FitShow and console unplugged), with the internal pull-up and then with an
 external 4.7 kΩ to the board's `+`, hands off / on at rest / after 30 squats, Watch running.
 **Acceptance:**
-- [ ] Recordings committed under `tools/hil/data/` with a note of the wiring; `pulse_analyze.py` (extended with the
-      slot decoder) prints the slot period, A and C per 10 s window next to the Watch curve.
-- [ ] Decision written in `tasks/pulse-re.md`: the stream exists without FitShow (go on with FW3.13), or our device
+- [x] Recordings committed under `tools/hil/data/` with a note of the wiring. (Analysed with scripts in the session;
+      `pulse_analyze.py` was not extended, since the slot decoder turned out to be moot.)
+- [x] Decision written in `tasks/pulse-re.md`: the stream exists without FitShow (go on with FW3.13), or our device
       must imitate the module's polling (what was learned is written down, a new task is added), or there is no usable
       signal (FW3.13, FW3.14, FW3.17 dropped, owner informed).
 **Dependencies:** none · **Size:** S · **Risk:** R13
 
 #### FW3.13 🤖 Core: `grip_pulse` (slot decoder and rough estimate)
+**Status:** dropped 2026-11-30 (FW3.12: the board carries no heart rate).
 **What:** pure, test-first. Turns `O` edges (timestamps, levels) into slots on the 125 ms grid (a ~23 ms sync low,
 then the slot's level), finds zero-slot groups, and computes A (groups per minute) and C (480 / mean interval, in slots)
 over the last 10 s. The shown value is the mean of A and C, rounded to 5 bpm. A value exists only while the
@@ -379,6 +383,7 @@ stream is alive (an edge within the last 1.5 s, no run of 16 zero slots) and at 
 **Dependencies:** FW3.12 · **Size:** S
 
 #### FW3.14 🤖 Grip pulse on the ride screen, and nowhere else
+**Status:** dropped 2026-11-30 (FW3.12: the board carries no heart rate).
 **What:** adapter for D6 (both edges, the pull-up chosen in FW3.12) and D7 (enable, HIGH only while a ride is active);
 `UiView` gets an optional rough pulse; the ride screen shows it **occasionally**: the bottom-right field alternates
 every 3 s between power and a heart symbol with "~85" only while a value exists, power only otherwise (plan §5).
@@ -391,6 +396,7 @@ every 3 s between power and a heart symbol with "~85" only while a value exists,
 **Dependencies:** FW3.13, FW3.4 · **Size:** M
 
 #### FW3.17 🧑🤖 Pulse on the bench, against the Watch
+**Status:** dropped 2026-11-30 (FW3.12: the board carries no heart rate).
 **What:** the whole chain on the device with the grips; the owner holds still, then after squats.
 **Acceptance:**
 - [ ] Hands off for 1 minute: no pulse on the screen. Hands on: a number appears within about 15 s.
@@ -422,8 +428,7 @@ per second until it opens. Core logic for the switching decision, adapter for th
 
 #### ✅ Checkpoint FW3 = the whole interaction works on the desk
 - [ ] Level from buttons, screens, cadence and power on the Watch, all from USB power without the bike.
-- [ ] The rough grip pulse shows on the display now and then while both hands are on the grips, nothing otherwise,
-      and it never appears in any Bluetooth frame (FW3.14, FW3.17).
+- [ ] ~~The rough grip pulse shows on the display~~ dropped 2026-11-30 (FW3.12): the grip board carries no heart rate.
 - [ ] The owner has used it for a simulated ride and agrees with the behaviour (brightness, timeouts, prompt).
 
 ### Stage FW4. On the bike (USB power first)

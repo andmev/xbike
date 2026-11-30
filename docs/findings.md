@@ -358,6 +358,26 @@ Apple Watch "Indoor Cycle" workout. Protocol: hold 2 min at rest, 20 squats, hol
   value; the plausible numbers seen earlier were the first seconds of a hold. **Neither the display nor the module
   measures the pulse**, and the stream itself reads 30–50 above the real pulse.
 
+### Pulse board alone on the device (2026-11-30, FW3.12)
+
+Setup: FitShow and console unplugged; the board's `+` on the device's 3V3, `−` on GND, `E` driven high by D7, `O` on
+D6 with the internal pull-up; radio silent (`CONFIG_XBIKE_BENCH_FAKE_REED=n`, probe not in listen mode). Hands off,
+hold at rest, 30 squats, hold; the Watch showed 81–83 in the holds. Recording:
+`tools/hil/data/pulse-2026-11-30-board-only.log`.
+
+- **The 125 ms slot stream is gone.** With hands on, `O` is a fixed train of ~2 ms lows every 100.15 ms (standard
+  deviation 0.11 ms over 1520 periods). Hands off: `O` stays high. A few times a minute a 330–560 ms low or high
+  appears, at moments of grip contact, not at a heartbeat rate.
+- Neither the low width nor the period varies by more than one or two timer ticks (30.5 µs): standard deviation
+  0.02–0.06 ms, with no spectral peak near the Watch's 81–83.
+- **What the FitShow-era stream really was:** the module runs its own exact 125 ms grid on the shared line. The
+  board's 10 Hz train beating against that 8 Hz grid gives a 2 Hz pattern, which is the fixed ~119/min line in every
+  FitShow recording. The "zero groups" (A and C) were this beat, not heartbeats, which is why they sat at 90–120 at any
+  real pulse. The owner's live view showed 45–50 on the board-only stream only because the slot decoder does not fit
+  a 2 ms train.
+- **Conclusion (FW3.12):** no usable heart rate is reachable from this board, alone or through the FitShow module.
+  FW3.13, FW3.14 and FW3.17 are dropped.
+
 ## Firmware with display and button support on the board, nothing soldered yet (2026-11-29, evening)
 
 Bench build from develop 781c888 (core UI, buttons adapter, display adapter, pulse probe), flashed from the Mac
