@@ -114,6 +114,20 @@ constexpr std::uint32_t apple_violations(const ConnParams &p)
 // ~100 ms (Nordic's advice for coexistence with Thread) and is the narrowest Watch-legal window
 // around it; a 1 Hz notification stream needs nothing faster.
 constexpr ConnParams kRequested{72, 96, 0, 600};
+constexpr bool operator==(const ConnParams &a, const ConnParams &b)
+{
+    return a.min_interval == b.min_interval && a.max_interval == b.max_interval &&
+           a.latency == b.latency && a.timeout == b.timeout;
+}
+
+// LE 1M PHY air time of a link-layer data PDU with `octets` payload bytes, in microseconds
+// (Core Vol 6 Part B 4.5.10: (payload + 14) x 8 us; 27 -> 328, 251 -> 2120). The bridge asks for
+// this together with its maximum length in its own data length update at connect (D2).
+constexpr std::uint16_t data_len_time_us(std::uint16_t octets)
+{
+    return static_cast<std::uint16_t>((octets + 14u) * 8u);
+}
+
 // The latency recommended for the power package (R6) to measure: the device may then skip up to
 // four empty connection events (see events_per_s_x1000 and docs/apple-ble-compliance.md).
 constexpr std::uint16_t kRecommendedLatency = 4;

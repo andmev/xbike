@@ -26,10 +26,12 @@ Host tests: `firmware/app/tests/host/` (`firmware/scripts/test_app_host.sh`); co
 
 | Status | Count | Rows |
 |---|---|---|
-| complies | 24 | A1 A2 A3 A4 A6 A7 A9 A10, C1 C3 C4 C5 C6 C7 C8 C9 C10 C11, D2, P2 P3, G2 G3 G7 |
-| fixed in this change | 6 | A5 (TX Power Level), C12 (Watch interval rule), D1 (data length extension), G4 (DIS fields), B1 (Battery Level Status), B3 (notification rule) |
-| deviation | 3 | A8 (only the cycling services are advertised), D3 (MTU 65, not ≥ the central's request), G1 (Device Name read-only) |
+| complies | 24 | A1 A2 A3 A4 A6 A7 A8 A9 A10, C1 C3 C4 C5 C6 C7 C8 C9 C10 C11, P2 P3, G2 G3 G7 |
+| fixed in this change | 7 | A5 (TX Power Level), C12 (Watch interval rule), D1 (data length extension), D2 (the bridge requests the length update at connect; order on hardware, H5), G4 (DIS fields), B1 (Battery Level Status), B3 (notification rule) |
+| deviation | 2 | D3 (MTU 65, not ≥ the central's request), G1 (Device Name read-only) |
 | n/a | 9 | C2 C13 C14, P1 P4, G5 G6, B2 B4 |
+
+Rows with a part that only the radio can show (A3, A5, D2, B1) say so and point to [Hardware checks](#hardware-checks).
 
 ## Audit table
 
@@ -41,10 +43,10 @@ Host tests: `firmware/app/tests/host/` (`firmware/scripts/test_app_host.sh`); co
 | A2 | Peripheral or Broadcaster role | should | `prj.conf` `CONFIG_BT_PERIPHERAL=y`; built `.config`: `# CONFIG_BT_CENTRAL is not set`, `# CONFIG_BT_OBSERVER is not set` | complies | build configuration |
 | A3 | Advertise on all three channels 37, 38, 39 in each event | should | `ble_cycling_zephyr.cpp` `kAdvOptions = BT_LE_ADV_OPT_CONN` (no `BT_LE_ADV_OPT_DISABLE_CHAN_3x`), used in `run_adv()` | complies (code; the on-air channel use was not sniffed) | `static_assert` on `kAdvOptions` (ble_cycling_zephyr.cpp, "advertise on channels 37, 38 and 39") |
 | A4 | ADV_IND / ADV_NOCONN_IND / ADV_SCAN_IND; no ADV_DIRECT_IND | should | `run_adv()`: `options = kAdvOptions` (connectable legacy = ADV_IND), `peer = nullptr` (undirected); `.config`: `# CONFIG_BT_EXT_ADV is not set` | complies | `static_assert`: no `BT_LE_ADV_OPT_DIR_MODE_LOW_DUTY`, no `BT_LE_ADV_OPT_EXT_ADV` |
-| A5 | Advertising data contains at least Flags, **TX Power Level**, Local Name, Services | should | `ble_cycling_zephyr.cpp` `kAd[]`: Flags, 16-bit UUIDs, Appearance, **TX Power Level** (new), Complete Local Name. The value is `CONFIG_BT_CTLR_TX_PWR_DBM` (0 dBm), which is what the controller programs (`RADIO_TXP_DEFAULT`, `nrf/subsys/bluetooth/controller/radio_nrf5_txp.h`) as long as `CONFIG_BT_CTLR_TX_PWR_ANTENNA` is 0 | **fixed** | `static_assert(CONFIG_BT_CTLR_TX_PWR_ANTENNA == 0)`; `static_assert` that `kAd` has the layout of `adv_data.h`; host test `test_adv_data.cpp` (exact bytes, signed dBm byte) |
-| A6 | Local Name matches the markings, no ':' or ';' | should | `prj.conf` `CONFIG_BT_DEVICE_NAME="Xbike"` | complies (the bike carries no marking to match; the README, the Watch and the box name it "Xbike") | `static_assert(valid_local_name(CONFIG_BT_DEVICE_NAME))`; host test (':' / ';' / empty / too long rejected) |
+| A5 | Advertising data contains at least Flags, **TX Power Level**, Local Name, Services | should | `ble_cycling_zephyr.cpp` `kAd[]`: Flags, 16-bit UUIDs, Appearance, **TX Power Level** (new), Complete Local Name. The value is `CONFIG_BT_CTLR_TX_PWR_DBM` (0 dBm). For a non-zero choice NCS's `hci_driver.c` programs it with `sdc_default_tx_power_set(RADIO_TXP_DEFAULT)` (`radio_nrf5_txp.h`; equal to the choice while `CONFIG_BT_CTLR_TX_PWR_ANTENNA` is 0). **For 0 dBm it calls nothing** (`#if RADIO_TXP_DEFAULT != 0`) and relies on the SDC's own default, which `sdc.h` does not state; the application cannot set it (it must be called before `sdc_enable()`, inside `bt_enable()`). Assumption: the SDC default is 0 dBm. The debug build reads the controller's advertising TX power at start-up (HCI LE Read Advertising Physical Channel Tx Power) and logs whether it matches | **fixed** (on-air value: H1) | `kAd` is built from `encode_adv_payload()`; `static_assert`s on the order, every type code, the flags, UUID, appearance and TX power bytes and on `CONFIG_BT_CTLR_TX_PWR_ANTENNA == 0`; host test `test_adv_data.cpp` (exact bytes, signed dBm byte, structure walk) |
+| A6 | Local Name matches the markings, no ':' or ';' | should | `prj.conf` `CONFIG_BT_DEVICE_NAME="Xbike"` | complies: no ':' or ';', and "Xbike" is the product's name everywhere it is written (README, documentation, the GAP Device Name); there is no separate packaging marking to match | `static_assert(valid_local_name(CONFIG_BT_DEVICE_NAME))`; host test (':' / ';' / empty / too long rejected) |
 | A7 | Name and TX Power may be in SCAN_RSP; the device may not scan actively | may | Name and TX Power both in the ADV PDU; the name also in `kSd` | complies | host test `test_adv_data.cpp` (payload) |
-| A8 | Primary services always in the advertising PDU; secondary services not | should | Advertised: CSC `0x1816`, CPS `0x1818`. Not advertised: Battery `0x180F`, Device Information `0x180A` (G3 asks for that), Diagnostics (128-bit UUID: 18 more bytes, the packet would be 41 bytes) | **deviation** (deliberate): the services that define the accessory are advertised; the supporting ones are not. Adding `0x180F` would cost 2 bytes (25 of 31) if Apple ever needs it | `static_assert` on the advertised UUIDs |
+| A8 | Primary services always in the advertising PDU; secondary services not | should | Advertised: CSC `0x1816`, CPS `0x1818`. Not advertised: Battery `0x180F`, Device Information `0x180A` (G3 asks for that), Diagnostics (128-bit UUID: 18 more bytes, the packet would be 41 bytes) | complies: the primary services of the accessory's function are advertised; Battery, Device Information and Diagnostics are supporting services, and G3 asks for Device Information not to be advertised | `static_assert`s on the advertised UUID bytes |
 | A9 | AD structures as length/type/data | should | Zephyr's `bt_data` encoding; the layout is `adv_data.h` | complies | host test (exact bytes); `static_assert` that the AD type codes equal Zephyr's `BT_DATA_*` |
 | A10 | 20 ms for at least 30 s, then one of 152.5, 211.25, 318.75, 417.5, 546.25, 760, 852.5, 1022.5, 1285 ms | should | core `firmware/core/include/xbike/adv_policy.h` `AdvConfig`: 32 units (20 ms) for 30 s, then 1636 units (1022.5 ms); `run_adv()` sets min = max = that interval | complies (the board showed fast-then-slow, `docs/firmware-architecture.md` 5.2 [M]) | `static_assert`s on `xbike::AdvConfig{}`; host test `test_adv_data.cpp` (the list in 0.625 ms units, the core's defaults on it) |
 
@@ -103,11 +105,14 @@ fails C10 (test `conn_params: the recommended latency also complies`).
 
 Trade-offs:
 
-- **Notifications are not delayed.** The SoftDevice Controller's default peripheral latency mode is "enable": "the
-  peripheral will wake up every time it has data to send, and/or every peripheral latency number of connection
-  events" (`nrfxlib/softdevice_controller/include/sdc_hci_vs.h`, `sdc_hci_cmd_vs_peripheral_latency_mode_set`). The
-  Zephyr host does nothing with latency itself; it only requests it. A notification still leaves in the next
-  connection event (≤ 120 ms), as now.
+- **Notifications are not delayed, because the mode is set.** The SoftDevice Controller has three peripheral
+  latency modes; in "enable", "the peripheral will wake up every time it has data to send, and/or every
+  peripheral latency number of connection events" (`nrfxlib/softdevice_controller/include/sdc_hci_vs.h`,
+  `sdc_hci_cmd_vs_peripheral_latency_mode_set`). **The SDK does not state which mode is the default**, and nothing
+  in NCS sets it. So the bridge sets "enable" itself on every link right after connecting (`configure_link()` →
+  `sdc_vs.c` `xbike_ble_latency_mode_enable()`, NCS's `hci_vs_sdc_peripheral_latency_mode_set`); with latency 0
+  it changes nothing. A failure is logged (`latency mode not set`). A notification then leaves in the next
+  connection event (≤ 120 ms), as now. A build-time check allows only latency 0 or the reviewed value 4.
 - **Data from the central waits.** A central's request (a read during discovery, a CCC write, the Watch reading the
   battery) reaches the bridge only when it listens: up to (L + 1) × interval = 600 ms later at latency 4 instead of
   120 ms. Discovery after each connection gets slower by up to that much per round trip while the bridge sends
@@ -132,7 +137,7 @@ with 23.
 | # | Rule (short) | Level | Where | Status | Guarded by |
 |---|---|---|---|---|---|
 | D1 | Support Data Packet Length Extension | should | `prj.conf` `CONFIG_BT_BUF_ACL_RX_SIZE=69`, `CONFIG_BT_BUF_ACL_TX_SIZE=69`; built `.config`: `CONFIG_BT_DATA_LEN_UPDATE=y`, `CONFIG_BT_CTLR_DATA_LENGTH=y`, `CONFIG_BT_CTLR_DATA_LENGTH_MAX=69`, `CONFIG_BT_AUTO_DATA_LEN_UPDATE=y` (the host writes 69 as the suggested default at start-up, `hci_core.c`) | **fixed** | build configuration |
-| D2 | With DLE, perform the length update before the Exchange MTU handshake | shall | The bridge never sends an Exchange MTU Request (`.config`: `# CONFIG_BT_GATT_CLIENT is not set`, so no `CONFIG_BT_GATT_AUTO_UPDATE_MTU`); the Apple device starts it. Whether the controller starts the length update on its own at connection, and so before the central's exchange, is not documented in the SDK | complies for the bridge's own requests; the order against the central's exchange: see hardware check H5 | the debug log prints `data length` and `ATT MTU` lines in the order they complete |
+| D2 | With DLE, perform the length update before the Exchange MTU handshake | shall | `ble_cycling_zephyr.cpp` `configure_link()`: right after each connection (a system-workqueue item submitted from `on_connected`, off the BT RX thread and the notification path) the bridge calls `bt_conn_le_data_len_update()` with `CONFIG_BT_CTLR_DATA_LENGTH_MAX` (69) and its 1M air time (664 µs, `conn_params.h` `data_len_time_us`). `-EALREADY` (the length is already that, e.g. the central was first) and an HCI error (a procedure already running) are harmless and only logged. The bridge itself never sends an Exchange MTU Request (`# CONFIG_BT_GATT_CLIENT is not set`) | **fixed** (implemented: the bridge requests the length update at connect; the order relative to the central's MTU exchange cannot be guaranteed from the peripheral and is checked on hardware, H5) | host test `data_len_time_us`; the debug log prints `data length request`, `data length` and `ATT MTU` lines in the order they happen |
 | D3 | As ATT server, select an MTU ≥ the device's request | should | `CONFIG_BT_L2CAP_TX_MTU=65` and RX 69 → the bridge answers 65 (`att.c`: `MIN(BT_L2CAP_RX_MTU, BT_L2CAP_TX_MTU)`) | **deviation**: Apple devices are believed to request 185 or more (not verified). 247 would cost +11.9 kB RAM (measured, below) and still be below a 517 request | — |
 
 Why 69 / 65: one link-layer packet then carries a whole ATT PDU (65 + 4 bytes L2CAP); discovery responses hold
@@ -209,7 +214,10 @@ Battery Level Status value (3 bytes, BAS 1.1): flags `0x00` (no optional fields)
 Typical values: on the battery, good `00 C1 00`; low `00 41 01`; critical `00 C1 01`; USB charging `00 23 00`;
 USB, charge complete `00 63 00`. Zephyr's BAS sends one notification (and one indication, if the central chose
 indications) per `bt_bas_bls_set_*()` call; the adapter calls only the setters of changed fields, so a battery
-state change is one update and plugging in USB three, the last carrying the final value. Zephyr reuses one static
+state change is one update and plugging in USB three, the last carrying the final value. A setter may block on a
+buffer, so a central's read can fall between two of them; `bls_set_order()` (`battery_status.h`, host-tested for
+every transition) orders them so each intermediate value is plausible: external power appearing sets wired
+first, then charge state, then level; disappearing sets charge state and level first, then wired. Zephyr reuses one static
 `bt_gatt_indicate_params` for them; the value is copied at call time (`gatt.c` `gatt_indicate`) and no destroy
 callback is set, so back-to-back updates are safe.
 
@@ -230,12 +238,12 @@ USB console shows the log, and the expected lines listed there.
 
 | # | Check | One-run check |
 |---|---|---|
-| H1 | TX Power Level is on air (A5) | `found` line: `"tx_power":0` |
+| H1 | TX Power Level is on air, and the radio really transmits at that power (A5) | `found` line: `"tx_power":0`; console: `ble: controller advertising TX power 0 dBm (as advertised)` (a `WRN … advertised 0 dBm` line means the SDC default is not 0 dBm: then set the power explicitly) |
 | H2 | New DIS fields (G4) | `device_info` lines `serial` (16 hex digits, the same as the console's `ble: ready, … serial <S>`), `hardware` `xiao_ble/nrf52840`, `software` `NCS 3.4.2`; run twice across a reflash: the serial is unchanged |
 | H3 | Battery Level Status (B1, B3) | `2BED` line read at connect: `"battery_present":true`, `"charge_state":"discharging_active"`, `"charge_level":"good"` on the battery (or `charging` / `"wired_power":"yes"` on USB). Plug or unplug USB during the run: a new `2BED` line, and no `2A19` line unless the percent changed |
 | H4 | What the central grants (C12, X3) | console: `ble: link <n> params <i> x 1.25 ms, latency <l>, timeout <t>0 ms` about 5 s after connecting; with the Mac expect 72–96 (90–120 ms); repeat with the Watch in a workout |
-| H5 | Data length before the MTU exchange (D1, D2) | console order: `ble: link <n> data length tx 69 rx 69 octets` before `ble: link <n> ATT MTU tx <x> rx <y>`. If the MTU line comes first, the controller does not start the update itself: record it (rule D2 then hangs on the central) |
+| H5 | Data length before the MTU exchange (D1, D2) | console, per connection: `ble: link <n> data length request 69 octets (0)` (or `(-120)` = `-EALREADY`), then `ble: link <n> data length tx 69 rx 69 octets` before `ble: link <n> ATT MTU tx <x> rx <y>`. If the MTU line comes first, the central exchanged the MTU before our request completed: record it (the peripheral cannot hold the central's exchange back); no `latency mode not set` warning |
 | H6 | All three advertising channels, ADV_IND (A3, A4) | needs a sniffer (nRF Sniffer); `found` with `"connectable":true` shows ADV_IND only |
 | H7 | Battery shown on the Watch or iPhone (report, "could not be verified") | after a ride: Watch Settings → Bluetooth → Health Devices → Xbike, and the iPhone Batteries widget; record what appears |
 | H8 | DIS strings in Health (report) | Health → a cycling sample → Source/Device: does it show the serial, hardware, firmware and software strings? |
-| H9 | Latency 4 (R6) | build with `CONFIG_BT_PERIPHERAL_PREF_LATENCY=4`, measure the current with a Watch connected, and repeat H4 and B3 (reconnect) |
+| H9 | Latency 4 and the latency mode (R6) | build with `CONFIG_BT_PERIPHERAL_PREF_LATENCY=4`; check the console has no `latency mode not set` warning (the "enable" mode is what keeps notifications prompt), that the CSC lines still arrive once per second with no growing delay, measure the current with a Watch connected, and repeat H4 and B3 (reconnect) |

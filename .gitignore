@@ -9,3 +9,6 @@ firmware/**/build/
 __pycache__/
 .pytest_cache/
 firmware/out/
+# LLVM coverage output (firmware/core host tests write it into their build directory)
+*.profraw
+*.profdata

@@ -1,6 +1,7 @@
 // Battery Level Status power state from the core's SetBatteryStatus: ble/battery_status.h
 // (audit rows B1-B3).
 #include <cstdint>
+#include <vector>
 
 #include "battery_status.h"
 #include "third_party/doctest.h"
@@ -101,4 +102,78 @@ TEST_CASE("battery_status: changed_fields names exactly the fields that differ")
     CHECK(bat == bat);
     CHECK(bat != usb);
     CHECK_FALSE(bat != bat);
+}
+
+namespace {
+using Fields = std::vector<BlsField>;
+Fields order(const BlsPowerState &from, const BlsPowerState &to)
+{
+    const BlsSetOrder o = bls_set_order(from, to);
+    return Fields(o.fields.begin(), o.fields.begin() + static_cast<long>(o.count));
+}
+} // namespace
+
+TEST_CASE("battery_status: setter order for each transition")
+{
+    const BlsPowerState bat = bls_power_state(false, false, BatteryState::OK);
+    const BlsPowerState low = bls_power_state(false, false, BatteryState::WARNING);
+    const BlsPowerState charging = bls_power_state(true, true, BatteryState::OK);
+    const BlsPowerState full = bls_power_state(true, false, BatteryState::OK);
+
+    // Start-up: present first, then the rest.
+    CHECK(order(kBlsInitial, bat) == Fields{kBlsPresent, kBlsChargeState, kBlsChargeLevel});
+    // (charge level: unknown on USB, as in the initial value, so not set)
+    CHECK(order(kBlsInitial, charging) == Fields{kBlsPresent, kBlsWired, kBlsChargeState});
+    // USB plugged in: wired first.
+    CHECK(order(bat, charging) == Fields{kBlsWired, kBlsChargeState, kBlsChargeLevel});
+    CHECK(order(bat, full) == Fields{kBlsWired, kBlsChargeState, kBlsChargeLevel});
+    // USB unplugged: wired last.
+    CHECK(order(charging, bat) == Fields{kBlsChargeState, kBlsChargeLevel, kBlsWired});
+    CHECK(order(full, low) == Fields{kBlsChargeState, kBlsChargeLevel, kBlsWired});
+    // No change of external power.
+    CHECK(order(charging, full) == Fields{kBlsChargeState});
+    CHECK(order(bat, low) == Fields{kBlsChargeLevel});
+    CHECK(order(bat, bat).empty());
+    // Battery Present going away comes last.
+    BlsPowerState gone = full;
+    gone.battery_present = false;
+    CHECK(order(charging, gone) == Fields{kBlsChargeState, kBlsPresent});
+}
+
+TEST_CASE("battery_status: replaying the order never shows charging without external power")
+{
+    const BlsPowerState states[] = {
+        kBlsInitial,
+        bls_power_state(false, false, BatteryState::OK),
+        bls_power_state(false, false, BatteryState::LOW_BATTERY),
+        bls_power_state(true, true, BatteryState::OK),
+        bls_power_state(true, false, BatteryState::OK),
+    };
+    for (const BlsPowerState &from : states) {
+        for (const BlsPowerState &to : states) {
+            BlsPowerState cur = from;
+            const BlsSetOrder o = bls_set_order(from, to);
+            for (std::size_t i = 0; i < o.count; ++i) {
+                switch (o.fields[i]) {
+                case kBlsPresent:
+                    cur.battery_present = to.battery_present;
+                    break;
+                case kBlsWired:
+                    cur.wired = to.wired;
+                    break;
+                case kBlsChargeState:
+                    cur.charge_state = to.charge_state;
+                    break;
+                case kBlsChargeLevel:
+                    cur.charge_level = to.charge_level;
+                    break;
+                }
+                // Charging, or idle on USB, only while wired power is reported.
+                const bool needs_power = cur.charge_state == BlsChargeState::Charging ||
+                                         cur.charge_state == BlsChargeState::DischargingInactive;
+                CHECK((!needs_power || cur.wired == BlsWired::Yes));
+            }
+            CHECK(cur == to);
+        }
+    }
 }

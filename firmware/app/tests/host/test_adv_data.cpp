@@ -26,6 +26,36 @@ TEST_CASE("adv_data: the exact payload for \"Xbike\" at 0 dBm (23 of 31 bytes)")
     CHECK(adv_payload_size(5) == 23);
 }
 
+TEST_CASE("adv_data: walking the AD structures (how the adapter builds its bt_data array)")
+{
+    constexpr AdvPayload p = encode_adv_payload("Xbike", 5, -4);
+    static_assert(ad_count(p) == kAdvStructures, "five structures");
+    CHECK(ad_count(p) == 5);
+    const std::size_t off[] = {0, 3, 9, 13, 16};
+    const std::uint8_t type[] = {kAdTypeFlags, kAdTypeUuid16All, kAdTypeAppearance, kAdTypeTxPower,
+                     kAdTypeNameComplete};
+    const std::uint8_t len[] = {1, 4, 2, 1, 5};
+    for (std::size_t i = 0; i < 5; ++i) {
+        CHECK(ad_offset(p, i) == off[i]);
+        CHECK(ad_type(p, i) == type[i]);
+        CHECK(ad_data_len(p, i) == len[i]);
+    }
+    CHECK(p.bytes[ad_offset(p, 3) + 2] == 0xFC);  // the TX power value
+    // Past the end: offset = len, no type, no data.
+    CHECK(ad_offset(p, 5) == p.len);
+    CHECK(ad_type(p, 5) == 0);
+    CHECK(ad_data_len(p, 5) == 0);
+    // An invalid name gives an empty payload: no structures.
+    constexpr AdvPayload bad = encode_adv_payload("a;b", 3, 0);
+    CHECK(ad_count(bad) == 0);
+    CHECK(ad_type(bad, 0) == 0);
+    // A full 31-byte payload: the last structure ends exactly at 31.
+    constexpr AdvPayload full = encode_adv_payload("ABCDEFGHIJKLM", 13, 0);
+    CHECK(ad_count(full) == 5);
+    CHECK(ad_data_len(full, 4) == 13);
+    CHECK(ad_type(full, 5) == 0);
+}
+
 TEST_CASE("adv_data: the TX power byte is the signed dBm value")
 {
     CHECK(encode_adv_payload("Xbike", 5, 8).bytes[15] == 0x08);

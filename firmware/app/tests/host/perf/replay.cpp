@@ -45,6 +45,7 @@ const char* command_name(CommandType t) {
     case CommandType::DisplayFrame: return "display_frame";
     case CommandType::DisplayPower: return "display_power";
     case CommandType::EnterBootloader: return "bootloader";
+    case CommandType::SetBatteryStatus: return "battery_status";
   }
   return "?";
 }

@@ -16,6 +16,7 @@ target_include_directories(app PRIVATE src)
 target_sources(app PRIVATE
   src/adapters/ble_cycling_zephyr.cpp
   src/adapters/ble/gatt_tables.c
+  src/adapters/ble/sdc_vs.c
   src/adapters/ble/ble_logic.cpp
   src/adapters/ble/diagnostics.cpp
 )

@@ -31,6 +31,7 @@ class NoBle final : public BleCycling {
 	void notify_csc(const NotifyCsc &) override {}
 	void notify_cps(const NotifyCps &) override {}
 	void set_battery_level(std::uint8_t) override {}
+	void set_battery_status(const SetBatteryStatus &) override {}
 	void adv_start(std::uint16_t) override {}
 	void adv_stop() override {}
 	void disconnect_all() override {}

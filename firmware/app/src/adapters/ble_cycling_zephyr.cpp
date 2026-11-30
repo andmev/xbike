@@ -120,29 +120,58 @@ static_assert(ble::general_violations(kConfiguredConnParams) == 0,
 static_assert(ble::watch_violations(kConfiguredConnParams) == 0,
 	      "CONFIG_BT_PERIPHERAL_PREF_*: breaks an Apple Watch rule of ADG 57.6");
 
-const std::uint8_t kAdFlags[] = {ble::kAdFlagsValue};
-const std::uint8_t kAdUuids[] = {BT_UUID_16_ENCODE(BT_UUID_CSC_VAL),
-				 BT_UUID_16_ENCODE(BT_UUID_CPS_VAL)};
-const std::uint8_t kAdAppearance[] = {static_cast<std::uint8_t>(kAppearance & 0xFF),
-				      static_cast<std::uint8_t>(kAppearance >> 8)};
-const std::uint8_t kAdTxPower[] = {static_cast<std::uint8_t>(kTxPowerDbm)};
-// Same order and contents as ble::encode_adv_payload() (adv_data.h, test_adv_data.cpp).
-const bt_data kAd[] = {
-	{BT_DATA_FLAGS, sizeof(kAdFlags), kAdFlags},
-	{BT_DATA_UUID16_ALL, sizeof(kAdUuids), kAdUuids},
-	{BT_DATA_GAP_APPEARANCE, sizeof(kAdAppearance), kAdAppearance},
-	{BT_DATA_TX_POWER, sizeof(kAdTxPower), kAdTxPower},
-	// The name is in the advertising packet itself, not only in the scan response: a passive scanner
-	// (Apple Watch's Health Devices list showed plain "Accessory") never asks for the scan response.
-	{BT_DATA_NAME_COMPLETE, sizeof(CONFIG_BT_DEVICE_NAME) - 1,
-	 reinterpret_cast<const std::uint8_t *>(CONFIG_BT_DEVICE_NAME)},
-};
-static_assert(sizeof(kAdFlags) + sizeof(kAdUuids) + sizeof(kAdAppearance) + sizeof(kAdTxPower) +
-			      (sizeof(CONFIG_BT_DEVICE_NAME) - 1) + 2 * ARRAY_SIZE(kAd) ==
-		      ble::adv_payload_size(sizeof(CONFIG_BT_DEVICE_NAME) - 1),
-	      "kAd is the layout of adv_data.h");
-static_assert(ble::adv_payload_size(sizeof(CONFIG_BT_DEVICE_NAME) - 1) <= ble::kLegacyAdvMax,
+// The requested parameters are the ones host-tested in conn_params.h (no second copy can drift);
+// only the latency may differ from ble::kRequested, and only to the recommended value (R6).
+static_assert(kConfiguredConnParams.min_interval == ble::kRequested.min_interval &&
+		      kConfiguredConnParams.max_interval == ble::kRequested.max_interval &&
+		      kConfiguredConnParams.timeout == ble::kRequested.timeout,
+	      "CONFIG_BT_PERIPHERAL_PREF_MIN_INT/MAX_INT/TIMEOUT must equal ble::kRequested");
+static_assert(CONFIG_BT_PERIPHERAL_PREF_LATENCY != 0 || kConfiguredConnParams == ble::kRequested,
+	      "with latency 0 the request is exactly ble::kRequested");
+// Raising the latency relies on the controller's peripheral latency mode "enable" (wake for every
+// packet to send), which init() sets per link (configure_link); see apple-ble-compliance.md H9.
+static_assert(CONFIG_BT_PERIPHERAL_PREF_LATENCY == 0 ||
+		      CONFIG_BT_PERIPHERAL_PREF_LATENCY == ble::kRecommendedLatency,
+	      "a latency other than 0 or ble::kRecommendedLatency has not been reviewed (H9)");
+
+// The advertising data IS the encoded payload of adv_data.h: the bt_data array below points into
+// these bytes, so the order, the lengths and the TX power value cannot differ from the host-tested
+// encoder. The name is in the advertising packet itself, not only in the scan response: a passive
+// scanner (Apple Watch's Health Devices list showed plain "Accessory") never asks for the scan
+// response.
+constexpr ble::AdvPayload kAdvBytes = ble::encode_adv_payload(
+	CONFIG_BT_DEVICE_NAME, sizeof(CONFIG_BT_DEVICE_NAME) - 1, kTxPowerDbm);
+static_assert(kAdvBytes.len == ble::adv_payload_size(sizeof(CONFIG_BT_DEVICE_NAME) - 1) &&
+		      kAdvBytes.len <= ble::kLegacyAdvMax,
 	      "advertising data must fit in 31 bytes");
+static_assert(ble::ad_count(kAdvBytes) == ble::kAdvStructures, "five AD structures");
+static_assert(ble::ad_type(kAdvBytes, 0) == BT_DATA_FLAGS &&
+		      ble::ad_type(kAdvBytes, 1) == BT_DATA_UUID16_ALL &&
+		      ble::ad_type(kAdvBytes, 2) == BT_DATA_GAP_APPEARANCE &&
+		      ble::ad_type(kAdvBytes, 3) == BT_DATA_TX_POWER &&
+		      ble::ad_type(kAdvBytes, 4) == BT_DATA_NAME_COMPLETE,
+	      "AD structure order");
+static_assert(kAdvBytes.bytes[ble::ad_offset(kAdvBytes, 0) + 2] == (BT_LE_AD_GENERAL | BT_LE_AD_NO_BREDR),
+	      "flags byte");
+static_assert(kAdvBytes.bytes[ble::ad_offset(kAdvBytes, 1) + 2] == (BT_UUID_CSC_VAL & 0xFF) &&
+		      kAdvBytes.bytes[ble::ad_offset(kAdvBytes, 1) + 3] == (BT_UUID_CSC_VAL >> 8) &&
+		      kAdvBytes.bytes[ble::ad_offset(kAdvBytes, 1) + 4] == (BT_UUID_CPS_VAL & 0xFF) &&
+		      kAdvBytes.bytes[ble::ad_offset(kAdvBytes, 1) + 5] == (BT_UUID_CPS_VAL >> 8),
+	      "service UUID bytes");
+static_assert(kAdvBytes.bytes[ble::ad_offset(kAdvBytes, 2) + 2] == (CONFIG_BT_DEVICE_APPEARANCE & 0xFF) &&
+		      kAdvBytes.bytes[ble::ad_offset(kAdvBytes, 2) + 3] == (CONFIG_BT_DEVICE_APPEARANCE >> 8),
+	      "appearance bytes");
+static_assert(kAdvBytes.bytes[ble::ad_offset(kAdvBytes, 3) + 2] ==
+		      static_cast<std::uint8_t>(static_cast<std::int8_t>(CONFIG_BT_CTLR_TX_PWR_DBM)),
+	      "TX Power Level byte = CONFIG_BT_CTLR_TX_PWR_DBM");
+
+constexpr bt_data ad_entry(std::size_t i)
+{
+	return bt_data{ble::ad_type(kAdvBytes, i), ble::ad_data_len(kAdvBytes, i),
+		       kAdvBytes.bytes.data() + ble::ad_offset(kAdvBytes, i) + 2};
+}
+const bt_data kAd[] = {ad_entry(0), ad_entry(1), ad_entry(2), ad_entry(3), ad_entry(4)};
+static_assert(ARRAY_SIZE(kAd) == ble::kAdvStructures, "one bt_data per AD structure");
 const bt_data kSd[] = {
 	{BT_DATA_NAME_COMPLETE, sizeof(CONFIG_BT_DEVICE_NAME) - 1,
 	 reinterpret_cast<const std::uint8_t *>(CONFIG_BT_DEVICE_NAME)},
@@ -207,6 +236,9 @@ class ZephyrBleCycling final : public BleCycling {
 	void kick_adv(k_timeout_t delay);
 	static void adv_work_handler(k_work *work);
 	void run_adv();
+	static void link_work_handler(k_work *work);
+	void run_link_setup();
+	static void configure_link(bt_conn *conn, int idx);
 	// Index of a peripheral-role connection, or -1 for anything else (our own central links,
 	// if a later package adds any, are not ours to track).
 	static int peripheral_index(bt_conn *conn);
@@ -218,6 +250,10 @@ class ZephyrBleCycling final : public BleCycling {
 	NotifyStats stats_;
 	bt_conn *conns_[kMaxLinks] = {};  // a reference held while the link is in links_
 	k_work_delayable adv_work_;
+	// Per-link setup after a connection (D2 data length request, latency mode), on the system
+	// workqueue: synchronous HCI commands, never on the BT RX thread or the notification path.
+	k_work link_work_;
+	std::uint8_t setup_pending_ = 0;  // bit i: link i still needs configure_link (under lock_)
 	std::atomic<bool> ready_{false};
 	int pending_battery_ = -1;  // SetBatteryLevel before init() (5.6): kept, published at init
 	// SetBatteryStatus before init(): kept, published at init. Both only on the app thread.
@@ -260,6 +296,7 @@ int ZephyrBleCycling::init(EventQueue &events)
 {
 	events_ = &events;
 	k_work_init_delayable(&adv_work_, adv_work_handler);
+	k_work_init(&link_work_, link_work_handler);
 
 	// B7: the identity is created from the factory device ID BEFORE bt_enable(), so the host
 	// never reads or generates another one. Not stored anywhere (no CONFIG_BT_SETTINGS).
@@ -301,6 +338,33 @@ int ZephyrBleCycling::init(EventQueue &events)
 		LOG_INF("ble: ready, address %s, firmware %s, serial %s, tx power %d dBm", str,
 			XBIKE_FW_VERSION, serial_.data(), kTxPowerDbm);
 	}
+#if defined(CONFIG_LOG)
+	// A5/H1: the advertised TX Power Level assumes the controller really transmits at
+	// CONFIG_BT_CTLR_TX_PWR_DBM. For 0 dBm NCS's hci_driver.c does not call
+	// sdc_default_tx_power_set() (only "#if RADIO_TXP_DEFAULT != 0") and relies on the SDC's own
+	// default, which sdc.h does not state; an application cannot set it (it must be called before
+	// sdc_enable(), inside bt_enable()). So the debug build asks the controller and says so.
+	{
+		net_buf *rsp = nullptr;
+		const int rc = bt_hci_cmd_send_sync(BT_HCI_OP_LE_READ_ADV_CHAN_TX_POWER, nullptr, &rsp);
+		if (rc == 0 && rsp != nullptr) {
+			const auto *r =
+				reinterpret_cast<const bt_hci_rp_le_read_chan_tx_power *>(rsp->data);
+			if (r->tx_power_level == kTxPowerDbm) {
+				LOG_INF("ble: controller advertising TX power %d dBm (as advertised)",
+					r->tx_power_level);
+			} else {
+				LOG_WRN("ble: controller advertising TX power %d dBm, advertised %d dBm",
+					r->tx_power_level, kTxPowerDbm);
+			}
+		} else {
+			LOG_WRN("ble: advertising TX power not readable (%d)", rc);
+		}
+		if (rsp != nullptr) {
+			net_buf_unref(rsp);
+		}
+	}
+#endif
 
 	k_spinlock_key_t key = k_spin_lock(&lock_);
 	ready_ = true;
@@ -409,31 +473,37 @@ void ZephyrBleCycling::set_battery_status(const SetBatteryStatus &s)
 // Zephyr's BAS sends one notification (and one indication) of Battery Level Status per
 // bt_bas_bls_set_*() call, so only the fields that changed are set: one update per changed field
 // (a battery state change: one; plugging in USB: three, the last one carrying the final value).
-// DECISION: accepted rather than replacing Zephyr's BAS with an own table; the intermediate values
-// are each a plausible state and the final one is right. Runs on the app thread (and once in
-// init(), before the app thread exists); BAS reads the value on the BT RX thread, which cannot
-// preempt this cooperative thread in the middle of a set.
+// DECISION: accepted rather than replacing Zephyr's BAS with an own table. Runs on the app thread
+// (and once in init(), before the app thread exists), a cooperative thread: the BT RX thread, which
+// serves reads, cannot run between two setters unless a setter blocks, and it can (each notifies
+// and indicates and may wait for a buffer). So a read may see an intermediate value; the order of
+// ble::bls_set_order() (host-tested) keeps every intermediate value a plausible state.
 void ZephyrBleCycling::apply_battery_status(const ble::BlsPowerState &next)
 {
-	const std::uint8_t changed = ble::changed_fields(bls_, next);
-	if ((changed & ble::kBlsPresent) != 0) {
-		bt_bas_bls_set_battery_present(next.battery_present ? BT_BAS_BLS_BATTERY_PRESENT
-								    : BT_BAS_BLS_BATTERY_NOT_PRESENT);
-	}
-	if ((changed & ble::kBlsWired) != 0) {
-		bt_bas_bls_set_wired_external_power_source(
-			static_cast<bt_bas_bls_wired_power_source>(next.wired));
-	}
-	if ((changed & ble::kBlsChargeState) != 0) {
-		bt_bas_bls_set_battery_charge_state(
-			static_cast<bt_bas_bls_battery_charge_state>(next.charge_state));
-	}
-	if ((changed & ble::kBlsChargeLevel) != 0) {
-		bt_bas_bls_set_battery_charge_level(
-			static_cast<bt_bas_bls_battery_charge_level>(next.charge_level));
+	const ble::BlsSetOrder order = ble::bls_set_order(bls_, next);
+	for (std::size_t i = 0; i < order.count; ++i) {
+		switch (order.fields[i]) {
+		case ble::kBlsPresent:
+			bt_bas_bls_set_battery_present(next.battery_present
+							       ? BT_BAS_BLS_BATTERY_PRESENT
+							       : BT_BAS_BLS_BATTERY_NOT_PRESENT);
+			break;
+		case ble::kBlsWired:
+			bt_bas_bls_set_wired_external_power_source(
+				static_cast<bt_bas_bls_wired_power_source>(next.wired));
+			break;
+		case ble::kBlsChargeState:
+			bt_bas_bls_set_battery_charge_state(
+				static_cast<bt_bas_bls_battery_charge_state>(next.charge_state));
+			break;
+		case ble::kBlsChargeLevel:
+			bt_bas_bls_set_battery_charge_level(
+				static_cast<bt_bas_bls_battery_charge_level>(next.charge_level));
+			break;
+		}
 	}
 	bls_ = next;
-	if (changed != 0) {
+	if (order.count != 0) {
 		LOG_DBG("ble: battery level status power state 0x%04x",
 			ble::encode_power_state(next));
 	}
@@ -536,6 +606,64 @@ void ZephyrBleCycling::run_adv()
 	}
 }
 
+// ---- per-link setup (system workqueue) ---------------------------------------------------------
+
+void ZephyrBleCycling::link_work_handler(k_work *)
+{
+	g_adapter.run_link_setup();
+}
+
+void ZephyrBleCycling::run_link_setup()
+{
+	bt_conn *targets[kMaxLinks] = {};
+	k_spinlock_key_t key = k_spin_lock(&lock_);
+	for (std::size_t i = 0; i < kMaxLinks; ++i) {
+		if ((setup_pending_ & (1u << i)) != 0 && conns_[i] != nullptr) {
+			targets[i] = bt_conn_ref(conns_[i]);
+		}
+	}
+	setup_pending_ = 0;
+	k_spin_unlock(&lock_, key);
+	for (std::size_t i = 0; i < kMaxLinks; ++i) {
+		if (targets[i] != nullptr) {
+			configure_link(targets[i], static_cast<int>(i));
+			bt_conn_unref(targets[i]);
+		}
+	}
+}
+
+// Both commands are synchronous HCI commands; a failure is logged and otherwise ignored (the
+// link works with the defaults). A link that went away meanwhile only makes them fail.
+void ZephyrBleCycling::configure_link(bt_conn *conn, int idx)
+{
+	// Peripheral latency mode "enable": with a latency above 0 the controller still wakes for every
+	// packet it has to send, so notifications are never held back by latency. The SDK does not
+	// state the SDC's default mode, hence set explicitly; with latency 0 it changes nothing.
+	std::uint16_t handle = 0;
+	int rc = bt_hci_get_conn_handle(conn, &handle);
+	if (rc == 0) {
+		rc = xbike_ble_latency_mode_enable(handle);
+	}
+	if (rc != 0) {
+		LOG_WRN("ble: link %d latency mode not set (%d)", idx, rc);
+	}
+
+	// D2: ask for the data length update ourselves, right after the connection, so it normally
+	// completes before the central's ATT MTU exchange (the peripheral cannot hold that exchange
+	// back; the order is checked on hardware, H5). -EALREADY: the length is already this one
+	// (e.g. the central was quicker); an HCI error (another length procedure running): harmless,
+	// the central's procedure gives the same result.
+	const bt_conn_le_data_len_param dl = BT_CONN_LE_DATA_LEN_PARAM_INIT(
+		CONFIG_BT_CTLR_DATA_LENGTH_MAX, ble::data_len_time_us(CONFIG_BT_CTLR_DATA_LENGTH_MAX));
+	rc = bt_conn_le_data_len_update(conn, &dl);
+	if (rc == 0 || rc == -EALREADY) {
+		LOG_INF("ble: link %d data length request %u octets (%d)", idx,
+			CONFIG_BT_CTLR_DATA_LENGTH_MAX, rc);
+	} else {
+		LOG_INF("ble: link %d data length request not taken (%d)", idx, rc);
+	}
+}
+
 // ---- callbacks (Bluetooth RX thread / system workqueue) --------------------------------------
 
 int ZephyrBleCycling::peripheral_index(bt_conn *conn)
@@ -561,13 +689,15 @@ void ZephyrBleCycling::on_connected(bt_conn *conn, std::uint8_t err)
 	adv_.on_connected();
 	if (links_.connect(static_cast<std::size_t>(idx))) {
 		conns_[idx] = bt_conn_ref(conn);
+		setup_pending_ = static_cast<std::uint8_t>(setup_pending_ | (1u << idx));
 	}
 	k_spin_unlock(&lock_, key);
 	post(Event::of(now_ticks(), BleConnected{static_cast<std::uint16_t>(idx)}));
-	// Connection parameters (90-120 ms, latency 0, 6 s; Apple's rules checked at compile time
-	// above) are requested by the host itself
-	// CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT after connecting (CONFIG_BT_GAP_AUTO_UPDATE_CONN_PARAMS
-	// with CONFIG_BT_PERIPHERAL_PREF_*). A refusal is fine: we work with the central's (B13).
+	k_work_submit(&link_work_);  // D2: data length request and latency mode, off this thread
+	// Connection parameters (90-120 ms, latency 0, 6 s; Apple's rules are checked at compile
+	// time above) are requested by the host itself CONFIG_BT_CONN_PARAM_UPDATE_TIMEOUT after
+	// connecting (CONFIG_BT_GAP_AUTO_UPDATE_CONN_PARAMS with CONFIG_BT_PERIPHERAL_PREF_*). A
+	// refusal is fine: we work with the central's parameters (B13).
 	kick_adv(K_NO_WAIT);  // B3/B11: advertise again while slots remain
 }
 
@@ -582,6 +712,7 @@ void ZephyrBleCycling::on_disconnected(bt_conn *conn, std::uint8_t reason)
 	if (links_.disconnect(static_cast<std::size_t>(idx))) {
 		ref = conns_[idx];
 		conns_[idx] = nullptr;
+		setup_pending_ = static_cast<std::uint8_t>(setup_pending_ & ~(1u << idx));
 	}
 	k_spin_unlock(&lock_, key);
 	if (ref != nullptr) {

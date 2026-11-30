@@ -95,6 +95,41 @@ constexpr AdvPayload encode_adv_payload(const char *name, std::size_t name_len, 
     return p;
 }
 
+// The AD structures of a payload, for building Zephyr's bt_data array from the encoded bytes (so
+// the array cannot drift from encode_adv_payload()). Index past the end: offset = len, count stops.
+constexpr std::size_t kAdvStructures = 5;  // Flags, UUIDs, Appearance, TX Power, Name
+
+constexpr std::size_t ad_offset(const AdvPayload &p, std::size_t index)
+{
+    std::size_t off = 0;
+    for (std::size_t i = 0; i < index && off < p.len; ++i) {
+        off += 1 + p.bytes[off];
+    }
+    return off < p.len ? off : p.len;
+}
+
+constexpr std::size_t ad_count(const AdvPayload &p)
+{
+    std::size_t n = 0;
+    for (std::size_t off = 0; off < p.len; off += 1 + p.bytes[off]) {
+        ++n;
+    }
+    return n;
+}
+
+// 0 for an index past the last structure.
+constexpr std::uint8_t ad_type(const AdvPayload &p, std::size_t index)
+{
+    const std::size_t off = ad_offset(p, index);
+    return off + 1 < p.len ? p.bytes[off + 1] : std::uint8_t{0};
+}
+
+constexpr std::uint8_t ad_data_len(const AdvPayload &p, std::size_t index)
+{
+    const std::size_t off = ad_offset(p, index);
+    return off < p.len ? static_cast<std::uint8_t>(p.bytes[off] - 1) : std::uint8_t{0};
+}
+
 // ADG 57.5: advertise at 20 ms first (at least 30 s), then at one of these intervals. In units of
 // 0.625 ms (the HCI unit): 152.5, 211.25, 318.75, 417.5, 546.25, 760, 852.5, 1022.5, 1285 ms.
 constexpr std::uint16_t kAppleFastAdvInterval = 32;  // 20 ms

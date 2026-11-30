@@ -23,6 +23,18 @@ TEST_CASE("conn_params: the requested parameters satisfy every general and Watch
     CHECK(apple_violations(kRequested) == 0);
 }
 
+TEST_CASE("conn_params: equality and the data length time")
+{
+    CHECK(kRequested == ConnParams{72, 96, 0, 600});
+    CHECK_FALSE(kRequested == ConnParams{72, 84, 0, 600});
+    CHECK_FALSE(kRequested == ConnParams{60, 96, 0, 600});
+    CHECK_FALSE(kRequested == ConnParams{72, 96, 4, 600});
+    CHECK_FALSE(kRequested == ConnParams{72, 96, 0, 700});
+    CHECK(data_len_time_us(27) == 328);    // BT_GAP_DATA_TIME_DEFAULT
+    CHECK(data_len_time_us(69) == 664);
+    CHECK(data_len_time_us(251) == 2120);
+}
+
 TEST_CASE("conn_params: the recommended latency also complies with the requested intervals")
 {
     ConnParams p = kRequested;

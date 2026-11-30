@@ -132,7 +132,9 @@ PASS when:
 - `subscribed` has `"battery_status":true` and a `2BED` line arrives at connect time as shown. Plugging or
   unplugging USB during the run gives new `2BED` lines (each notification changes one field; the last one is the
   final state) and no `2A19` line unless the percentage changed.
-- On the `ble_only-debug` image, the console shows, per connection, `ble: link <n> data length tx 69 rx 69 octets`
+- On the `ble_only-debug` image, the console shows at start-up `ble: controller advertising TX power 0 dBm (as
+  advertised)`, and per connection `ble: link <n> data length request 69 octets (0)` (the bridge's own request;
+  `(-120)` = already that length), no `latency mode not set` warning, `ble: link <n> data length tx 69 rx 69 octets`
   and `ble: link <n> ATT MTU tx <x> rx <y>` (note which comes first: rule D2 of `docs/apple-ble-compliance.md`), and
   about 5 s after connecting `ble: link <n> params <i> x 1.25 ms, latency 0, timeout 6000 ms` with `<i>` between 72
   and 96 when the central accepted the request (90-120 ms).

@@ -13,8 +13,12 @@ target_compile_options(xbike_core PRIVATE -Wall -Wextra -Werror -Wconversion)
 
 if(XBIKE_CORE_HOST_TESTS)
   enable_testing()
+  # The profile path is built into the binary: running xbike_core_tests by hand (without ctest's
+  # LLVM_PROFILE_FILE) then writes into the build directory, never a default.profraw in the
+  # current directory (one was once committed from firmware/core/).
   set(XBIKE_HOST_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=all
-      -fprofile-instr-generate -fcoverage-mapping -fno-omit-frame-pointer -O0 -g)
+      -fprofile-instr-generate=${CMAKE_BINARY_DIR}/xbike-%p.profraw -fcoverage-mapping
+      -fno-omit-frame-pointer -O0 -g)
   target_compile_options(xbike_core PRIVATE ${XBIKE_HOST_FLAGS})
   target_link_options(xbike_core PUBLIC ${XBIKE_HOST_FLAGS})
 

@@ -22,6 +22,7 @@
 // only notify battery level change with Battery Level characteristic"); without the field rule B2
 // (same value in both) cannot be broken either.
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 #include <xbike/battery.h>
@@ -130,5 +131,46 @@ constexpr std::uint8_t changed_fields(const BlsPowerState &from, const BlsPowerS
 
 // What Zephyr's BAS holds before the first set (bt_bas_bls_init: power state 0).
 constexpr BlsPowerState kBlsInitial{};
+
+// The order in which the adapter calls the setters of the changed fields. Each call notifies and
+// may wait for a buffer, so a central's read can land between two calls and see an intermediate
+// value; the order keeps every intermediate value plausible:
+//  - external power appears:    wired first, then charge state, then charge level (the charger
+//                               only charges once the cable is there);
+//  - external power disappears: charge state and charge level first, then wired (no "charging"
+//                               while the cable is already reported gone);
+//  - otherwise:                 charge state, then charge level.
+// Battery Present goes first when it becomes true and last when it becomes false.
+struct BlsSetOrder {
+    std::array<BlsField, 4> fields{};
+    std::size_t count = 0;
+};
+
+constexpr BlsSetOrder bls_set_order(const BlsPowerState &from, const BlsPowerState &to)
+{
+    const std::uint8_t changed = changed_fields(from, to);
+    BlsSetOrder o{};
+    auto add = [&o, changed](BlsField f) {
+        if ((changed & f) != 0) {
+            o.fields[o.count++] = f;
+        }
+    };
+    const bool power_gone = from.wired == BlsWired::Yes && to.wired != BlsWired::Yes;
+    if (to.battery_present) {
+        add(kBlsPresent);
+    }
+    if (!power_gone) {
+        add(kBlsWired);
+    }
+    add(kBlsChargeState);
+    add(kBlsChargeLevel);
+    if (power_gone) {
+        add(kBlsWired);
+    }
+    if (!to.battery_present) {
+        add(kBlsPresent);
+    }
+    return o;
+}
 
 } // namespace xbike::app::ble
