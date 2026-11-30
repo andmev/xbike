@@ -243,3 +243,14 @@
 	};
 };
 /* --- display adapter end --- */
+
+/* --- unused peripherals begin --- (R6, docs/perf-ledger.md section 8)
+ * The RNG peripheral had a driver instance (entropy_nrf5) that nothing used: the entropy source of
+ * every build is CryptoCell 310 (`zephyr,entropy = &cryptocell` in nrf52840.dtsi), which the
+ * SoftDevice Controller takes its random numbers from (nrf/subsys/bluetooth/controller/hci_driver.c,
+ * DT_CHOSEN(zephyr_entropy)). The driver started the RNG at boot to fill pools nobody read.
+ * Release: -768 B flash, -128 B RAM. */
+&rng {
+	status = "disabled";
+};
+/* --- unused peripherals end --- */
