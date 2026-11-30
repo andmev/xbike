@@ -175,7 +175,14 @@ int main(void)
 	// ---- 5. Boot event, handled on this thread: the app thread does not exist yet. --------
 	Leds &led = led_adapter();
 	led.init();
+#if defined(CONFIG_XBIKE_GRIP_DEMO)
+	// The demo variant (demo.conf): a short cooldown, so the fake holds of grip_gpio.cpp show the celebration again.
+	AppConfig app_config{};
+	app_config.grip.cooldown_ticks = 5U * kTicksPerSecond;
+	static AppCore core(app_config);
+#else
 	static AppCore core;
+#endif
 	Adapters adapters;
 	adapters.ble = &ble_cycling_adapter();
 	adapters.store = &store;

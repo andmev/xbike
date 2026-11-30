@@ -55,6 +55,28 @@ void on_edge(const device *, gpio_callback *, uint32_t)
 	(void)g_events->post_from_isr(Event::of(t, GripEdge{level == 0}));
 }
 
+#if defined(CONFIG_XBIKE_GRIP_DEMO)
+// The demo variant: a fake hold. A k_timer every 50 ms while powered; in the first 1.5 s of each 15 s cycle it
+// alternates low and high, a pulse every 100 ms like the real board, posted as if it came from O.
+constexpr std::uint32_t kDemoStepMs = 50;
+constexpr std::uint32_t kDemoCycleSteps = 15000 / kDemoStepMs;
+constexpr std::uint32_t kDemoHoldSteps = 1500 / kDemoStepMs;
+std::uint32_t g_demo_step = 0;
+
+void on_demo(k_timer *)
+{
+	if (atomic_get(&g_powered) == 0) {
+		return;
+	}
+	const std::uint32_t step = g_demo_step++ % kDemoCycleSteps;
+	if (step < kDemoHoldSteps) {
+		(void)g_events->post_from_isr(Event::of(now_ticks(), GripEdge{step % 2 == 0}));
+	}
+}
+
+K_TIMER_DEFINE(g_demo_timer, on_demo, nullptr);
+#endif
+
 class GpioGrip final : public Grip {
  public:
 	int init(EventQueue &events) override
@@ -97,7 +119,14 @@ class GpioGrip final : public Grip {
 			if (err != 0) {
 				LOG_ERR("grip: interrupt configure failed (%d)", err);
 			}
+#if defined(CONFIG_XBIKE_GRIP_DEMO)
+			g_demo_step = kDemoCycleSteps - 5000 / kDemoStepMs;  // the first fake hold 5 s after the ride starts
+			k_timer_start(&g_demo_timer, K_MSEC(kDemoStepMs), K_MSEC(kDemoStepMs));
+#endif
 		} else {
+#if defined(CONFIG_XBIKE_GRIP_DEMO)
+			k_timer_stop(&g_demo_timer);
+#endif
 			(void)gpio_pin_interrupt_configure_dt(&kOut, GPIO_INT_DISABLE);
 			atomic_set(&g_powered, 0);
 			(void)gpio_pin_configure_dt(&kOut, GPIO_INPUT);
