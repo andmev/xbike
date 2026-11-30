@@ -23,8 +23,8 @@ using namespace xbike;
 namespace {
 
 // Pixel writes of the most expensive frame: golden "prompt_worst_case" (the lit level block, then the most
-// segments every number can light). The bound leaves a little room for layout tweaks.
-constexpr std::uint32_t kMaxPixelWrites = 6500;
+// pixels every number can light): 3 735 since R5 (6 129 before). The bound leaves a little room for layout tweaks.
+constexpr std::uint32_t kMaxPixelWrites = 4000;
 
 struct Frame {
   Framebuffer fb{};

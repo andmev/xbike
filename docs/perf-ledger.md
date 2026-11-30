@@ -360,7 +360,7 @@ why it was worth it.
 | Flash, any image (application partition 784 kB; `check_uf2.py` guards the bootloader) | <= 768 kB | - | 280.9 kB (bench, after R6) |
 | Flash, release | - | <= 192 kB | 173.5 kB (177 656 B after R6; 178.6 kB before) |
 | RAM, release | <= 224 kB (room for the Matter track) | <= 64 kB | 49.8 kB (51 004 B after R6; 52.3 kB before) |
-| Render, worst golden view | - | <= 6 500 pixel writes (the core test's bound); on the board <= 2 ms | 6 129; board _ |
+| Render, worst golden view | - | <= 4 000 pixel writes (the core test's bound since R5; 6 500 before); on the board <= 2 ms | 3 735 (R5; 6 129 before); board _ |
 | One frame on the bus | - | <= 30 ms (full); after R4: median while riding <= 3 ms (rectangle model: 67 B = 1.5 ms wire + 2 transactions) | 23.3 ms wire (model); board _ |
 | Bus-active time per hour of riding (`ride_60min`, judged with the per-transaction time measured on the board) | - | <= 80 s now; after R4 <= 12 s (rectangle model 6.6-8.5 s over 0-300 us; per-page 7.7-16.2 s) | R4: 6.69-8.67 s (was 73.5-75.4 s); board _ |
 | Identical frames sent | - | 0 after R4 | R4: 0 (was 29 per ride hour; 4/s while a button is held at the limit) |
