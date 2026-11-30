@@ -309,13 +309,17 @@ DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
 > 2026-11-30, first light on the breadboard: panel found at boot, ride screen sharp, no flicker, right way up; both
 > buttons change the level (owner). Console over 3 min: disp_err 0, render_mismatch 0, events lost 0, 78 button
 > events, press -> frame 170 ms for a held press (debounce 20 ms + chord window 150 ms, as designed), stk_app
-> 1052/3072, stk_disp 824/2048. Still open: the 50-press count, both-buttons screens, blank and wake, cadence rate
-> while pressing.
+> 1052/3072, stk_disp 824/2048.
+> 2026-11-30, FW3.8 run with the owner: 1 -> 16 -> 1 by single presses, twice, exact every time (60 presses); INFO
+> after both held 2 s, gone after 10 s; both held 10 s -> UPDATE IN 5..1 -> the bootloader drive appeared; debug
+> build: dark when idle, first press only wakes, second steps the level, dims then goes off, a press wakes with the
+> level kept. disp_err 0, events lost 0 throughout. The owner chose the right button as "+" (D1 wired to it).
+> Left for FW3.9: cadence rate while pressing (needs the Watch connected).
 **What:** flash the bench build (simulated pedalling, real display and buttons).
 **Acceptance:**
-- [ ] The display shows the ride screen from the 3V3 rail without flicker; contrast full/dim is visible; it blanks
+- [x] The display shows the ride screen from the 3V3 rail without flicker; contrast full/dim is visible; it blanks
       60 s after the simulated ride stops and wakes on a button.
-- [ ] Each button changes the level by exactly one per press over 50 presses; hold-to-repeat works; both-buttons
+- [x] Each button changes the level by exactly one per press over 50 presses; hold-to-repeat works; both-buttons
       information screen works; both held 10 s restarts into the update mode and the drive appears.
 - [ ] The console log shows no display errors; cadence notifications stay at 1 Hz while buttons are pressed rapidly.
 **Dependencies:** FW3.5–FW3.7 · **Size:** S · **Risk:** R2, R5
