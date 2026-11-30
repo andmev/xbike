@@ -12,7 +12,7 @@ corpus through a coverage build. CI runs every target for 60 s.
 | `fuzz_coast` | CoastDetector: arbitrary pulse streams and configurations | every result self-consistent (kind, reason, level bracket, intervals), never NaN (P9) |
 | `fuzz_journal` | Journal::deserialize and the store adapter's value codec: arbitrary bytes | round trips, a rejected journal is empty, decoded values within their documented ranges |
 | `fuzz_app_core` | the whole AppCore through the scenario Sim (`app_core_driver.h`) | cadence never blocked, no command-queue overflow, no deadline in the past |
-| `fuzz_grip` | GripTouch: level reports, polls, resets, clock jumps, time going backwards, odd configurations | Touched and Released alternate and match `touched()`, celebrate only with a Touched and never within the cooldown, no deadline while not touched |
+| `fuzz_grip` | GripTouch (`grip_driver.h`): level reports, polls, resets, clock jumps, time going backwards, odd configurations | Touched and Released alternate and match `touched()`, celebrate only with a Touched and never within the cooldown, no deadline while not touched |
 
 ## Results
 
@@ -21,6 +21,9 @@ Ten-minute runs per target (R3, 4 CPUs of the container): `fuzz_reed` 119 M exec
 defects of the test harness (the scenario Sim miscounted a pulse around a restart into the bootloader); both
 inputs are in `firmware/core/test/data/fuzz/app_core_v1/` and replayed by `test_fuzz_regressions.cpp` with
 the decoding they were found with (`run_app_core_v1`); `crash-9e63f04c` still fails on the Sim before its fix.
+`fuzz_grip` (CI, 60 s) found a defect of its own invariant: it measured the cooldown from the input's start
+tick, which GripTouch never sees when the clock goes back before the first call; it now uses the grip's clock
+(`firmware/core/test/data/fuzz/grip/crash-ecc8b106`, also a seed).
 
 **Throughput of `fuzz_app_core`.** An input simulates the device pulse by pulse and Tick by Tick. The driver
 now caps simulated time per operation (idle <= 70 s, bursts <= 3.5 s) and ends a ride after 60 s without a

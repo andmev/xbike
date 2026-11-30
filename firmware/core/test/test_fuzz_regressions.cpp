@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "../fuzz/app_core_driver.h"
+#include "../fuzz/grip_driver.h"
 #include "third_party/doctest.h"
 
 namespace {
@@ -47,5 +48,19 @@ TEST_CASE("fuzz regressions: fuzz_app_core inputs that once failed keep every in
     CAPTURE(p.filename().string());
     const std::vector<std::uint8_t> b = bytes(p);
     CHECK(fuzz::run_app_core(b.data(), b.size()) == "");
+  }
+}
+
+TEST_CASE("fuzz regressions: fuzz_grip inputs that once failed keep every invariant") {
+  // crash-ecc8b106 (CI, FW3.13): the stream starts at tick 394 577, the clock goes back, and two holds
+  // celebrate a cooldown apart on the grip's clock; the target measured the gap from 394 577, a tick the
+  // grip never saw.
+  const auto in = inputs("grip");
+  REQUIRE(in.size() >= 1);
+  for (const auto& p : in) {
+    CAPTURE(p.filename().string());
+    const std::vector<std::uint8_t> b = bytes(p);
+    REQUIRE_FALSE(b.empty());
+    CHECK(fuzz::run_grip(b.data(), b.size()) == "");
   }
 }
