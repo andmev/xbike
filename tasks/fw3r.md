@@ -13,8 +13,8 @@ descend from the clean public history). At most three packages at a time; one bo
 |---|---|---|---|
 | R1 | Research: what Apple Watch / iPhone really offer a Bluetooth cycling accessory; Apple's accessory design guidelines; what is and is not legitimate (no imitation of Apple's proprietary pairing) | no | done: `research_notes/Xbike bridge firmware research/apple_integration_2026.md` |
 | R2 | Baseline measurements: flash/RAM by module, render cost, bus bytes per frame, wake-ups per state (simulator), and on the board: thread stacks, render time, CPU load | yes | merged (host baseline in `docs/perf-ledger.md`; on-board numbers being captured) |
-| R3 | Test hardening: mutation campaign tool over the core, fuzz targets (codecs, coast, journal, UI), static analysis in CI, stricter warnings | no | running |
-| R4 | Display efficiency: partial updates (only changed regions), identical-frame skip, bounded bus time; measured before/after | no (bench check later) | queued |
+| R3 | Test hardening: mutation campaign tool over the core, fuzz targets (codecs, coast, journal, UI), static analysis in CI, stricter warnings | no | in review fixes (author applying nine review items) |
+| R4 | Display efficiency: partial updates (only changed regions), identical-frame skip, bounded bus time; measured before/after | no (bench check later) | merged, reviewed: ride bus-active 73.5–75.4 → 6.7–8.7 s per hour, median 67 B per frame, identical frames skipped; release 182 884 B flash, 53 564 B RAM; display suite 31/31 (`docs/perf-ledger.md`); bench checks a–h pending |
 | R5 | Screens in an Apple-like visual language (rounded digits, calm layout, connection banner and boot mark), golden images | no | queued after R1, R4 |
 | R6 | Power and CPU configuration audit for the nRF52840 (regulators, clocks, unused peripherals, Bluetooth connection parameters, compiler settings), each change measured | partly | queued after R2 |
 | R7 | Bluetooth compliance with Apple's guidelines and richer standard services where the Watch uses them | no | merged, reviewed (`docs/apple-ble-compliance.md`; hardware checks H1–H9 pending) |
