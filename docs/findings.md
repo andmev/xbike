@@ -351,6 +351,12 @@ Apple Watch "Indoor Cycle" workout. Protocol: hold 2 min at rest, 20 squats, hol
   display good, so the pickup is not only from our rig.
 - **Owner's decision:** the grip pulse is too poor to send to the Watch or Health; show it on our own display as it
   is, as a rough number.
+- **Video of the display (14:02:39–14:04:18, one frame every 5 s), owner's real pulse at most 74 throughout:** `P`,
+  `P`, then 74, 84, 93, 99, 106, 108, 114, 116, 122, 124, 130, 134, 141, 145, 152, 155, 159, 162 — a steady climb of about
+  1 bpm per second for the whole 84 s hold. The BLE value in the same hold: 74 → 126 → 153 → 160 in 25 s. Our zero-group
+  rate stayed at 84–120 (480 / mean interval 97–127). So the console display ramps too, only more slowly than the BLE
+  value; the plausible numbers seen earlier were the first seconds of a hold. **Neither the display nor the module
+  measures the pulse**, and the stream itself reads 30–50 above the real pulse.
 
 ## Firmware with display and button support on the board, nothing soldered yet (2026-11-29, evening)
 
