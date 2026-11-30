@@ -21,6 +21,17 @@
 // covered, it pauses and later resumes with the time left, so messages due together are shown one
 // after another, each for its full time. INFO is never covered: its 10 s run from BothHeld2s.
 // DECISION: messages never switch the display on; they wait for the next wake.
+//
+// Motion (R5): two short animations, each a handful of real frames, both pure functions of time (no state
+// changes at their steps, so they never delay a press or a pulse and never run while idle):
+// - the boot mark: after on_boot() the display shows the product name, dimmed, for `boot_ticks`, then goes dark.
+//   DECISION: it is not a wake: a press during it only wakes the display (U7), a pulse wakes it as always, and
+//   either ends it at once.
+// - the "connected" confirmation: when a Watch subscribes (UiStatus::ble_subscribed rises) while the display is
+//   on, the status marks give way to a check and "CONNECTED" for `connected_ticks`. DECISION: a subscription
+//   while the display is off shows nothing (the connection mark says it at the next wake); the confirmation
+//   ends early when the Watch unsubscribes or the display goes off, and is drawn on the screens with the status
+//   marks only (ride, LEVEL?, CHECK LEVEL).
 // All deadlines saturate at the end of time (add_sat): what would fall due after it never does.
 #include <array>
 #include <cstddef>
@@ -50,6 +61,13 @@ struct UiConfig {
   std::uint64_t info_to_bootloader_ticks = kBothBootloaderHoldTicks - kBothInfoHoldTicks;
   std::uint64_t countdown_ticks = 5ULL * kTicksPerSecond;
   std::uint64_t shift_ticks = 60ULL * kTicksPerSecond;  // burn-in pixel shift while on
+  // Motion (R5, proposed): the boot mark shows the product name, dimmed, for `boot_ticks` after power-on, wiped
+  // in over kBootSteps frames `boot_step_ticks` apart; the "connected" confirmation replaces the status marks for
+  // `connected_ticks` after a Watch subscribes, in kConnectedSteps frames `connected_step_ticks` apart.
+  std::uint64_t boot_ticks = kTicksPerSecond * 3 / 2;
+  std::uint64_t boot_step_ticks = kTicksPerSecond * 2 / 25;  // 80 ms
+  std::uint64_t connected_ticks = 2ULL * kTicksPerSecond;
+  std::uint64_t connected_step_ticks = kTicksPerSecond * 3 / 25;  // 120 ms
 };
 
 // Everything the app knows that the screen shows or the rules depend on.
@@ -60,6 +78,7 @@ struct UiStatus {
   std::uint8_t battery_percent = 0;
   bool charging = false;
   bool ble_connected = false;
+  bool ble_subscribed = false;  // a central (the Watch) is subscribed to cadence or power
   std::uint16_t cadence_rpm = 0;
   std::uint16_t power_w = 0;
   bool power_valid = false;
@@ -94,6 +113,7 @@ class UiModel {
   UiResult on_button(const ButtonEvent& event);  // time is event.at
   UiResult on_activity(ActivityEvent event, std::uint64_t ticks);
   UiResult on_pulse(std::uint64_t ticks);  // an accepted reed pulse
+  UiResult on_boot(std::uint64_t ticks);   // power-on: the boot mark, unless the display is already on
   UiResult set_status(const UiStatus& raw, std::uint64_t ticks);
   UiResult poll(std::uint64_t now_ticks);
 
@@ -132,6 +152,9 @@ class UiModel {
   UiResult confirm_level();
   std::uint8_t countdown_s(std::uint64_t at) const;
   std::uint64_t countdown_due(std::uint64_t at) const;
+  bool booting(std::uint64_t at) const { return !on_ && at < boot_until_; }
+  bool confirming(std::uint64_t at) const { return on_ && at < connected_until_; }
+  std::uint64_t motion_due(std::uint64_t at) const;
 
   UiConfig cfg_;
   UiView view_{};
@@ -151,6 +174,14 @@ class UiModel {
   bool hold_consumed_ = false;  // the current hold woke, confirmed or dismissed: its repeats are ignored
   bool chord_held_ = false;     // between BothHeld2s and the end of the hold
   std::uint64_t bootloader_at_ = 0;
+
+  // Motion: the boot mark (from boot_at_ until boot_until_, while the display is not on) and the "connected"
+  // confirmation (from connected_at_ until connected_until_, while it is on). Each ends early when its
+  // condition ends: a wake ends the boot mark, the display going off or the Watch unsubscribing the confirmation.
+  std::uint64_t boot_at_ = 0;
+  std::uint64_t boot_until_ = 0;
+  std::uint64_t connected_at_ = 0;
+  std::uint64_t connected_until_ = 0;
 };
 
 }  // namespace xbike

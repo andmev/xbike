@@ -323,6 +323,7 @@ ZTEST(buttons, test_b_first_press_wakes_the_display_the_next_changes_the_level)
 {
 	boot_core();
 	zassert_equal(g_core.ui_view().level, 5);
+	k_sleep(K_MSEC(1600));  // the boot mark (1.5 s, dimmed) is over: the display is dark
 	zassert_equal(g_core.ui_view().brightness, UiBrightness::Off);
 	const std::size_t powers_before = g_display.powers;
 	reset_seen();

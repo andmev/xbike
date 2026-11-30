@@ -35,6 +35,13 @@ void check_invariants(const UiView& v) {
   CHECK(v.shift_y <= 1);
   CHECK(v.bootloader_countdown_s <= 5);
   if (v.bootloader_countdown_s > 0) CHECK(v.screen == UiScreen::Info);
+  CHECK(v.boot_step < kBootSteps);
+  if (v.boot_step > 0) CHECK(v.screen == UiScreen::Boot);
+  if (v.screen == UiScreen::Boot) CHECK(v.brightness == UiBrightness::Dim);
+  CHECK(v.connected_step <= kConnectedSteps);
+  if (v.connected_step > 0) {
+    CHECK((v.screen == UiScreen::Ride || v.screen == UiScreen::LevelPrompt || v.screen == UiScreen::CheckLevel));
+  }
 }
 
 // Drives a UiModel like the app: inputs at their times, polls at every deadline in between.
@@ -990,6 +997,235 @@ TEST_CASE("ui: a zero configuration cannot hang (periods are at least one tick)"
   m.poll(kT0 + 1000);
   check_invariants(m.view());
   CHECK(m.view().screen == UiScreen::Off);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Motion (R5): the boot mark and the "connected" confirmation.
+
+namespace {
+// The boot mark's frames as the app would draw them: every poll at a deadline and its view.
+struct Frames {
+  std::vector<std::uint64_t> at;
+  std::vector<UiView> views;
+};
+
+Frames boot_frames(Rig& r, std::uint64_t boot_at, std::uint64_t until) {
+  Frames f;
+  const UiResult first = r.take(r.m.on_boot(boot_at));
+  if (first.view_changed) {
+    f.at.push_back(boot_at);
+    f.views.push_back(r.m.view());
+  }
+  r.now = boot_at;
+  for (;;) {
+    const std::uint64_t d = r.m.ticks_until_deadline(r.now);
+    if (d == kNoDeadline || r.now + d > until) break;
+    r.now += d;
+    if (r.take(r.m.poll(r.now)).view_changed) {
+      f.at.push_back(r.now);
+      f.views.push_back(r.m.view());
+    }
+  }
+  return f;
+}
+
+UiStatus subscribed(UiStatus s, bool on = true) {
+  s.ble_connected = true;
+  s.ble_subscribed = on;
+  return s;
+}
+}  // namespace
+
+TEST_CASE("ui: the boot mark shows the name dimmed in a few frames, then the display goes dark") {
+  Rig r;
+  const UiConfig cfg;
+  const std::uint64_t t = kT0;
+  const Frames f = boot_frames(r, t, t + sec(10));
+  // kBootSteps frames of the wipe, then the frame that switches it off: each a real redraw.
+  REQUIRE(f.views.size() == kBootSteps + 1u);
+  for (std::uint8_t i = 0; i < kBootSteps; ++i) {
+    CAPTURE(i);
+    CHECK(f.views[i].screen == UiScreen::Boot);
+    CHECK(f.views[i].brightness == UiBrightness::Dim);
+    CHECK(f.views[i].boot_step == i);
+    CHECK(f.at[i] == t + i * cfg.boot_step_ticks);
+  }
+  CHECK(f.views.back().screen == UiScreen::Off);
+  CHECK(f.views.back().brightness == UiBrightness::Off);
+  CHECK(f.at.back() == t + cfg.boot_ticks);  // at the tick, not one later
+  // Afterwards nothing moves while idle: no deadline at all.
+  CHECK(r.m.ticks_until_deadline(r.now) == kNoDeadline);
+}
+
+TEST_CASE("ui: a press during the boot mark only wakes the display, a pulse wakes it dimmed") {
+  {
+    Rig r;
+    r.take(r.m.on_boot(kT0));
+    CHECK(r.screen() == UiScreen::Boot);
+    const UiResult wake = r.button(press(kUp, kT0 + ms(500)));
+    CHECK(wake.command == UiCommand::None);  // U7: the level does not change
+    CHECK(wake.brightness_changed);
+    CHECK(r.screen() == UiScreen::Ride);
+    CHECK(r.brightness() == UiBrightness::Full);
+    CHECK(r.m.view().boot_step == 0);
+    // The next press steps, at once.
+    CHECK(is_set_level(r.button(press(kUp, kT0 + ms(900))), 6));
+    // The boot mark never returns: at its old end the ride screen stays.
+    r.run_until(kT0 + sec(2));
+    CHECK(r.screen() == UiScreen::Ride);
+  }
+  {
+    Rig r;
+    r.take(r.m.on_boot(kT0));
+    r.pulse(kT0 + ms(100));
+    CHECK(r.screen() == UiScreen::Ride);
+    CHECK(r.brightness() == UiBrightness::Dim);
+  }
+}
+
+TEST_CASE("ui: a boot while the display is already on shows no boot mark") {
+  Rig r;
+  r.pulse(kT0 + 1);
+  const UiResult res = r.take(r.m.on_boot(kT0 + 2));
+  CHECK_FALSE(res.view_changed);
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: a Watch subscribing while the display is on: check, then CONNECTED, then the marks again") {
+  Rig r;
+  const UiConfig cfg;
+  r.pulse(kT0 + 10);
+  const std::uint64_t t = kT0 + sec(1);
+  const UiResult first = r.set(subscribed(r.status), t);
+  CHECK(first.view_changed);
+  CHECK(r.m.view().connected_step == 1);
+  CHECK(r.m.ticks_until_deadline(t) == cfg.connected_step_ticks);
+  r.run_until(t + cfg.connected_step_ticks);
+  CHECK(r.m.view().connected_step == 2);
+  r.run_until(t + cfg.connected_ticks - 1);
+  CHECK(r.m.view().connected_step == 2);
+  r.run_until(t + cfg.connected_ticks);
+  CHECK(r.m.view().connected_step == 0);
+  // Staying subscribed shows it once only; a status repeated every second changes nothing.
+  CHECK_FALSE(r.set(subscribed(r.status), t + sec(3)).view_changed);
+  CHECK(r.m.view().connected_step == 0);
+}
+
+TEST_CASE("ui: the confirmation never delays a level change and ends with the subscription or the display") {
+  Rig r;
+  const UiConfig cfg;
+  r.button(press(kUp, kT0 + 10));  // wake
+  r.set(subscribed(r.status), kT0 + sec(1));
+  CHECK(r.m.view().connected_step == 1);
+  // A press mid-confirmation steps the level in the same call; the confirmation carries on.
+  const UiResult step = r.button(press(kUp, kT0 + sec(1) + ms(50)));
+  CHECK(is_set_level(step, 6));
+  CHECK(step.view_changed);
+  CHECK(r.m.view().level == 6);
+  CHECK(r.m.view().connected_step == 1);
+  r.apply(step, kT0 + sec(1) + ms(50));
+  // Unsubscribing ends it at once.
+  CHECK(r.set(subscribed(r.status, false), kT0 + sec(1) + ms(60)).view_changed);
+  CHECK(r.m.view().connected_step == 0);
+  // Subscribing again shows it again.
+  r.set(subscribed(r.status), kT0 + sec(2));
+  CHECK(r.m.view().connected_step == 1);
+  // The display going off ends it, and a later wake does not bring it back.
+  Rig q;
+  q.pulse(kT0 + 10);
+  q.set(subscribed(q.status), kT0 + 10 + cfg.off_ticks - ms(500));
+  CHECK(q.m.view().connected_step == 1);
+  q.run_until(kT0 + 10 + cfg.off_ticks);
+  CHECK(q.screen() == UiScreen::Off);
+  q.pulse(kT0 + 10 + cfg.off_ticks + ms(100));
+  CHECK(q.screen() == UiScreen::Ride);
+  CHECK(q.m.view().connected_step == 0);
+}
+
+TEST_CASE("ui: a Watch subscribing while the display is off shows nothing, then or at the next wake") {
+  Rig r;
+  const UiResult res = r.set(subscribed(r.status), kT0 + sec(1));
+  CHECK_FALSE(res.view_changed);
+  CHECK(r.m.ticks_until_deadline(r.now) == kNoDeadline);
+  r.pulse(kT0 + sec(1) + ms(10));
+  CHECK(r.screen() == UiScreen::Ride);
+  CHECK(r.m.view().connected_step == 0);
+  CHECK(r.m.view().ble_connected);
+}
+
+TEST_CASE("ui: the confirmation shows only on the screens with the status marks") {
+  Rig r;
+  r.pulse(kT0 + 10);
+  r.set(subscribed(r.status, false), kT0 + 15);  // connected, not yet subscribed
+  r.button(both(ButtonEventKind::BothHeld2s, kT0 + 20));
+  r.button(both(ButtonEventKind::BothReleased, kT0 + 30));
+  CHECK(r.screen() == UiScreen::Info);
+  const UiResult res = r.set(subscribed(r.status), kT0 + sec(1));
+  CHECK_FALSE(res.view_changed);
+  CHECK(r.m.view().connected_step == 0);
+  // No deadline is spent on it meanwhile: the next one is INFO's end, 10 s after it began.
+  const UiConfig cfg;
+  CHECK(r.m.ticks_until_deadline(kT0 + sec(1)) == kT0 + 20 + cfg.info_ticks - (kT0 + sec(1)));
+}
+
+TEST_CASE("ui: zero or huge animation periods cannot hang or overflow") {
+  UiConfig odd;
+  odd.boot_ticks = kNoDeadline;
+  odd.boot_step_ticks = 0;
+  odd.connected_ticks = 0;
+  odd.connected_step_ticks = kNoDeadline;
+  UiModel m(odd);
+  m.on_boot(kT0);
+  CHECK(m.view().screen == UiScreen::Boot);
+  CHECK(m.ticks_until_deadline(kT0) == 1);
+  m.poll(kT0 + 3);
+  CHECK(m.view().boot_step == kBootSteps - 1);
+  CHECK(m.ticks_until_deadline(kT0 + 3) == kNoDeadline);  // the end of time never comes
+  UiConfig big;
+  big.boot_ticks = kNoDeadline;
+  big.boot_step_ticks = kNoDeadline / 2;
+  UiModel b(big);
+  b.on_boot(kNoDeadline / 2 + 5);
+  CHECK(b.ticks_until_deadline(kNoDeadline / 2 + 5) == kNoDeadline);
+  UiModel z(odd);
+  z.on_pulse(kT0);
+  UiStatus s;
+  s.ble_subscribed = true;
+  z.set_status(s, kT0 + 1);
+  CHECK(z.view().connected_step == 0);  // zero length: never shown
+}
+
+TEST_CASE("ui: the confirmation's timing in absolute terms: second frame at 120 ms, gone at 2.0 s") {
+  // Pinned in seconds, not through UiConfig, so a change of the defaults is a visible change of the look.
+  Rig r;
+  r.pulse(kT0 + 10);
+  const std::uint64_t t = kT0 + sec(1);
+  r.set(subscribed(r.status), t);
+  r.run_until(t + ms(119));
+  CHECK(r.m.view().connected_step == 1);  // the check alone
+  r.run_until(t + ms(120));
+  CHECK(r.m.view().connected_step == 2);  // the check and "CONNECTED"
+  r.run_until(t + ms(1900));
+  CHECK(r.m.view().connected_step == 2);
+  r.run_until(t + sec(2) - 1);
+  CHECK(r.m.view().connected_step == 2);
+  r.run_until(t + sec(2));
+  CHECK(r.m.view().connected_step == 0);  // the status marks again, at 2.0 s exactly
+}
+
+TEST_CASE("ui: the boot mark's timing in absolute terms: steps 80 ms apart, dark at 1.5 s") {
+  Rig r;
+  r.take(r.m.on_boot(kT0));
+  r.now = kT0;
+  r.run_until(kT0 + ms(80) - 1);
+  CHECK(r.m.view().boot_step == 0);
+  r.run_until(kT0 + ms(80));
+  CHECK(r.m.view().boot_step == 1);
+  r.run_until(kT0 + sec(1) + ms(500) - 1);
+  CHECK(r.screen() == UiScreen::Boot);
+  CHECK(r.m.view().boot_step == kBootSteps - 1);
+  r.run_until(kT0 + sec(1) + ms(500));
+  CHECK(r.screen() == UiScreen::Off);
 }
 
 // ---- Mutation campaign (docs/mutation-report.md) ---------------------------------------------------

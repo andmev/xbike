@@ -1260,10 +1260,13 @@ ZTEST(display, test_a_button_wakes_the_panel_with_the_current_screen)
 	ready(e, dev);
 	static Rig rig(dev, e);
 	rig.boot(3900);
+	// The boot mark (R5: 1.5 s, dimmed) ends at its deadline: the panel is dark again.
+	const std::uint64_t t = now_ticks() + 2 * kTicksPerSecond;
+	rig.app->handle(Event::of(t, Tick{TickKind::Deadline}));
 	zassert_true(e.wait_idle(1000));
 	const int n = dev.count();
 
-	rig.press(now_ticks());
+	rig.press(t + 1);
 	zassert_true(e.wait_idle(1000));
 	const int contrast = find_op(dev, n, Op::Contrast);
 	const int unblank = find_op(dev, n, Op::BlankOff);

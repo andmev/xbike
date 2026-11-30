@@ -9,6 +9,8 @@
 //   * bounded work: one call returns at most ButtonEvents::kCapacity events, deadlines lie in the
 //     future, and walking the deadlines to a far time ends within a fixed number of steps;
 //   * a SetLevel command carries a level within 1..16.
+#include <cstdio>
+#include <cstdlib>
 #include <memory>
 
 #include "fuzz_input.h"
@@ -29,6 +31,8 @@ struct Rig {
   UiStatus status{};
   std::unique_ptr<Framebuffer> fb = std::make_unique<Framebuffer>();
   bool was_off = true;
+  bool reached[7] = {};             // the screens a run has shown (fuzz_ui_reach below)
+  bool reached_confirmation = false;
 
   void check_result(const UiResult& r) {
     if (r.command == UiCommand::SetLevel) {
@@ -50,6 +54,10 @@ struct Rig {
     FUZZ_CHECK2(v.battery_percent <= 100, v.battery_percent, 0);
     FUZZ_CHECK2(v.shift_x <= 1 && v.shift_y <= 1, v.shift_x, v.shift_y);  // a 2 x 2 square
     FUZZ_CHECK(v.fw_version.back() == '\0');
+    FUZZ_CHECK2(v.screen != UiScreen::Boot || v.boot_step < kBootSteps, v.boot_step, 0);
+    FUZZ_CHECK2(v.connected_step <= kConnectedSteps, v.connected_step, 0);
+    reached[static_cast<std::size_t>(v.screen)] = true;
+    if (v.connected_step != 0) reached_confirmation = true;
     if (draw) render(v, *fb);
   }
 
@@ -81,6 +89,22 @@ struct Rig {
 
 }  // namespace
 
+namespace {
+// How many inputs reached the boot mark and the CONNECTED confirmation (printed at exit: the run's log
+// shows that the fuzzer gets there).
+std::uint64_t g_inputs = 0, g_boot = 0, g_confirmation = 0;
+void report_reach() {
+  std::fprintf(stderr, "fuzz_ui reach: %llu inputs, boot mark %llu, connected confirmation %llu\n",
+               static_cast<unsigned long long>(g_inputs), static_cast<unsigned long long>(g_boot),
+               static_cast<unsigned long long>(g_confirmation));
+}
+}  // namespace
+
+extern "C" int LLVMFuzzerInitialize(int*, char***) {
+  std::atexit(report_reach);
+  return 0;
+}
+
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
   fuzz::Input in(data, size);
   auto rig = std::make_unique<Rig>();
@@ -104,6 +128,10 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         rig->check_result(rig->ui.on_activity(static_cast<ActivityEvent>(in.u8() % 3U), now));
         break;
       case 4:
+        if ((op & 0x40U) != 0) {  // power-on: the boot mark (also while the display is already on)
+          rig->check_result(rig->ui.on_boot(now));
+          break;
+        }
         rig->check_result(rig->ui.on_pulse(now));
         break;
       case 5: {
@@ -114,6 +142,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         s.battery_percent = static_cast<std::uint8_t>(in.u8() % 101U);
         s.charging = in.flag();
         s.ble_connected = in.flag();
+        s.ble_subscribed = s.ble_connected && in.flag();  // a Watch subscribing: the confirmation
         s.cadence_rpm = static_cast<std::uint16_t>(in.u16() % 251U);
         s.power_w = in.u16();
         s.power_valid = in.flag();
@@ -135,7 +164,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if ((op & 0xC0U) == 0xC0U) {
       // U29 directly: any screen, any values, any pixel offset, drawn inside the frame only.
       UiView v{};
-      v.screen = static_cast<UiScreen>(in.u8() % 6U);
+      v.screen = static_cast<UiScreen>(in.u8() % 7U);
       v.brightness = static_cast<UiBrightness>(in.u8() % 3U);
       v.level = in.u8();
       v.cadence_rpm = in.u16();
@@ -152,9 +181,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
       v.reset_reason = in.u8();
       v.address_tail = in.u16();
       v.bootloader_countdown_s = in.u8();
+      v.boot_step = in.u8();
+      v.connected_step = in.u8();
       render(v, *rig->fb);
     }
   }
   rig->walk(now, add_sat(now, 120ULL * kTicksPerSecond));
+  ++g_inputs;
+  if (rig->reached[static_cast<std::size_t>(UiScreen::Boot)]) ++g_boot;
+  if (rig->reached_confirmation) ++g_confirmation;
   return 0;
 }

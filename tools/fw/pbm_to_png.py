@@ -2,7 +2,9 @@
 """Turn the screen golden images (PBM) into PNGs a person can review.
 
 Writes <out>/<name>.png, 4x enlarged, for every firmware/core/test/data/screens/*.pbm, and one labelled contact
-sheet of all screens, docs/screens.png. Standard library only (a small zlib PNG encoder). Run in the container:
+sheet of all screens at 4x, docs/screens.png, grouped by family (ride, prompts, messages, motion). A screen whose
+name contains "dim" is drawn with dimmer pixels, as the panel shows it at its low contrast (the image itself is
+the same). Standard library only (a small zlib PNG encoder). Run in the container:
 
     firmware/scripts/dev.sh --no-ncs python3 tools/fw/pbm_to_png.py
 """
@@ -15,6 +17,12 @@ import zlib
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 LIT, DARK = 255, 0  # panel pixels: white on black, like the OLED
+LIT_DIM = 120  # the same pixels at the panel's dim contrast
+
+# Contact sheet order: families by name prefix, in this order; anything else after them, by name.
+FAMILIES = ["ride", "ride_level", "ride_cadence", "ride_power", "ride_safe", "ride_battery", "ride_charging",
+            "ride_not_connected", "ride_shift", "ride_dim", "prompt", "check_level", "low_battery", "info",
+            "boot", "ride_connected", "prompt_connected", "off"]
 BEZEL, PAPER, INK = 70, 225, 0  # contact sheet: frame around each panel, background, label text
 
 # 3 x 5 label font: the characters golden image names use.
@@ -77,12 +85,26 @@ def canvas(width, height, value):
     return [[value] * width for _ in range(height)]
 
 
-def paste_panel(dst, left, top, bits, scale):
+def paste_panel(dst, left, top, bits, scale, lit=LIT):
     for y, row in enumerate(bits):
         for x, bit in enumerate(row):
             for dy in range(scale):
                 line = dst[top + y * scale + dy]
-                line[left + x * scale:left + (x + 1) * scale] = [LIT if bit else DARK] * scale
+                line[left + x * scale:left + (x + 1) * scale] = [lit if bit else DARK] * scale
+
+
+def family_key(name):
+    """Sort key: the longest family prefix that matches, in FAMILIES order; then the name."""
+    best = len(FAMILIES)
+    best_len = -1
+    for i, fam in enumerate(FAMILIES):
+        if (name == fam or name.startswith(fam + "_")) and len(fam) > best_len:
+            best, best_len = i, len(fam)
+    return (best, name)
+
+
+def lit_value(name):
+    return LIT_DIM if "dim" in name.split("_") else LIT
 
 
 def draw_label(dst, left, top, text, scale):
@@ -95,7 +117,7 @@ def draw_label(dst, left, top, text, scale):
                     dst[y + dy][x:x + scale] = [INK] * scale
 
 
-def contact_sheet(images, columns=4, scale=2, bezel=4, margin=12, label_scale=2):
+def contact_sheet(images, columns=4, scale=4, bezel=6, margin=20, label_scale=3):
     width, height = len(images[0][1][0]), len(images[0][1])
     cell_w = width * scale + 2 * bezel + margin
     cell_h = height * scale + 2 * bezel + 6 * label_scale + margin
@@ -106,7 +128,7 @@ def contact_sheet(images, columns=4, scale=2, bezel=4, margin=12, label_scale=2)
         top = margin + (i // columns) * cell_h
         for y in range(top, top + height * scale + 2 * bezel):
             sheet[y][left:left + width * scale + 2 * bezel] = [BEZEL] * (width * scale + 2 * bezel)
-        paste_panel(sheet, left + bezel, top + bezel, bits, scale)
+        paste_panel(sheet, left + bezel, top + bezel, bits, scale, lit_value(name))
         draw_label(sheet, left, top + height * scale + 2 * bezel + 3, name, label_scale)
     return sheet
 
@@ -118,7 +140,7 @@ def main(argv=None):
     ap.add_argument("--sheet", type=pathlib.Path, default=ROOT / "docs/screens.png")
     args = ap.parse_args(argv)
 
-    paths = sorted(args.screens.glob("*.pbm"))
+    paths = sorted(args.screens.glob("*.pbm"), key=lambda p: family_key(p.stem))
     if not paths:
         print(f"no .pbm files in {args.screens}", file=sys.stderr)
         return 1
@@ -126,7 +148,7 @@ def main(argv=None):
     for path in paths:
         width, height, bits = read_pbm(path)
         big = canvas(width * 4, height * 4, DARK)
-        paste_panel(big, 0, 0, bits, 4)
+        paste_panel(big, 0, 0, bits, 4, lit_value(path.stem))
         write_png(args.out / f"{path.stem}.png", big)
         images.append((path.stem, bits))
     write_png(args.sheet, contact_sheet(images))

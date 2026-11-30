@@ -360,7 +360,7 @@ why it was worth it.
 | Flash, any image (application partition 784 kB; `check_uf2.py` guards the bootloader) | <= 768 kB | - | 280.9 kB (bench, after R6) |
 | Flash, release | - | <= 192 kB | 173.5 kB (177 656 B after R6; 178.6 kB before) |
 | RAM, release | <= 224 kB (room for the Matter track) | <= 64 kB | 49.8 kB (51 004 B after R6; 52.3 kB before) |
-| Render, worst golden view | - | <= 6 500 pixel writes (the core test's bound); on the board <= 2 ms | 6 129; board _ |
+| Render, worst golden view | - | <= 4 000 pixel writes (the core test's bound since R5; 6 500 before); on the board <= 2 ms | 3 735 (R5; 6 129 before); board _ |
 | One frame on the bus | - | <= 30 ms (full); after R4: median while riding <= 3 ms (rectangle model: 67 B = 1.5 ms wire + 2 transactions) | 23.3 ms wire (model); board _ |
 | Bus-active time per hour of riding (`ride_60min`, judged with the per-transaction time measured on the board) | - | <= 80 s now; after R4 <= 12 s (rectangle model 6.6-8.5 s over 0-300 us; per-page 7.7-16.2 s) | R4: 6.69-8.67 s (was 73.5-75.4 s); board _ |
 | Identical frames sent | - | 0 after R4 | R4: 0 (was 29 per ride hour; 4/s while a button is held at the limit) |
@@ -593,3 +593,36 @@ no float printf is left.
   `CONFIG_XBIKE_CHARGE_CURRENT_100MA`, Q14).
 - Open questions for the owner: Q14 (charge current); stack canaries in release (+2.2 kB, 7c); LTO if flash
   ever runs short (7a).
+
+## 9. R5: the new look of the screens (2026-11-30)
+
+Same commands as section 2 (`perf_host.sh`, deterministic sessions; `build.sh ble_only release -p`), before = `develop`
+2eb2a86 (after R6), after = the R5 branch. What changed: rounded tabular numerals and a caption face instead of the
+5 x 7 font and the seven-segment digits, a two-band grid whose medium numbers sit inside two controller pages each,
+the boot mark and the "connected" confirmation (`docs/firmware-architecture.md` 5.4).
+
+| Measure | Before | After | Change |
+|---|---|---|---|
+| `ride_60min`: median / p95 bytes per frame actually sent | 67 / 162 | 62 / 122 | -7 % / -25 % |
+| `ride_60min`: bus-active s/hour at 0 / 150 / 300 us per transaction | 6.69 / 7.68 / 8.67 | 6.38 / 7.37 / 8.36 | -4.6 % to -3.6 % (budget was +15 %) |
+| `ride_60min`: frames per minute, identical frames skipped | 52.53, 29 | 52.53, 29 | none (the model's redraw rules did not change) |
+| `ride_60min`: changed pages per frame median / p95 (cadence and power) | 5 / 6 | 4 / 4 | the medium numbers stay inside pages 2-3 and 5-6 |
+| `buttons_5min`: bus-active s/hour 0 / 300 us | 3.81 / 4.72 | 5.34 / 6.24 | +1.5 s/hour of button use: a level step rewrites the large level (5 pages x 47 columns, 122 B median instead of 24) |
+| one button held: bus-active s/hour 0 / 300 us | 7.40 / 9.13 | 8.95 / 10.67 | same cause; only while held |
+| Render, ride: pixel writes / fill() calls / host ns | 2 057 / 195 / 2 065 | 1 105 / 234 / 2 822 | half the pixels; one fill per horizontal run of a glyph row, so more calls and +37 % host time (still a few tens of us on the board, a guess) |
+| Render, worst golden view (`prompt_worst_case`): pixel writes | 6 129 | 3 735 | the core test's bound lowered from 6 500 to 4 000 |
+| Release image (`build.sh ble_only release -p`): flash / RAM | 177 656 B / 51 004 B | 180 748 B / 51 129 B | +3 092 B flash (budget 6 kB): 2 290 B of generated glyph tables less the old 5 x 7 font (528 B) and segment tables, plus the new drawing and model code; +125 B RAM (model and view state) |
+
+Bound per one-step change (core test "a change of one step rewrites a small, bounded region", one rectangle of
+pages x columns as the panel logic sends it): cadence or power +-1 at most 68 B (2 pages x 34 columns; 20 B when only
+the units digit changes), level +-1 at most 235 B (5 pages x 47 columns), at either burn-in offset.
+
+Cost of the motion (bounded, never while idle; the model's `ticks_until_deadline` is `kNoDeadline` once each ends):
+
+| Animation | Frames | Bytes on the bus | Wire time | Core timer wake-ups | When |
+|---|---|---|---|---|---|
+| Boot mark (1.5 s, dimmed) | 4 (whole panel first, then 3 wipe steps of at most 3 pages x 16 columns) + DisplayPower Dim and Off | at most 1 072 + 3 x 60 + 7 = 1 259 | about 28 ms | 4 | once per power-on (not at a low-battery boot) |
+| "Connected" confirmation (2 s) | 3 (check, check and word, marks again), page 0 only, at most 48 columns | at most 3 x 60 = 180 | about 4 ms | 2 | once per Watch subscription while the display is on |
+
+The ride sessions subscribe the Watch before the display is on, so they contain no confirmation; the session numbers
+above are therefore the steady-state cost. Kept.

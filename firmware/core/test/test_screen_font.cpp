@@ -1,7 +1,7 @@
-// screen_font: the shape contract that src/screen_font.h documents (5 x 7 text, narrower space and
-// punctuation, lower case drawn as upper case, '?' for the rest, seven-segment bits a..g, icons at most 9
-// rows). The font is private to the core library, so this includes its header. Added by the mutation
-// campaign (docs/mutation-report.md): the golden screens use only some glyphs and digits.
+// screen_font: the lookup contract of src/screen_font.h, on top of the compile-time checks of the generated
+// tables in screen_font.cpp (sizes, offsets, tabular widths). Pins what those cannot: that a lookup gives the
+// right glyph's content, that no bit lies outside a glyph's width, and that the glyphs of a face differ.
+// The font is private to the core library, so this includes its header.
 #include <cstdint>
 #include <string>
 
@@ -12,71 +12,84 @@ using namespace xbike;
 
 namespace {
 
-// Bits at or above `width`, or rows below `height`, would be drawn outside the glyph's cell.
-bool fits(const font::Bitmap& b) {
-  for (std::size_t r = 0; r < b.rows.size(); ++r) {
-    if ((b.rows[r] >> b.width) != 0) return false;
-    if (r >= b.height && b.rows[r] != 0) return false;
+bool same(const font::Glyph& a, const font::Glyph& b) {
+  if (a.width != b.width || a.height != b.height) return false;
+  for (int y = 0; y < a.height; ++y) {
+    for (int x = 0; x < a.width; ++x) {
+      if (a.lit(x, y) != b.lit(x, y)) return false;
+    }
   }
   return true;
 }
 
-bool same(const font::Bitmap& a, const font::Bitmap& b) {
-  return a.width == b.width && a.height == b.height && a.rows == b.rows;
+// Padding bits right of `width` in the last byte of each row must be 0: a renderer that draws whole bytes
+// would otherwise light pixels outside the glyph.
+bool padding_clear(const font::Glyph& g) {
+  const std::size_t stride = (static_cast<std::size_t>(g.width) + 7) / 8;
+  const unsigned used = g.width % 8 == 0 ? 8u : static_cast<unsigned>(g.width % 8);
+  const auto mask = static_cast<std::uint8_t>(0xFFu >> used);
+  for (std::size_t y = 0; y < g.height; ++y) {
+    if ((g.bits[y * stride + stride - 1] & mask) != 0) return false;
+  }
+  return true;
 }
 
-std::uint8_t segments(const char* lit) {
-  std::uint8_t v = 0;
-  for (const char* p = lit; *p != '\0'; ++p) v = static_cast<std::uint8_t>(v | (1u << (*p - 'a')));
-  return v;
+bool any_lit(const font::Glyph& g) {
+  for (int y = 0; y < g.height; ++y) {
+    for (int x = 0; x < g.width; ++x) {
+      if (g.lit(x, y)) return true;
+    }
+  }
+  return false;
 }
 
 }  // namespace
 
-TEST_CASE("screen_font: letters and digits are 5 x 7, space and punctuation narrower, all inside their cell") {
-  for (char c : std::string("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ")) {
-    CAPTURE(c);
-    const font::Bitmap& b = font::glyph(c);
-    CHECK(b.width == 5);
-    CHECK(b.height == font::kGlyphHeight);
-    CHECK(fits(b));
+TEST_CASE("screen_font: every glyph of every face is found by its character, distinct, and clean outside its width") {
+  for (const font::Face* f : {&font::kLarge, &font::kMedium, &font::kCaption}) {
+    const std::string chars(f->chars);
+    REQUIRE(chars.size() == f->count);
+    for (std::size_t i = 0; i < chars.size(); ++i) {
+      CAPTURE(chars[i]);
+      const font::Glyph g = font::glyph(*f, chars[i]);
+      CHECK(g.height == f->height);
+      CHECK(g.width == f->widths[i]);
+      CHECK(g.bits == f->bits + f->offsets[i]);
+      CHECK(padding_clear(g));
+      if (chars[i] != ' ') CHECK(any_lit(g));
+      for (std::size_t j = 0; j < i; ++j) {
+        if (chars[j] == ' ' || chars[i] == ' ') continue;
+        CHECK_FALSE(same(g, font::glyph(*f, chars[j])));
+      }
+    }
   }
-  for (char c : std::string(" -.:+/%?")) {
-    CAPTURE(c);
-    const font::Bitmap& b = font::glyph(c);
-    CHECK(b.width <= 5);
-    CHECK(b.height == font::kGlyphHeight);
-    CHECK(fits(b));
-  }
-  CHECK(font::glyph(' ').width < 5);
-  CHECK(font::glyph('.').width < 5);
-  CHECK(font::glyph(':').width < 5);
-  CHECK_FALSE(same(font::glyph('?'), font::glyph('A')));
 }
 
 TEST_CASE("screen_font: lower case is drawn as upper case at both ends of the alphabet; others as '?'") {
-  CHECK(same(font::glyph('a'), font::glyph('A')));
-  CHECK(same(font::glyph('m'), font::glyph('M')));
-  CHECK(same(font::glyph('z'), font::glyph('Z')));
-  CHECK(same(font::glyph('{'), font::glyph('?')));
-  CHECK(same(font::glyph('`'), font::glyph('?')));
-  CHECK(same(font::glyph('\0'), font::glyph('?')));
-  CHECK_FALSE(same(font::glyph('a'), font::glyph('?')));
-  CHECK_FALSE(same(font::glyph('z'), font::glyph('?')));
+  const font::Face& f = font::kCaption;
+  CHECK(same(font::glyph(f, 'a'), font::glyph(f, 'A')));
+  CHECK(same(font::glyph(f, 'm'), font::glyph(f, 'M')));
+  CHECK(same(font::glyph(f, 'z'), font::glyph(f, 'Z')));
+  CHECK(same(font::glyph(f, '{'), font::glyph(f, '?')));
+  CHECK(same(font::glyph(f, '`'), font::glyph(f, '?')));
+  CHECK(same(font::glyph(f, '\0'), font::glyph(f, '?')));
+  CHECK_FALSE(same(font::glyph(f, 'a'), font::glyph(f, '?')));
+  CHECK_FALSE(same(font::glyph(f, 'z'), font::glyph(f, '?')));
 }
 
-TEST_CASE("screen_font: seven-segment digits are the standard ones (bit 0..6 = a..g)") {
-  const char* want[10] = {"abcdef", "bc", "abdeg", "abcdg", "bcfg", "acdfg", "acdefg", "abc", "abcdefg", "abcdfg"};
-  for (int d = 0; d < 10; ++d) {
-    CAPTURE(d);
-    CHECK(font::digit_segments(d) == segments(want[d]));
+TEST_CASE("screen_font: a numeral face without '?' gives an empty glyph of its height for anything else") {
+  for (const font::Face* f : {&font::kLarge, &font::kMedium}) {
+    REQUIRE(std::string(f->chars).find('?') == std::string::npos);
+    const font::Glyph g = font::glyph(*f, 'X');
+    CHECK(g.height == f->height);
+    CHECK(g.width == 0);
+    CHECK_FALSE(any_lit(g));
   }
-  CHECK(font::kSegmentDash == segments("g"));
 }
 
-TEST_CASE("screen_font: status icons fit the 9-row strip and stay inside their size") {
-  for (const font::Bitmap* b : {&font::kBluetooth, &font::kCross, &font::kBolt}) {
-    CHECK(b->height <= 9);
-    CHECK(fits(*b));
+TEST_CASE("screen_font: the icons and the wordmark are clean outside their width") {
+  for (const font::Glyph* g : {&font::kWordmark, &font::kBluetooth, &font::kBolt, &font::kCheck}) {
+    CHECK(padding_clear(*g));
+    CHECK(any_lit(*g));
   }
 }

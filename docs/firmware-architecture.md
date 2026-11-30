@@ -285,8 +285,8 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
 | `home_level_map` | Thermostat setpoint ↔ level for Apple Home (optional track) | half steps, clamping, Off mode | **kept and tested, unused in the product build** (appendix A) |
 | `app_core` | ties everything together: `Event → [Command]`; CSC first on every Tick; CPS policy while power is not allowed (`Suppress` default, `ZeroWatts`, `CadenceOnly`); level persistence; battery schedule; journal; safe mode | the scenario tests of 8.2; "cadence is never blocked" in each; month-long time | implemented, with the buttons and the display (FW3.4; `app_core_ui.cpp`, `display_link`) |
 | `button` | raw `ButtonEdge`s → press, repeat while held, chord of both buttons held 2 s and 10 s; 20 ms debounce (a press is accepted on the leading edge after a stable release; a release only after 20 ms without edges); stuck-button detection | bounce bursts 0.1–5 ms → one press; a release glitch < 20 ms keeps the hold; repeat timing; chords suppress single events; equal or backward timestamps never crash or emit | **planned FW3.1** |
-| `ui_model` | the UI state machine of 3.4.1: screen, brightness, level edits, timeouts, pixel offset | table-driven: every input in every state; every timeout at the exact tick; no unreachable state | **planned FW3.2** |
-| `screen_render` | draws a `ui_model` state into the 128 × 64 one-bit framebuffer (row-major; the display adapter converts to the SSD1306 page layout): large level digits, cadence, power, battery and Bluetooth symbols, short messages; fonts as constant tables | golden images of every screen and the extremes; nothing drawn outside the buffer at any pixel offset; bounded operation count per frame | **planned FW3.3** |
+| `ui_model` | the UI state machine of 3.4.1: screen, brightness, level edits, timeouts, pixel offset; the boot mark and the "connected" confirmation (R5, 5.4) | table-driven: every input in every state; every timeout at the exact tick; no unreachable state; each animation frame at its tick and never a deadline while idle | **planned FW3.2** |
+| `screen_render` | draws a `ui_model` state into the 128 × 64 one-bit framebuffer (row-major; the display adapter converts to the SSD1306 page layout): the rounded tabular numerals, captions, status marks, prompts and the boot mark of 5.4 (R5); fonts as generated constant tables | golden images of every screen and the extremes; nothing drawn outside the buffer at any pixel offset; every value 0–999 / 1–16 inside its region; tabular digits; a bounded changed region per one-step change; bounded operation count per frame | **planned FW3.3** |
 
 ## 5. Key decisions
 
@@ -499,6 +499,40 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   disabled) are read with `display_stats()` for diagnostics.
 - Burn-in: dim while riding (default Q10), off when idle, the one-pixel shift once per minute, the inverted prompt
   only for 15 s, few static pixels (small icons and labels).
+
+**The look (R5; all of it in `screen_render`, `screen_font` and `ui_model`; contact sheet `docs/screens.png`).**
+- Typography: one rounded face for every number, drawn by this project as pen strokes (lines and elliptic arcs with a
+  round pen) and rasterised by `tools/fw/gen_screen_glyphs.py` into `core/gen/screen_glyphs.h` (2.3 kB of tables;
+  no font file, nothing copied). Large numerals 22 × 39 (pen 5.6) and medium 10 × 15 (pen 3) are tabular: every
+  digit of a size has the same advance (25 and 12 pixels), so digits never move when their neighbours change. Words,
+  captions and units are one small hand-drawn face, five rows high, one column of tracking. The boot wordmark
+  ("xbike", lower case) uses the numerals' pen.
+- Grid: two bands. The caption band (rows 2–6, always page 0) holds the screen's caption at the left margin and the
+  status marks at the right. The body (rows 16–54) holds the values. Margins are two columns at both sides and one
+  free row and column for the burn-in offset (`kDesignArea`). The medium numbers sit at rows 16–30 and 40–54, so each
+  stays inside two controller pages at either vertical offset; units ("RPM", "W") follow their number on its
+  baseline, smaller and lighter.
+- Ride hierarchy: the level is the large number at the left, under its caption; cadence over power, medium, at the
+  right. DECISION: the level is primary because it is the one value the rider sets on this device and must confirm
+  from a metre away after every press, and the only one the Watch does not show; cadence and power change every
+  second, are on the Watch, and stay readable at medium size in a small, fixed region that costs little to redraw.
+  The level is left-aligned (its first digit stays under the caption); cadence and power right-aligned (the units
+  digit stays put). "--" for no level, no power or a value out of range; in safe mode "-- SAFE" in the power place.
+- Status marks: the Bluetooth rune, solid when a central is connected and drawn lighter (every other pixel) when not;
+  a bolt while charging; a small battery outline with its fill (spec: always shown on the ride screen).
+- One grammar for prompts and messages: caption at the top left, the value large at the level's place. LEVEL? and
+  CHECK LEVEL are the ride picture with their caption and the level dark on a lit rounded block (both ask the rider
+  to confirm the level by a press); with no level the block holds "--". LOW BATTERY: the percent, large, with "%" and
+  an empty battery outline. INFO: four caption lines on the body's 10-row grid; the bootloader countdown replaces
+  them with "UPDATE IN" and the seconds, large.
+- Motion (new `ui_model` state, both pure functions of time, so they never delay a press, a pulse or a cadence
+  update and never run while idle): the boot mark after power-on (`on_boot()`: the wordmark, dimmed, wiped in over 4
+  frames 80 ms apart, dark at 1.5 s; not a wake: a press during it only wakes the display, a pulse wakes it as
+  always) and the "connected" confirmation when a Watch subscribes while the display is on (`UiStatus::
+  ble_subscribed` rising: the status marks give way to a check, then the check and "CONNECTED", for 2 s; it ends
+  early when the Watch unsubscribes or the display goes off; a subscription with the display off shows nothing).
+  Their cost is bounded: the boot mark is one whole-panel write and three small ones per power-on, the confirmation
+  three page-0 writes of at most 60 bytes (`docs/perf-ledger.md` section 9).
 
 **Buttons (planned FW3.1, FW3.5).**
 - Electrical: a 12 × 12 mm tactile switch between the pin and GND (two diagonal legs), nothing else; internal
@@ -903,7 +937,7 @@ firmware/
 │   ├── src/*.cpp
 │   ├── data/levels.csv → gen/power_table.h        (generated by tools/fw/gen_power_table.py, checked in CI)
 │   └── test/                      # doctest; scenarios; golden power vectors and 95 coast-downs in data/;
-│                                  # planned: data/screens/ (golden images)
+│                                  # data/screens/ (golden images, 51)
 ├── app/                           # the Zephyr application
 │   ├── src/main.cpp, app_thread.*, event_queue.*
 │   ├── src/adapters/<name>.h      # contracts: ble_cycling bootloader buttons display home led power reed
@@ -922,7 +956,7 @@ firmware/
 ├── pulsegen/                      # pulse generator firmware for the bench
 └── scripts/                       # build.sh, flash.sh, test.sh, test_zephyr.sh, test_app_host.sh, dev.sh, …
 tools/fw/      check_uf2.py, check_p014.py, gen_power_table.py, gen_golden.py, power_model.py, usb_touch.py
-               (planned: a script that writes the golden screens as PBM/PNG)
+               gen_screen_glyphs.py (the display's faces), pbm_to_png.py (golden screens -> docs/screens.png)
 tools/hil/     run.py, scenario.py, compare.py, xbike_check.swift (bench tools for the Mac)
 tools/mac/     measurement scripts and data behind docs/findings.md
 tools/x1-home/ virtual Matter device of experiment X1 (optional track)

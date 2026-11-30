@@ -15,6 +15,7 @@
 
 #include "third_party/doctest.h"
 #include "../src/screen_draw.h"
+#include "../src/screen_font.h"
 #include "xbike/screen_render.h"
 
 using namespace xbike;
@@ -22,8 +23,8 @@ using namespace xbike;
 namespace {
 
 // Pixel writes of the most expensive frame: golden "prompt_worst_case" (the lit level block, then the most
-// segments every number can light). The bound leaves a little room for layout tweaks.
-constexpr std::uint32_t kMaxPixelWrites = 6500;
+// pixels every number can light): 3 735 since R5 (6 129 before). The bound leaves a little room for layout tweaks.
+constexpr std::uint32_t kMaxPixelWrites = 4000;
 
 struct Frame {
   Framebuffer fb{};
@@ -159,6 +160,20 @@ std::vector<Named> golden_views() {
       named("info_countdown_1", info(), [](UiView& v) { v.bootloader_countdown_s = 1; }),
       named("info_countdown_9", info(), [](UiView& v) { v.bootloader_countdown_s = 9; }),
       named("off", ride(), [](UiView& v) { v.screen = UiScreen::Off; }),
+      // R5: the dimmed ride (same pixels; the contact sheet shows it dimmed), the boot mark's frames, the
+      // "connected" confirmation's frames, and the prompts' other states.
+      named("ride_dim", ride(), [](UiView& v) { v.brightness = UiBrightness::Dim; }),
+      named("ride_charging_not_connected", ride(), [](UiView& v) { v.charging = true; v.ble_connected = false; }),
+      named("boot_0", ride(), [](UiView& v) { v.screen = UiScreen::Boot; v.brightness = UiBrightness::Dim; }),
+      named("boot_1", ride(), [](UiView& v) { v.screen = UiScreen::Boot; v.boot_step = 1; }),
+      named("boot_2", ride(), [](UiView& v) { v.screen = UiScreen::Boot; v.boot_step = 2; }),
+      named("boot_3", ride(), [](UiView& v) { v.screen = UiScreen::Boot; v.boot_step = 3; }),
+      named("ride_connected_1", ride(), [](UiView& v) { v.connected_step = 1; }),
+      named("ride_connected_2", ride(), [](UiView& v) { v.connected_step = 2; }),
+      named("prompt_connected_2", ride(), [](UiView& v) { v.screen = UiScreen::LevelPrompt; v.connected_step = 2; }),
+      named("check_level_0", ride(), [](UiView& v) { v.screen = UiScreen::CheckLevel; v.level = 0; v.power_valid = false; }),
+      named("low_battery_0", ride(), [](UiView& v) { v.screen = UiScreen::LowBattery; v.battery_percent = 0; }),
+      named("low_battery_100", ride(), [](UiView& v) { v.screen = UiScreen::LowBattery; v.battery_percent = 100; }),
   };
 }
 
@@ -279,15 +294,16 @@ TEST_CASE("screen_render: an offset above 1 is drawn as 1") {
   CHECK(draw(v).fb == draw(big).fb);
 }
 
-TEST_CASE("screen_render: numbers are right-aligned, digits do not move as values grow") {
-  // Each longer value keeps the shorter one's digits where they were: 9 within 19, 99 within 199.
+TEST_CASE("screen_render: cadence and power are right-aligned, the level left-aligned; digits never move") {
+  // Cadence and power keep the shorter value's digits where they were as values grow: 9 within 99, 99 within
+  // 199. The level is left-aligned under its caption: its first digit stays (1 within 11 and 16).
   const auto with = [](void (*edit)(UiView&)) {
     UiView v = ride();
     edit(v);
     return draw(v).fb;
   };
   CHECK(subset(with([](UiView& v) { v.level = 1; }), with([](UiView& v) { v.level = 11; })));
-  CHECK(subset(with([](UiView& v) { v.level = 6; }), with([](UiView& v) { v.level = 16; })));
+  CHECK(subset(with([](UiView& v) { v.level = 1; }), with([](UiView& v) { v.level = 16; })));
   CHECK(subset(with([](UiView& v) { v.cadence_rpm = 9; }), with([](UiView& v) { v.cadence_rpm = 99; })));
   CHECK(subset(with([](UiView& v) { v.cadence_rpm = 99; }), with([](UiView& v) { v.cadence_rpm = 199; })));
   CHECK(subset(with([](UiView& v) { v.power_w = 9; }), with([](UiView& v) { v.power_w = 99; })));
@@ -410,6 +426,213 @@ TEST_CASE("screen_render: thousands of garbage views stay inside the buffer and 
   for (std::uint8_t b : g.after) CHECK(b == 0xA5);
   MESSAGE("worst pixel writes over the random views: " << worst);
   CHECK(worst <= kMaxPixelWrites);
+}
+
+// ---- Properties of the layout (R5) ------------------------------------------------------------------------------
+
+namespace {
+
+struct Box {
+  int x0 = kDisplayWidth, y0 = kDisplayHeight, x1 = -1, y1 = -1;  // inclusive; empty when x1 < x0
+  bool empty() const { return x1 < x0; }
+};
+
+Box lit_box(const Framebuffer& fb) {
+  Box b;
+  for (int y = 0; y < kDisplayHeight; ++y)
+    for (int x = 0; x < kDisplayWidth; ++x)
+      if (lit(fb, x, y)) {
+        b.x0 = std::min(b.x0, x);
+        b.y0 = std::min(b.y0, y);
+        b.x1 = std::max(b.x1, x);
+        b.y1 = std::max(b.y1, y);
+      }
+  return b;
+}
+
+bool inside(const Box& b, const Rect& r) {
+  return b.empty() || (b.x0 >= r.x && b.y0 >= r.y && b.x1 < r.x + r.w && b.y1 < r.y + r.h);
+}
+
+bool overlap(const Rect& a, const Rect& b) {
+  return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+Framebuffer value_alone(Part p, int value, int shift = 0) {
+  Framebuffer fb{};
+  Canvas c(fb, shift, shift);
+  draw_value(c, p, value);
+  return fb;
+}
+
+// What the panel adapter sends for a change from `a` to `b`: one rectangle over every changed byte of the
+// controller's layout (8-row pages x columns), in bytes of pixel data.
+int changed_rect_bytes(const Framebuffer& a, const Framebuffer& b) {
+  int p0 = 8, p1 = -1, c0 = kDisplayWidth, c1 = -1;
+  for (int page = 0; page < kDisplayHeight / 8; ++page)
+    for (int x = 0; x < kDisplayWidth; ++x)
+      for (int y = page * 8; y < page * 8 + 8; ++y)
+        if (lit(a, x, y) != lit(b, x, y)) {
+          p0 = std::min(p0, page);
+          p1 = std::max(p1, page);
+          c0 = std::min(c0, x);
+          c1 = std::max(c1, x);
+        }
+  return p1 < p0 ? 0 : (p1 - p0 + 1) * (c1 - c0 + 1);
+}
+
+constexpr Part kParts[] = {Part::Caption, Part::Status, Part::Level, Part::Cadence,
+                           Part::CadenceUnit, Part::Power, Part::PowerUnit};
+
+}  // namespace
+
+TEST_CASE("screen_render: the ride screen's parts lie in the design area, two columns in, and never overlap") {
+  for (Part a : kParts) {
+    const Rect r = part_rect(a);
+    CAPTURE(static_cast<int>(a));
+    CHECK(r.x >= 2);
+    CHECK(r.y >= 0);
+    CHECK(r.x + r.w <= kDesignArea.w - 2);  // the same margin at the right as at the left
+    CHECK(r.y + r.h <= kDesignArea.h);
+    for (Part b : kParts) {
+      if (a != b) CHECK_FALSE(overlap(r, part_rect(b)));
+    }
+  }
+}
+
+TEST_CASE("screen_render: every level 1..16, cadence and power 0..999 fits its part, nothing clipped") {
+  for (int v = -1; v <= 17; ++v) {
+    CAPTURE(v);
+    CHECK(inside(lit_box(value_alone(Part::Level, v)), part_rect(Part::Level)));
+  }
+  for (Part p : {Part::Cadence, Part::Power}) {
+    for (int v = -1; v <= 1000; ++v) {
+      CAPTURE(v);
+      const Framebuffer fb = value_alone(p, v);
+      CHECK(inside(lit_box(fb), part_rect(p)));
+      // Moved by the burn-in offset, every pixel is still on the panel.
+      CHECK(lit_count(value_alone(p, v, kMaxShift)) == lit_count(fb));
+    }
+  }
+  // Each whole screen, at every value and both offsets, loses nothing at the edge.
+  for (int v = 0; v <= 999; v += 7) {
+    UiView a = ride();
+    a.cadence_rpm = static_cast<std::uint16_t>(v);
+    a.power_w = static_cast<std::uint16_t>(999 - v);
+    a.level = static_cast<std::uint8_t>(1 + v % 16);
+    for (UiScreen screen : {UiScreen::Ride, UiScreen::LevelPrompt, UiScreen::CheckLevel}) {
+      a.screen = screen;
+      UiView b = a;
+      b.shift_x = 1;
+      b.shift_y = 1;
+      CHECK(lit_count(draw(a).fb) == lit_count(draw(b).fb));
+    }
+  }
+}
+
+TEST_CASE("screen_render: numerals are tabular: one advance per face, a digit's pixels independent of its neighbours") {
+  for (const font::Face* face : {&font::kLarge, &font::kMedium}) {
+    const int width = font::glyph(*face, '0').width;
+    for (char d = '0'; d <= '9'; ++d) CHECK(font::glyph(*face, d).width == width);
+    CHECK(font::glyph(*face, '-').width == width);
+  }
+  // The units digit of cadence and power looks the same whatever the tens and hundreds are.
+  const Rect units{part_rect(Part::Cadence).x + part_rect(Part::Cadence).w - font::glyph(font::kMedium, '0').width,
+                   part_rect(Part::Cadence).y, font::glyph(font::kMedium, '0').width, font::kMedium.height};
+  for (int v = 0; v <= 999; ++v) {
+    const Framebuffer whole = value_alone(Part::Cadence, v);
+    const Framebuffer alone = value_alone(Part::Cadence, v % 10);
+    bool same = true;
+    for (int y = units.y; y < units.y + units.h; ++y)
+      for (int x = units.x; x < units.x + units.w; ++x) same = same && lit(whole, x, y) == lit(alone, x, y);
+    CAPTURE(v);
+    CHECK(same);
+  }
+}
+
+TEST_CASE("screen_render: a change of one step rewrites a small, bounded region of the panel") {
+  // Bounds in bytes of the controller's layout (one rectangle of pages x columns): cadence and power stay in two
+  // pages of their 34 columns at either vertical offset; the level in five pages of its 47.
+  constexpr int kMetricBound = 2 * 34;
+  constexpr int kLevelBound = 5 * 47;
+  int worst_cadence = 0, worst_power = 0, worst_level = 0;
+  for (int shift = 0; shift <= 1; ++shift) {
+    UiView base = ride();
+    base.shift_x = static_cast<std::uint8_t>(shift);
+    base.shift_y = static_cast<std::uint8_t>(shift);
+    for (int v = 0; v < 999; ++v) {
+      UiView a = base, b = base;
+      a.cadence_rpm = static_cast<std::uint16_t>(v);
+      b.cadence_rpm = static_cast<std::uint16_t>(v + 1);
+      worst_cadence = std::max(worst_cadence, changed_rect_bytes(draw(a).fb, draw(b).fb));
+      a = base;
+      b = base;
+      a.power_w = static_cast<std::uint16_t>(v);
+      b.power_w = static_cast<std::uint16_t>(v + 1);
+      worst_power = std::max(worst_power, changed_rect_bytes(draw(a).fb, draw(b).fb));
+    }
+    for (int v = 1; v < 16; ++v) {
+      UiView a = base, b = base;
+      a.level = static_cast<std::uint8_t>(v);
+      b.level = static_cast<std::uint8_t>(v + 1);
+      worst_level = std::max(worst_level, changed_rect_bytes(draw(a).fb, draw(b).fb));
+    }
+  }
+  MESSAGE("worst bytes for a one-step change: cadence " << worst_cadence << ", power " << worst_power
+                                                        << ", level " << worst_level);
+  CHECK(worst_cadence <= kMetricBound);
+  CHECK(worst_power <= kMetricBound);
+  CHECK(worst_level <= kLevelBound);
+  // The confirmation and the boot mark's steps are small too: the status band (one page) and a quarter of the
+  // wordmark (its three pages).
+  UiView a = ride(), b = ride();
+  b.connected_step = 1;
+  CHECK(changed_rect_bytes(draw(a).fb, draw(b).fb) <= 1 * 48);
+  a = b;
+  b.connected_step = 2;
+  CHECK(changed_rect_bytes(draw(a).fb, draw(b).fb) <= 1 * 48);
+  for (std::uint8_t step = 1; step < kBootSteps; ++step) {
+    UiView p = ride(), q = ride();
+    p.screen = q.screen = UiScreen::Boot;
+    p.boot_step = static_cast<std::uint8_t>(step - 1);
+    q.boot_step = step;
+    CHECK(changed_rect_bytes(draw(p).fb, draw(q).fb) <= 3 * 16);
+  }
+}
+
+TEST_CASE("screen_render: the boot mark wipes in and a step beyond the last is drawn as the last") {
+  UiView v = ride();
+  v.screen = UiScreen::Boot;
+  int previous = 0;
+  for (std::uint8_t step = 0; step < kBootSteps; ++step) {
+    v.boot_step = step;
+    const int n = lit_count(draw(v).fb);
+    CHECK(n > previous);
+    previous = n;
+  }
+  UiView beyond = v;
+  beyond.boot_step = 200;
+  CHECK(draw(beyond).fb == draw(v).fb);
+  CHECK(lit_box(draw(v).fb).x0 > 2);  // centred, not at the margin
+}
+
+TEST_CASE("screen_render: the connection mark: solid when connected, lighter when not, gone during the confirmation") {
+  UiView on = ride();
+  UiView off = ride();
+  off.ble_connected = false;
+  const int lit_on = lit_count(draw(on).fb);
+  const int lit_off = lit_count(draw(off).fb);
+  CHECK(lit_off < lit_on);
+  CHECK(lit_off > lit_on - font::kBluetooth.width * font::kBluetooth.height);
+  UiView confirm = ride();
+  confirm.connected_step = 2;
+  UiView confirm_off = confirm;
+  confirm_off.ble_connected = false;
+  confirm_off.battery_percent = 3;
+  CHECK(draw(confirm).fb == draw(confirm_off).fb);  // the marks give way to the confirmation
+  UiView odd = confirm;
+  odd.connected_step = 255;
+  CHECK(draw(odd).fb == draw(confirm).fb);
 }
 
 // Mutation campaign: numbers in text keep every digit (a leading 1 included), and a battery percent
