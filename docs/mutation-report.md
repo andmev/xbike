@@ -99,11 +99,13 @@ killed: about 0.6 points); files that came with the merges have no "before" (the
 
 **Core: 84.5 % before (294 survivors), 94.6 % after R3's tests (103 survivors: 79 equivalent, 24 accepted,
 below).** After the screens redesign merged from develop (new `screen_render.cpp`, `screen_font.cpp`, generated
-glyphs, boot mark and CONNECTED confirmation in `ui_model.cpp`) the full campaign of 3513 mutants gives the core
-93.3 % (131 survivors): the 28 new ones are in that package's code (`screen_render.cpp` 92.0 %, the new boot and
-confirmation branches of `ui_model.cpp` 94.5 %) and are listed in the generated report for that package;
-`screen_font.cpp` is 100 % (its tables are checked at compile time and by `test_screen_font.cpp`). The table above
-is from the campaign before the redesign.
+glyphs, boot mark and CONNECTED confirmation in `ui_model.cpp`) the full campaign of 3513 mutants gave the core
+93.3 % (131 survivors, 28 of them new in `screen_render.cpp` and 13 in `ui_model.cpp`, plus 3 in `screen_draw.h`
+and 2 in `screen_font.h` found by the sample). They are now triaged: 24 killed by new tests, 22 documented below
+as equivalent. Full campaign now (seed 1, 3513 mutants, 2342 s with 4 jobs): all 94.3 % (183 survivors), **core
+94.6 % (106 survivors)**; `screen_render.cpp` 95.7 % (15 survivors, all equivalent), `ui_model.cpp` 97.0 % (7,
+all equivalent), `screen_font.cpp`, `screen_font.h` and `screen_draw.h` 100 %. The table above is from the
+campaign before the redesign.
 
 **App adapter logic, the 12 files of the first campaign: 86.2 % before (72 survivors), 94.5 % after (29
 survivors, below).** The files that came with the merges (R7 Bluetooth helpers, R4 display regions and panel
@@ -128,9 +130,9 @@ for are killed in the final campaign). Corner-case IDs from
 | `test_display_link.cpp` | D14 `power_off` on a full queue reports failure and is retried |
 | `test_journal.cpp` | `at()` past the newest record is all zeros (also in a wrapped ring); clamps at exactly 15 and 255; the reserved header byte; an empty journal deserializes; deserializing into a wrapped ring keeps order; S2 the crash-loop rotation |
 | `test_level_trust.cpp` | `on_boot` and a plausibility CONFLICT reset the coast streaks |
-| `test_screen_font.cpp` (new) | glyph sizes (5 x 7, the narrow signs), no bits outside a glyph, both ends of the lower-case mapping, the standard seven-segment digits, icon sizes |
-| `test_screen_render.cpp` | INFO numbers keep a leading 1; a battery percent above 100 is drawn as 100 |
-| `test_ui_model.cpp` | D15 the pixel-shift walk over six steps and no step at the moment the display goes off; a zero shift period; U32 an INFO timeout across a shift in one poll; U12 countdown deadlines; U36 a message mid-hold consumes the hold and repeats keep the display bright |
+| `test_screen_font.cpp` (new) | glyph sizes (5 x 7, the narrow signs), no bits outside a glyph, both ends of the lower-case mapping, the standard seven-segment digits, icon sizes; the row layout `(width + 7) / 8` and the default glyph |
+| `test_screen_render.cpp` | INFO numbers keep a leading 1; a battery percent above 100 is drawn as 100; (triage of the redesign) the battery fill is the rounded eighth for every percent, a level outside 1..16 is `--`, the Status, unit and Caption parts are exactly as large as their marks, the design area is the panel less the offset |
+| `test_ui_model.cpp` | D15 the pixel-shift walk over six steps and no step at the moment the display goes off; a zero shift period; U32 an INFO timeout across a shift in one poll; U12 countdown deadlines; U36 a message mid-hold consumes the hold and repeats keep the display bright; (triage of the redesign) the confirmation also on LEVEL? and CHECK LEVEL, nothing confirmed at tick 0, a wake ends the boot mark for good, a zero confirmation step is one tick, the last boot frame boundary at the end of time |
 | `test_app_core.cpp` | the MatterState journal record |
 | `test_fuzz_regressions.cpp` (new) | replays every committed fuzz crash input (`test/data/fuzz/app_core/`) through the fuzz driver |
 | `test_app_core_edges.cpp` (new) | unused journal arguments are 0 for every record type; E5 a boot below 3.30 V; the suppressed-records note saturates and is the record persisted; level 1 is a valid stored level; P5 heavy-only coasts agree with a heavy level; the ride screen and display after a ride; P3 once per excursion and not at the limit; subscriptions per characteristic; the CPS policy adds nothing to real watts; battery level and LED edges; the boot battery state is the baseline; E11 shutdown order; S2 the crash history rewritten when only some entries changed and not when none did; the battery schedule after boot and after a ride; S9 one LevelSet per settled change, also while its write waits; the INFO fields; U17; confirming level 1; P11 a confirm during a coast; D14 bootloader order; the decoded first fuzz finding (restart during a pulse burst) |
@@ -172,16 +174,20 @@ for are killed in the final campaign). Corner-case IDs from
 | `level_trust.cpp:59` | delete `return Neutral` | falls into the LightOnly case, which returns Neutral for the same levels |
 | `power_model.cpp:17, 18` | `> 0` to `>= 0`; `>` to `>=` at 130 rpm | 0 rpm gives 0 W through the formula; the clamp keeps 130 |
 | `screen_font.cpp:60`, `screen_font.h:13` | array sizes + 1 | unused extra element |
+| `screen_render.cpp:18` | `columns = 255` to 256 | the default only caps `min(width, columns)`; no glyph is 255 wide |
+| `screen_render.cpp:28` | `end = col + 0` | the loop starts at a lit pixel, so `end` advances at once: same run |
+| `screen_render.cpp:38, 39, 40` (4) | `blit_light` from row 1; `col <= width`; `-` for `+` in the checkerboard parity | the Bluetooth rune is drawn only at x = 99 and 105 (odd): its row 0 has one lit pixel (col 2) at an odd sum, so it is never drawn; `col == width` reads the zero padding bit (width 5, `padding_clear` is tested); `col` and `-col`, `row` and `-row` have the same parity |
+| `screen_render.cpp:105, 109, 136, 149` (5) | `Line` capacity 25, `<=`; digit buffers 5 | the longest Info line is 24 characters (static_assert) and never reaches the cap; a number has at most three digits |
+| `screen_render.cpp:162` | `i <= d.count` in `draw_number` | the extra character is the NUL of `text`: a face without it gives an empty glyph (tested), nothing is drawn |
+| `screen_render.cpp:203` | percent field of 4 cells | the field is left-aligned and the percent is clamped to 100: no difference below 1000 |
+| `screen_render.cpp:254` | `+ 51` in the battery fill | `8 x percent + 50` is never 99 modulo 100 (it is even), so the quotient is the same for every percent (all 101 checked by the test) |
+| `screen_render.cpp:310` (2) | `kBootSteps + 1`, `kBootSteps - 0` in the boot mark's step | any step from `kBootSteps - 1` up gives a wipe width of at least the whole mark, and the blit caps it at the mark's width |
 | `screen_font.cpp:53`, `75` | width of ':' 2 to 3; height of the cross 7 to 8 | ':' is drawn by no screen (only an unusual firmware version string could hold one); an eighth row of the cross is zero. The font test now pins the documented contract (5 x 7, narrower signs), not every width |
-| `screen_render.cpp:53, 68, 72` | text buffer sizes and the overflow branch | the longest line fits (static_assert); the branch is never taken |
-| `screen_render.cpp:90, 99` (3) | eight segment bars | bit 7 of a segment pattern is never set, so the eighth bar is never read |
-| `screen_render.cpp:147` | `+` to `-` for the battery nub | the nub's x offset is 0 in both icons |
-| `screen_render.cpp:150, 262` | rounding `+51`, percent 1 for the empty battery | `12 x percent` is even (never ends in 49); the empty battery always draws 0 % |
-| `screen_render.cpp:171, 181, 183` | one more digit cell | only raises the limit for "--"; level (1..16) and percent (0..100) are bounded before |
-| `screen_render.cpp:211` | centre with `/ 3` | every centred string is as wide as the picture, so the margin rounds to the same column |
-| `ui_model.cpp:79, 80` (3) | chord and INFO state at BothHeld10s | equivalent under the adapter contract: `EnterBootloader` resets the chip (D14) and AppCore retries it at once until it fits the queue (`next_deadline()` returns now while it is pending); no later input reaches this model |
-| `ui_model.cpp:230` | keep `visible_` in `pause()` | every `pause()` is followed by `resume()`, which overwrites it |
-| `ui_model.cpp:320` | `>=` to `>` at the restart time | 0 seconds left round to 0 either way |
+| `ui_model.cpp:101, 102` (3) | chord and INFO state at BothHeld10s | equivalent under the adapter contract: `EnterBootloader` resets the chip (D14) and AppCore retries it at once until it fits the queue (`next_deadline()` returns now while it is pending); no later input reaches this model |
+| `ui_model.cpp:270` | keep `visible_` in `pause()` | every `pause()` is followed by `resume()`, which overwrites it |
+| `ui_model.cpp:381` | `>=` to `>` at the restart time | 0 seconds left round to 0 either way |
+| `ui_model.cpp:65` | `max(boot_ticks, 1)` to `max(boot_ticks, 0)` in the boot step clamp | only differs for `boot_ticks == 0`, and then the mark is never shown (`booting()` needs `at < boot_until_` = `at < t`), so the step length is never read |
+| `ui_model.cpp:238` | `boot_until_ = 1` instead of 0 in `wake()` | `booting()` also needs the display off; right after a wake it is on until `at + keep` > 0, so the difference (tick 0 only) is reachable only with a zero-length keep time |
 
 ### Not killed, accepted
 
@@ -250,7 +256,8 @@ Observations for the owner (behaviour kept, pinned by tests, not changed here):
 
 The `mutation` job in `.github/workflows/firmware.yml` runs a deterministic sample (`--max-per-file 12
 --seed 1`; after the screens redesign 526 mutants in 46 files, 302 s locally on 4 CPUs with the -O0 re-check)
-and fails below 89.0 %. The sample scored 91.1 % before the redesign and 90.5 % after it (the new screen and
-boot/confirmation code brings its own survivors); the gate moved from 89.5 to 89.0 to keep the 1.5-point margin
+and fails below 90.0 %. The sample scored 91.1 % before the redesign, 90.5 % right after it (the new screen and
+boot/confirmation code brought its own survivors) and 91.6 % with the tests of this triage (423 killed, 39 survived);
+the gate went from 89.5 to 89.0 for the redesign and is 90.0 now, keeping the 1.5-point margin
 for timing-dependent timeouts. What to do when it moves: CONTRIBUTING.md, "When a quality gate fails".
 Fuzzing: `docs/fuzzing.md`.
