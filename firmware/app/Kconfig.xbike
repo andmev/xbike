@@ -157,7 +157,40 @@ config XBIKE_WDT_FEED_INTERVAL_MS
 	  The app thread waits for an event at most this long, then feeds the watchdog anyway, so an
 	  IDLE device with no events does not trip the 60 s watchdog (5.7).
 
+# --- ble adapter begin --- (R6, docs/apple-ble-compliance.md "Peripheral latency", H9)
+config XBIKE_BLE_PERIPHERAL_LATENCY_4
+	bool "Bluetooth: request peripheral latency 4 instead of 0 (needs bench check H9)"
+	depends on BT_GAP_PERIPHERAL_PREF_PARAMS
+	default n
+	help
+	  n (default, today's behaviour): the connection parameter request asks for latency 0, so
+	  the bridge listens in every connection event (8.3-11.1 per second at 90-120 ms).
+	  y: it asks for ble::kRecommendedLatency = 4 (Apple-legal with these intervals and the 6 s
+	  timeout; ble_cycling_zephyr.cpp checks it at compile time): the radio may skip up to 4
+	  events in a row, about 3.4-3.7x fewer events while connected (model, not a current
+	  figure). Notifications are not delayed (the controller's latency mode "enable" wakes for
+	  every packet to send); requests from the central wait up to 600 ms. Leave n until bench
+	  check H9 (current with a Watch connected, CSC once per second, reconnect B3) has passed.
+	  Sets CONFIG_BT_PERIPHERAL_PREF_LATENCY, which no .conf file may set directly.
+
+config BT_PERIPHERAL_PREF_LATENCY
+	int
+	depends on BT_GAP_PERIPHERAL_PREF_PARAMS
+	default 4 if XBIKE_BLE_PERIPHERAL_LATENCY_4
+# --- ble adapter end ---
+
 # --- power adapter begin --- (FW2.5, architecture 5.6)
+config XBIKE_CHARGE_CURRENT_100MA
+	bool "Charge the battery at about 100 mA instead of about 50 mA (open question Q14)"
+	default n
+	help
+	  n (default, today's behaviour): P0.13 is never driven, the BQ25101 charges at about 50 mA
+	  (ISET 2.7 kOhm). y: P0.13 is driven LOW from the first instructions after reset (EARLY
+	  init, src/adapters/power_hw_nrf.cpp), which puts a second 2.7 kOhm in parallel: about
+	  100 mA (95.6-107.4 mA with the datasheet's K_ISET spread; docs/findings.md). The owner has
+	  not decided (Q14); the cell must take 100 mA (0.2 C needs at least 500 mAh). Measure the
+	  charge current on the bench before shipping y.
+
 config XBIKE_BATTERY_BOOT_SAMPLES
 	int "SAADC conversions of the boot battery measurement (median)"
 	default 7
@@ -238,6 +271,27 @@ config XBIKE_DISPLAY_BACKOFF_MS
 	  attempt per pause. DECISION: 5 s. 5.4 and D3 propose 60 s; 5 s brings a display back
 	  within seconds after a glitch during a ride, and a failed attempt costs at most two bus
 	  timeouts (2 x 100 ms) of the lowest-priority thread.
+
+config XBIKE_DISPLAY_FULL_REFRESH_S
+	int "Rewrite the whole panel at least this often while frames come (s, 0 = never)"
+	default 60
+	range 0 3600
+	help
+	  R4: the display sends only the rectangle that changed; a glitch that corrupts the panel
+	  RAM without a failed call (no reset pin, no read-back) would otherwise stay until those
+	  pixels change. The first frame this long after the last whole-panel write is sent whole.
+	  DECISION: 60 s, the burn-in shift period: the shift frame is sent whole anyway
+	  (XBIKE_DISPLAY_PROMOTE_PERMILLE), so while riding this costs nothing extra (measured:
+	  docs/perf-ledger.md section 3). No timer of its own: a static screen gets no refresh.
+
+config XBIKE_DISPLAY_PROMOTE_PERMILLE
+	int "Send a rectangle this large (permille of the panel) as the whole panel (0 = never)"
+	default 750
+	range 0 1000
+	help
+	  R4: a rectangle of at least this share of the 1024 bytes is sent as the whole panel: at
+	  most a quarter more bytes, and it counts as the full refresh. The burn-in shift (once a
+	  minute) moves the whole picture: its rectangle is about 98 % of the panel.
 # --- display adapter end ---
 
 module = XBIKE

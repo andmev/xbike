@@ -4,6 +4,9 @@
 #include <cmath>
 #include <map>
 
+#include "display/panel_control.h"
+#include "recording_panel.h"
+
 namespace xbike::perf {
 
 namespace {
@@ -151,7 +154,15 @@ std::string transition_kind(const UiView& a, const UiView& b) {
   return "none";
 }
 
-SessionResult run_session(Session s) {
+app::display::ControlConfig product_panel_config() {
+  app::display::ControlConfig c{255, 16};
+  c.full_refresh_ms = 60000;
+  c.promote_permille = 750;
+  c.max_write_bytes = 256;
+  return c;
+}
+
+SessionResult run_session(Session s, const app::display::ControlConfig& panel_config) {
   SessionResult r;
   r.name = s.name;
   r.what = s.what;
@@ -162,16 +173,73 @@ SessionResult run_session(Session s) {
   PageFrame prev{};
   UiView prev_view{};
   bool in_window = false;
+  // The product's panel logic with the product's configuration, brought up as the display thread
+  // does at boot (blank, clear).
+  RecordingPanel panel;
+  panel.max_write_bytes = panel_config.max_write_bytes;  // the board fails a larger write
+  app::display::PanelControl control(panel, panel_config);
+  control.bring_up();
+  UiBrightness target = UiBrightness::Off;
+  EngineTraffic& et = r.engine;
+  std::uint64_t last_full = s.window_from;
+  const auto ms = [](std::uint64_t ticks) { return static_cast<std::int64_t>(ticks * 1000 / kSec); };
+  replay.set_power_sink([&](std::uint64_t, UiBrightness level) {
+    target = level;
+    const std::size_t before = panel.calls.size();
+    (void)control.apply_power(level);
+    if (!in_window) return;
+    for (std::size_t i = before; i < panel.calls.size(); ++i) {
+      ++et.power_calls;
+      et.power_bytes += panel.calls[i].op == RecordingPanel::Op::Contrast ? app::display::kContrastBusBytes
+                                                                           : app::display::kBlankBusBytes;
+    }
+  });
   replay.set_frame_sink([&](const FrameRecord& f) {
     if (in_window) {
       FrameStat st;
       st.ticks = f.ticks;
       st.kind = transition_kind(prev_view, f.view);
       st.diff = diff_frames(prev, f.pages);
+      const ChangeMask mask(prev, f.pages);
+      for (int i = 0; i < kStrategies; ++i) st.strategy[static_cast<std::size_t>(i)] = cost_of(plan(static_cast<Strategy>(i), mask));
       r.frames.push_back(st);
     }
     prev = f.pages;
     prev_view = f.view;
+    // The display thread: a frame for a panel that is to be blank is dropped.
+    const std::uint64_t bytes0 = panel.bus_bytes, tx0 = panel.transactions, writes0 = panel.writes_ok;
+    app::display::Shown shown = app::display::Shown::Failed;
+    bool dropped = target == UiBrightness::Off;
+    if (!dropped) {
+      Framebuffer scratch = f.frame;  // the engine's mailbox slot, clobbered by show()
+      shown = control.show(scratch, ms(f.ticks));
+      if (shown != app::display::Shown::Failed && !panel.shows(f.pages)) ++et.mismatches;
+    }
+    if (!in_window) return;
+    ++et.frames;
+    const std::uint64_t bytes = panel.bus_bytes - bytes0;
+    const std::uint64_t tx = panel.transactions - tx0;
+    et.bus_bytes += bytes;
+    et.transactions += tx;
+    et.writes += panel.writes_ok - writes0;
+    et.wire_us += wire_us(BusCost{static_cast<int>(bytes), static_cast<int>(tx)});
+    et.bytes_per_frame.push_back(static_cast<double>(bytes));
+    et.writes_per_frame.push_back(static_cast<double>(panel.writes_ok - writes0));
+    if (dropped) {
+      ++et.dropped_off;
+      return;
+    }
+    if (shown == app::display::Shown::Full) {
+      const double gap = static_cast<double>(f.ticks - last_full) / kSec;
+      if (gap > et.max_full_gap_s) et.max_full_gap_s = gap;
+      last_full = f.ticks;
+    }
+    switch (shown) {
+      case app::display::Shown::Full: ++et.full; break;
+      case app::display::Shown::Partial: ++et.partial; break;
+      case app::display::Shown::Skipped: ++et.skipped; break;
+      case app::display::Shown::Failed: ++et.failed; break;
+    }
   });
   // Events exactly at the window start belong to the window.
   s.script.sort();
@@ -196,6 +264,9 @@ SessionResult run_session(Session s) {
   }
   // Timers due exactly at the end belong to the next window.
   if (s.window_to > 0) replay.run_until(s.window_to - 1);
+  if (et.frames > 0 && s.window_to > last_full) {
+    et.max_full_gap_s = std::max(et.max_full_gap_s, static_cast<double>(s.window_to - last_full) / kSec);
+  }
   r.counters = replay.counters() - before;
   r.power_commands = replay.counters().commands[static_cast<std::size_t>(CommandType::DisplayPower)] - power_before;
   return r;
@@ -245,6 +316,24 @@ Summary summarize(const SessionResult& r) {
   s.runs = dist(runs);
   s.per_page_bus_bytes = dist(pp);
   s.bbox_bus_bytes = dist(bb);
+  for (std::size_t i = 0; i < static_cast<std::size_t>(kStrategies); ++i) {
+    std::vector<double> sb, sw;
+    for (const FrameStat& f : r.frames) {
+      const BusCost& c = f.strategy[i];
+      s.strategy[i].bytes += c.bytes;
+      s.strategy[i].transactions += c.transactions;
+      s.strategy[i].wire_us += wire_us(c);
+      sb.push_back(c.bytes);
+      sw.push_back(c.transactions / 2);
+    }
+    s.strategy_bytes[i] = dist(sb);
+    s.strategy_writes[i] = dist(sw);
+  }
+  s.engine.bytes = static_cast<double>(r.engine.bus_bytes);
+  s.engine.transactions = static_cast<double>(r.engine.transactions);
+  s.engine.wire_us = r.engine.wire_us;
+  s.engine_bytes_per_frame = dist(r.engine.bytes_per_frame);
+  s.engine_writes_per_frame = dist(r.engine.writes_per_frame);
   for (const auto& [kind, list] : kinds) {
     Summary::Kind k;
     k.n = list.size();
@@ -274,10 +363,10 @@ Summary summarize(const SessionResult& r) {
   s.wake_button_irq = static_cast<double>(c.events[static_cast<std::size_t>(EventType::ButtonEdge)]) * per_min;
   s.wake_battery = 5.0 * static_cast<double>(c.commands[static_cast<std::size_t>(CommandType::SampleBattery)]) * per_min;
   // The display thread's pass itself runs in the app thread's wake-up (it is woken by the command);
-  // what wakes the CPU again is the end of each I2C transaction.
-  s.wake_i2c = (2.0 * static_cast<double>(c.commands[static_cast<std::size_t>(CommandType::DisplayFrame)]) +
-                static_cast<double>(c.commands[static_cast<std::size_t>(CommandType::DisplayPower)])) *
-               per_min;
+  // what wakes the CPU again is the end of each I2C transaction. Since R4 counted from what the
+  // product's panel logic actually sent (frame writes: 2 transactions each; power calls: 1 each),
+  // R2 modelled 2 per DisplayFrame and 1 per DisplayPower command.
+  s.wake_i2c = static_cast<double>(r.engine.transactions + r.engine.power_calls) * per_min;
   s.wake_total = s.wake_core_timers + s.wake_wdt_feed + s.wake_reed_irq + s.wake_button_irq + s.wake_battery +
                  s.wake_i2c;
   return s;

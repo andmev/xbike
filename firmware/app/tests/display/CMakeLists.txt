@@ -12,6 +12,7 @@ target_sources(app PRIVATE
   ${XBIKE_APP}/src/event_queue.cpp
   ${XBIKE_APP}/src/app_thread.cpp
   ${XBIKE_APP}/src/adapters/display/display_engine.cpp
+  ${XBIKE_APP}/src/adapters/display/panel_control.cpp
   ${XBIKE_APP}/src/adapters/display/zephyr_panel.cpp
   ${XBIKE_APP}/src/adapters/display_null.cpp
 )

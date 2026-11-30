@@ -255,6 +255,31 @@ int main(int argc, char** argv) {
                   "  diff_frames (page/column diff)     %8.0f ns [%.0f..%.0f]\n",
                   conv.median, conv.min, conv.max, dif.median, dif.min, dif.max);
     tab << line;
+    // The product's whole frame path on the display thread (R4): PanelControl::show() of a ride
+    // frame that alternates between two cadences (conversion, diff, rectangle, repack), against a
+    // device that does nothing; host wall time, a proxy.
+    struct NullPanel final : app::display::DisplayDevice {
+      int start() override { return 0; }
+      int write(const app::display::Region&, const std::uint8_t* d) override { return d[0] == 0x5A ? 0 : 0; }
+      int blanking_on() override { return 0; }
+      int blanking_off() override { return 0; }
+      int set_contrast(std::uint8_t) override { return 0; }
+    } null_panel;
+    app::display::PanelControl control(null_panel, product_panel_config());
+    control.bring_up();
+    (void)control.apply_power(UiBrightness::Dim);
+    Framebuffer scratch{};
+    bool odd = false;
+    const Dist show = time_ns(o, [&] {
+      scratch = odd ? fb2 : fb;
+      odd = !odd;
+      g_sink = g_sink + static_cast<std::uint32_t>(control.show(scratch, 0));
+    });
+    js << ",\"panel_show\":{\"ns_median\":" << num(show.median) << ",\"ns_min\":" << num(show.min)
+       << ",\"ns_max\":" << num(show.max) << "}";
+    std::snprintf(line, sizeof(line), "  PanelControl::show (convert, diff, rectangle) %8.0f ns [%.0f..%.0f]\n",
+                  show.median, show.min, show.max);
+    tab << line;
   }
 
   // ---- 3. bus model -----------------------------------------------------------------------------
@@ -277,11 +302,18 @@ int main(int argc, char** argv) {
   tab << "\nSESSIONS (deterministic: identical on every run)\n";
   tab << "  session                   min    ev/s   cmd/s  coreTickP/min coreTickD/min armT/min frames/min ident  "
          "pages med/p95/max  bus bytes/frame full|page med,p95|rect med,p95\n";
-  std::ostringstream bus_tab, wake_tab;
+  std::ostringstream bus_tab, wake_tab, engine_tab, strat_tab;
+  strat_tab << "\nPARTIAL-UPDATE STRATEGIES (perf/region_strategies.h; each frame against the previous one; bands and "
+               "guillotine choose at 150 us per transaction)\n"
+            << "  session                  strategy    bytes/frame med  p95 | writes/frame med p95 | bus-active s/hour 0 / "
+               "150 / 300 us\n";
+  engine_tab << "\nACTUAL DISPLAY TRAFFIC: the product's panel logic (display/panel_control.h) against a recording panel\n"
+             << "  session                  frames  full  part  skip  off  fail | bytes/frame med  p95 | writes/frame med p95"
+                " | bus-active s/hour 0 / 150 / 300 us | power calls  mismatches\n";
   bus_tab << "\nBUS-ACTIVE SECONDS PER HOUR by driver time per transaction (full | per-page | rectangle)\n"
           << "  session                    0 us                    150 us                  300 us\n";
   wake_tab << "\nCPU WAKE-UPS PER MINUTE (modelled; Bluetooth radio events not included, see the ledger)\n"
-           << "  session                  core-timer  wdt-feed  reed-irq  button-irq  battery  i2c(full)   total\n";
+           << "  session                  core-timer  wdt-feed  reed-irq  button-irq  battery  i2c(sent)   total\n";
   first = true;
   for (Session& sess : all_sessions()) {
     const SessionResult r = run_session(sess);
@@ -296,7 +328,7 @@ int main(int argc, char** argv) {
        << ",\"cpu_wakeups_per_min_model\":{\"core_timers\":" << num(m.wake_core_timers)
        << ",\"wdt_feed\":" << num(m.wake_wdt_feed) << ",\"reed_irq\":" << num(m.wake_reed_irq)
        << ",\"button_irq\":" << num(m.wake_button_irq) << ",\"battery_saadc\":" << num(m.wake_battery)
-       << ",\"i2c_full_frames\":" << num(m.wake_i2c) << ",\"total_without_ble\":" << num(m.wake_total) << "}";
+       << ",\"i2c_transactions\":" << num(m.wake_i2c) << ",\"total_without_ble\":" << num(m.wake_total) << "}";
     js << ",\"events_by_type\":{";
     bool f2 = true;
     for (std::size_t i = 0; i < kEventTypes; ++i) {
@@ -326,6 +358,18 @@ int main(int argc, char** argv) {
          << ",\"150\":" << num(t->seconds_per_hour(m.minutes, 150)) << ",\"300\":"
          << num(t->seconds_per_hour(m.minutes, 300)) << "}}";
       f2 = false;
+    }
+    {
+      const EngineTraffic& e = r.engine;
+      js << "},\"engine\":{\"frames\":" << e.frames << ",\"full\":" << e.full << ",\"partial\":" << e.partial
+         << ",\"skipped\":" << e.skipped << ",\"dropped_off\":" << e.dropped_off << ",\"failed\":" << e.failed
+         << ",\"writes\":" << e.writes << ",\"bus_bytes\":" << e.bus_bytes << ",\"transactions\":" << e.transactions
+         << ",\"power_calls\":" << e.power_calls << ",\"power_bytes\":" << e.power_bytes
+         << ",\"mismatches\":" << e.mismatches << ",\"bytes_per_frame\":" << dist_json(m.engine_bytes_per_frame)
+         << ",\"writes_per_frame\":" << dist_json(m.engine_writes_per_frame)
+         << ",\"active_s_per_hour\":{\"0\":" << num(m.engine.seconds_per_hour(m.minutes, 0))
+         << ",\"150\":" << num(m.engine.seconds_per_hour(m.minutes, 150))
+         << ",\"300\":" << num(m.engine.seconds_per_hour(m.minutes, 300)) << "}";
     }
     js << "},\"by_transition\":{";
     f2 = true;
@@ -358,15 +402,94 @@ int main(int argc, char** argv) {
                   m.full.seconds_per_hour(m.minutes, 300), m.per_page.seconds_per_hour(m.minutes, 300),
                   m.bbox.seconds_per_hour(m.minutes, 300));
     bus_tab << line;
+    {
+      const EngineTraffic& e = r.engine;
+      std::snprintf(line, sizeof(line),
+                    "  %-24s %6llu %5llu %5llu %5llu %4llu %5llu |     %6.0f %6.0f |      %4.0f %4.0f | %7.2f %7.2f %7.2f | %6llu %6llu\n",
+                    m.name.c_str(), static_cast<unsigned long long>(e.frames), static_cast<unsigned long long>(e.full),
+                    static_cast<unsigned long long>(e.partial), static_cast<unsigned long long>(e.skipped),
+                    static_cast<unsigned long long>(e.dropped_off), static_cast<unsigned long long>(e.failed),
+                    m.engine_bytes_per_frame.median, m.engine_bytes_per_frame.p95, m.engine_writes_per_frame.median,
+                    m.engine_writes_per_frame.p95, m.engine.seconds_per_hour(m.minutes, 0),
+                    m.engine.seconds_per_hour(m.minutes, 150), m.engine.seconds_per_hour(m.minutes, 300),
+                    static_cast<unsigned long long>(e.power_calls), static_cast<unsigned long long>(e.mismatches));
+      engine_tab << line;
+    }
+    for (std::size_t i = 0; i < static_cast<std::size_t>(kStrategies); ++i) {
+      if (m.frames == 0) break;
+      std::snprintf(line, sizeof(line), "  %-24s %-10s     %6.0f %6.0f |      %4.0f %4.0f | %7.2f %7.2f %7.2f\n",
+                    i == 0 ? m.name.c_str() : "", kStrategyNames[i], m.strategy_bytes[i].median, m.strategy_bytes[i].p95,
+                    m.strategy_writes[i].median, m.strategy_writes[i].p95, m.strategy[i].seconds_per_hour(m.minutes, 0),
+                    m.strategy[i].seconds_per_hour(m.minutes, 150), m.strategy[i].seconds_per_hour(m.minutes, 300));
+      strat_tab << line;
+    }
     std::snprintf(line, sizeof(line), "  %-24s %10.2f %9.2f %9.2f %11.2f %8.3f %10.2f %8.2f\n", m.name.c_str(),
                   m.wake_core_timers, m.wake_wdt_feed, m.wake_reed_irq, m.wake_button_irq, m.wake_battery, m.wake_i2c,
                   m.wake_total);
     wake_tab << line;
   }
+  // ---- 5. full-refresh policy (R4 step 3): the same sessions with other panel configurations -----
+  {
+    struct Variant {
+      const char* name;
+      std::uint32_t refresh_ms;
+      std::uint16_t promote;
+    };
+    const Variant variants[] = {{"none", 0, 0},          {"every 60 s", 60000, 0},   {"every 300 s", 300000, 0},
+                                {"promote 75%", 0, 750}, {"promote 75% + 60 s", 60000, 750},
+                                {"promote 75% + 300 s", 300000, 750},
+                                {"promote 90% + 300 s", 300000, 900}};
+    tab << "\nFULL-REFRESH POLICY (the product's panel logic, other configurations; product = "
+        << product_panel_config().full_refresh_ms / 1000 << " s, promote " << product_panel_config().promote_permille
+        << " permille)\n  session                  policy                full  part  skip | s/hour 0 / 150 / 300 us | longest "
+           "without a full write\n";
+    std::vector<Session> pick;
+    for (Session& sess : all_sessions())
+      if (sess.name == "ride_60min" || sess.name == "buttons_5min" || sess.name == "state_riding") pick.push_back(sess);
+    for (const Session& sess : pick) {
+      bool first_row = true;
+      for (const Variant& v : variants) {
+        app::display::ControlConfig cfg = product_panel_config();
+        cfg.full_refresh_ms = v.refresh_ms;
+        cfg.promote_permille = v.promote;
+        const SessionResult r = run_session(sess, cfg);
+        const Summary m = summarize(r);
+        char line[300];
+        std::snprintf(line, sizeof(line), "  %-24s %-20s %5llu %5llu %5llu | %6.2f %6.2f %6.2f | %7.0f s\n",
+                      first_row ? sess.name.c_str() : "", v.name, static_cast<unsigned long long>(r.engine.full),
+                      static_cast<unsigned long long>(r.engine.partial), static_cast<unsigned long long>(r.engine.skipped),
+                      m.engine.seconds_per_hour(m.minutes, 0), m.engine.seconds_per_hour(m.minutes, 150),
+                      m.engine.seconds_per_hour(m.minutes, 300), r.engine.max_full_gap_s);
+        tab << line;
+        first_row = false;
+      }
+    }
+    // ---- 6. the largest write (R4: the I2C concatenation buffer must hold 1 + this) ------------
+    tab << "\nWRITE SIZE CAP (most data bytes per device write; i2c1 concat buffer = cap + 1; product = "
+        << product_panel_config().max_write_bytes
+        << ")\n  session                  cap    writes/frame med p95 max | bus bytes | s/hour 0 / 150 / 300 us\n";
+    for (const Session& sess : pick) {
+      bool first_row = true;
+      for (const std::uint16_t cap : {1024, 512, 256, 128}) {
+        app::display::ControlConfig cfg = product_panel_config();
+        cfg.max_write_bytes = cap;
+        const SessionResult r = run_session(sess, cfg);
+        const Summary m = summarize(r);
+        char line[300];
+        std::snprintf(line, sizeof(line), "  %-24s %5u      %4.0f %4.0f %4.0f | %9llu | %6.2f %6.2f %6.2f\n",
+                      first_row ? sess.name.c_str() : "", static_cast<unsigned>(cap), m.engine_writes_per_frame.median,
+                      m.engine_writes_per_frame.p95, m.engine_writes_per_frame.max,
+                      static_cast<unsigned long long>(r.engine.bus_bytes), m.engine.seconds_per_hour(m.minutes, 0),
+                      m.engine.seconds_per_hour(m.minutes, 150), m.engine.seconds_per_hour(m.minutes, 300));
+        tab << line;
+        first_row = false;
+      }
+    }
+  }
   js << "},\"ble_model_events_per_min\":{\"connected_min\":" << num(kBleConnEventsPerMinMin)
      << ",\"connected_max\":" << num(kBleConnEventsPerMinMax) << ",\"slow_advertising\":" << num(kBleSlowAdvEventsPerMin)
      << "}}";
-  tab << bus_tab.str() << wake_tab.str();
+  tab << bus_tab.str() << strat_tab.str() << engine_tab.str() << wake_tab.str();
   {
     char line[200];
     std::snprintf(line, sizeof(line),

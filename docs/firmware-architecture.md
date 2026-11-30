@@ -76,7 +76,8 @@ working sensor that the rider cannot see. Everything else degrades step by step:
 Rules:
 1. **The core knows nothing about the hardware.** No `#include <zephyr/...>` in `firmware/core`; CI checks this
    (`firmware/core/test/check_no_zephyr.sh`).
-2. **One thread owns the state.** `AppCore` handles events from a single queue (`k_msgq`, depth 32). The reed and
+2. **One thread owns the state.** `AppCore` handles events from a single queue (`k_msgq`, depth 32; 16-byte entries since R6,
+   `src/event_pack.h`: a Boot, which only tests queue, keeps its payload in a side slot). The reed and
    button interrupts, the Bluetooth callbacks, the battery work item and the timers **only put events into the
    queue**. The core has no mutexes and no races.
 3. **Time is a parameter.** Every event carries a 64-bit timestamp in ticks of 1/32768 s since boot
@@ -445,18 +446,38 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 - Bus: `i2c1`, SDA P0.04 (D4), SCL P0.05 (D5), 400 kHz, no internal pull-ups. Nothing else is on this bus. (The Sense
   variant's IMU is on another bus and stays off [H].) The board file selects the legacy TWI driver; the overlay
   switches `i2c1` to TWIM (EasyDMA, one interrupt per transaction, no interrupt lock during a transfer) with a
-  1025-byte concatenation buffer, because the driver sends the control byte and the 1024 data bytes as two messages
-  that TWIM joins into one transaction. Each transaction times out after 100 ms (`CONFIG_I2C_NRFX_TRANSFER_TIMEOUT`,
+  257-byte concatenation buffer: the driver sends the control byte and the data as two messages that TWIM joins
+  into one transaction (a write that does not fit fails with `-ENOSPC`), and the adapter never writes more than
+  256 data bytes at once (two pages; R4: 768 B of RAM less than a frame-sized buffer for +0.05 to +0.16 s of bus time
+  per riding hour, `docs/perf-ledger.md` section 3). Each transaction times out after 100 ms (`CONFIG_I2C_NRFX_TRANSFER_TIMEOUT`,
   default 500), after which the driver recovers the bus itself. Between requests the display thread suspends TWIM
   (`pm_device_action_run`, pins in their sleep state).
 - Frame format: the core framebuffer (`ui_view.h`) is one bit per pixel, 1024 bytes, row-major: 16 bytes per row,
   most significant bit = leftmost pixel. The display adapter converts it on the display thread to the driver's
   vertical-tiled layout (8 pages × 128 columns, each byte 8 vertical pixels, least significant bit = top;
-  `PIXEL_FORMAT_MONO01`, 1 = lit). Always a full frame: no partial updates in the first version. One frame = two
-  I2C transactions: address + control byte + 8 addressing commands (10 bytes) and address + control byte + 1024 data
-  bytes (1026 bytes): 1036 × 9 bits ≈ 9.3 kbit ≈ **23.3 ms of bus time at 400 kHz** [derived from the driver; to be
-  measured, FW3.8]; worst case 2 × 100 ms (both transactions at the timeout). Frames are produced on change: once per `Tick` on the ride screen and at once after a button event;
-  the display thread writes only the newest.
+  `PIXEL_FORMAT_MONO01`, 1 = lit). Frames are produced on change: once per `Tick` on the ride screen and at once
+  after a button event; the display thread writes only the newest.
+- Partial updates (R4; `display/panel_control.h`, `display/frame_regions.h`, both Zephyr-free and tested on the host
+  against an oracle). The display thread keeps a copy of what the panel shows in the converted layout (the page frame
+  it always had: no RAM added) and converts each new frame page by page into it, noting which columns of each page
+  changed. Then: nothing changed and the content is known: **nothing is sent** (identical-frame skip); otherwise
+  **one rectangle** over every changed byte (whole pages × the changed column window; the driver takes any column
+  window and rows in whole pages, `pitch == width`, and checks no bounds: `Region::valid()` does) in one
+  `display_write`, i.e. two I2C transactions with 12 bytes of overhead. A rectangle one page high or full width is
+  written from the copy in place; other rectangles are repacked into the engine's own mailbox slot, free once
+  converted. Writes above 256 data bytes go out as bands of whole pages. The whole panel is written: while the
+  content is not known (from start-up until the clear succeeded, after any failed call, after the bus recovery that
+  ends a back-off), for the first frame after a wake (the RAM is believed right, but there is no reset pin: safe
+  choice, one 23 ms frame per wake), for a rectangle of at least 75 % of the panel (`XBIKE_DISPLAY_PROMOTE_PERMILLE`:
+  the once-a-minute burn-in shift), and for the first frame 60 s after the last whole write
+  (`XBIKE_DISPLAY_FULL_REFRESH_S`, the safety net against a glitch that corrupted the panel RAM without a failed
+  call; no timer of its own). A lit panel left unknown with no new frame is rewritten by the thread itself after
+  the back-off time (repair). Cost while riding (host replay of a 60-minute ride, `perf_host.sh`): a median of
+  67 bytes per frame instead of 1036, **6.7 to 8.7 s of bus-active time per hour** instead of 73.5 to 75.4 (over 0
+  to 300 µs of driver time per transaction) [derived from the driver and the replay; the per-transaction time is
+  measured on the board with `parse_perf.py`, FW3.8]. One whole-panel write is 4 writes of 2 pages: 1072 bytes,
+  8 transactions, ≈ 24.2 ms of wire time; a failing write stops at the first failed transaction, so a frame
+  costs at most about 100 ms more than its wire time (one transaction at the timeout).
 - Contrast: two levels, **full** (the panel maximum, `0xFF`) and **dim** (the lowest value that stays readable in the
   room; `0x10` until then), Kconfig `XBIKE_DISPLAY_CONTRAST_FULL` / `_DIM`, chosen on the bench in FW3.8 / X8 and
   measured for current in FW5.3. A wake sets the contrast before it unblanks.
@@ -467,13 +488,15 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   `DisplayPower{off}`, and the dispatcher waits up to 300 ms (`Display::wait_idle`) until the panel is blank and the
   bus asleep (D14). The power and bootloader adapters know nothing of the display.
 - Error handling: every call is bounded in time; an error is counted and the frame dropped; the next frame is tried
-  normally. After 3 failures in a row the adapter recovers the bus (`i2c_recover_bus`) and leaves it alone for 5 s
-  (`XBIKE_DISPLAY_BACKOFF_MS`), then one attempt per pause until a call succeeds; a power state that failed is retried
-  with the next request or after 5 s. The panel is not re-initialised (the driver cannot): full frames and the
-  contrast sent at every wake repair a corrupted picture or brightness, but a panel that lost its configuration
+  normally, as the whole panel (see partial updates). After 3 failures in a row the adapter recovers the bus
+  (`i2c_recover_bus`) and leaves it alone for 5 s (`XBIKE_DISPLAY_BACKOFF_MS`), then one attempt per pause until a
+  call succeeds; a power state that failed, or a lit panel whose content is unknown, is retried with the next request
+  or after 5 s; a wake that finds the panel content unknown rewrites it at once, one attempt, without waiting for
+  those 5 s (no stale picture at the moment the rider looks). The panel is not re-initialised (the driver cannot): the whole-panel writes above and the contrast
+  sent at every wake repair a corrupted picture or brightness, but a panel that lost its configuration
   (a reset by a loose wire, D11, D19) stays wrong until the device restarts. An absent display disables the adapter;
-  the device works without it (D1). Counters (frames written, dropped, errors, pauses, disabled) are read with
-  `display_stats()` for diagnostics.
+  the device works without it (D1). Counters (frames written, skipped, dropped, whole-panel writes, errors, pauses,
+  disabled) are read with `display_stats()` for diagnostics.
 - Burn-in: dim while riding (default Q10), off when idle, the one-pixel shift once per minute, the inverted prompt
   only for 15 s, few static pixels (small icons and labels).
 
@@ -520,8 +543,11 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 - Battery sampling: every 5 min while ACTIVE, hourly while IDLE (so a month of idle drain still reaches the shutdown
   threshold). Implemented.
 - Known current traps closed: QSPI flash in deep power-down (otherwise 10–26 µA) [P]; release has no USB stack (USB CDC
-  ≈ 140 µA) [P]; LEDs off; no GPIOTE IN channels. Charge state read on P0.17 (`pwm0` disabled because it claims that
-  pin). P0.13 is not driven: charge current about 50 mA; 100 mA is default, open question Q14 (decided in FW5), because
+  ≈ 140 µA) [P]; LEDs off; no GPIOTE IN channels. The unused RNG peripheral has no driver (R6; entropy is CryptoCell 310). Clocks and
+  regulators (R6 audit, `docs/perf-ledger.md` section 8): REG1 in DC/DC (board default), LFXO 32.768 kHz crystal at the
+  conservative 50 ppm setting, HFXO only on request of MPSL (radio; USB in debug images). Charge state read on P0.17 (`pwm0` disabled because it claims that
+  pin). P0.13 is not driven: charge current about 50 mA; 100 mA is default, open question Q14 (decided in FW5; R6 added
+  `CONFIG_XBIKE_CHARGE_CURRENT_100MA`, default n = today's 50 mA, y drives P0.13 LOW from the EARLY init), because
   the charger's safety timer ends before a 1500 mAh cell is full at either current (`docs/findings.md`, E8).
 - **Budget (plan section 9; all estimates [H], nothing measured yet):**
 

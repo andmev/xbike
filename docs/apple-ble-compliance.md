@@ -68,7 +68,7 @@ Scan response: `06 09 58 62 69 6B 65` (the name again).
 |---|---|---|---|---|---|
 | C1 | If both sides support the Connection Parameters Request procedure, use it | shall | `prj.conf` `CONFIG_BT_GAP_AUTO_UPDATE_CONN_PARAMS=y`: the host requests the parameters 5 s after connecting. Zephyr `subsys/bluetooth/host/conn.c` `send_conn_le_param_update()`: HCI LE Connection Update (= the LL Connection Parameters Request procedure) when both sides have the feature, the L2CAP request otherwise | complies (source read) | `static_assert(IS_ENABLED(CONFIG_BT_GAP_AUTO_UPDATE_CONN_PARAMS))` |
 | C2 | Apple does not read the Peripheral Preferred Connection Parameters characteristic | info | PPCP is still exposed (`CONFIG_BT_GAP_PERIPHERAL_PREF_PARAMS=y`, harmless); the active request (C1) is what counts | n/a (information) | — |
-| C3 | Peripheral latency ≤ 30 | general | `prj.conf` `CONFIG_BT_PERIPHERAL_PREF_LATENCY=0` | complies | `static_assert(general_violations(...) == 0)`; host test `test_conn_params.cpp` (30 passes, 31 fails) |
+| C3 | Peripheral latency ≤ 30 | general | `CONFIG_BT_PERIPHERAL_PREF_LATENCY` = 0 (Zephyr's default; `CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4=n`) | complies | `static_assert(general_violations(...) == 0)`; host test `test_conn_params.cpp` (30 passes, 31 fails) |
 | C4 | Supervision timeout 6 s to 18 s | general | `CONFIG_BT_PERIPHERAL_PREF_TIMEOUT=600` (6 s) | complies | as C3 (5.99 s and 18.01 s fail) |
 | C5 | Interval min ≥ 15 ms | general | `CONFIG_BT_PERIPHERAL_PREF_MIN_INT=72` (90 ms) | complies | as C3 |
 | C6 | Interval min ≤ 2 s | general | 90 ms | complies | as C3 |
@@ -125,8 +125,11 @@ Trade-offs:
 - **The central decides.** The Watch may grant a different interval or latency 0; the bridge works with whatever
   it is given (B13). What the Watch grants is not known yet (experiment X3).
 
-Hence `CONFIG_BT_PERIPHERAL_PREF_LATENCY=0` stays the default; `kRecommendedLatency = 4` is the value for R6 to
-measure (current with a Watch connected, over a ride), with the reconnect behaviour of B3 re-checked.
+Hence latency 0 stays the default; `kRecommendedLatency = 4` is the value to measure (current with a Watch
+connected, over a ride), with the reconnect behaviour of B3 re-checked. R6 added the switch for it:
+`CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4` (`firmware/app/Kconfig.xbike`, default n), the only way to change the
+requested latency (a compile-time check in `ble_cycling_zephyr.cpp` rejects setting
+`CONFIG_BT_PERIPHERAL_PREF_LATENCY` directly); bench check H9 decides whether it becomes the default.
 
 ### Data length and MTU (ADG 57.7, 57.11)
 
@@ -246,4 +249,4 @@ USB console shows the log, and the expected lines listed there.
 | H6 | All three advertising channels, ADV_IND (A3, A4) | needs a sniffer (nRF Sniffer); `found` with `"connectable":true` shows ADV_IND only |
 | H7 | Battery shown on the Watch or iPhone (report, "could not be verified") | after a ride: Watch Settings → Bluetooth → Health Devices → Xbike, and the iPhone Batteries widget; record what appears |
 | H8 | DIS strings in Health (report) | Health → a cycling sample → Source/Device: does it show the serial, hardware, firmware and software strings? |
-| H9 | Latency 4 and the latency mode (R6) | build with `CONFIG_BT_PERIPHERAL_PREF_LATENCY=4`; check the console has no `latency mode not set` warning (the "enable" mode is what keeps notifications prompt), that the CSC lines still arrive once per second with no growing delay, measure the current with a Watch connected, and repeat H4 and B3 (reconnect) |
+| H9 | Latency 4 and the latency mode (R6) | build with `CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4=y` (Kconfig.xbike, default n; it sets `CONFIG_BT_PERIPHERAL_PREF_LATENCY` to 4); check the console has no `latency mode not set` warning (the "enable" mode is what keeps notifications prompt), that the CSC lines still arrive once per second with no growing delay, measure the current with a Watch connected, and repeat H4 and B3 (reconnect) |

@@ -156,8 +156,12 @@ void Replay::apply(const Command& c) {
         f.ticks = now_;
         f.view = core_.ui_view();
         app::display::to_pages(core_.framebuffer(), f.pages);
+        f.frame = core_.framebuffer();
         sink_(f);
       }
+      break;
+    case CommandType::DisplayPower:
+      if (power_sink_) power_sink_(now_, c.display_power.level);
       break;
     case CommandType::EnterLowBattery:
     case CommandType::EnterBootloader:

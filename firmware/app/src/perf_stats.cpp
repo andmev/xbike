@@ -278,7 +278,7 @@ void frame(const AppCore &core)
 	g_self_cycles += cycles() - s.cycles;  // subtracted from exec
 }
 
-void display_write(const Stamp &s, bool ok, std::uint32_t bytes)
+void display_write(const Stamp &s, bool ok, bool whole, std::uint32_t bytes, std::uint32_t writes)
 {
 	const std::uint32_t cpu_us = elapsed_us(s);
 	const std::uint32_t us = ticks_to_us(k_uptime_ticks() - s.ticks);  // includes the WFI wait
@@ -287,9 +287,22 @@ void display_write(const Stamp &s, bool ok, std::uint32_t bytes)
 	g_win.display_write_cpu.add(cpu_us);
 	if (ok) {
 		g_win.display_bytes += bytes;
+		g_win.display_transactions += 2u * writes;
+		if (whole) {
+			g_win.display_full.add(us);
+		} else {
+			++g_win.display_partial;
+		}
 	} else {
 		++g_win.display_write_errors;
 	}
+	k_spin_unlock(&g_lock, key);
+}
+
+void display_skip()
+{
+	const k_spinlock_key_t key = k_spin_lock(&g_lock);
+	++g_win.display_skipped;
 	k_spin_unlock(&g_lock, key);
 }
 
@@ -345,7 +358,7 @@ int format_line(const Snapshot &s, int part, char *buf, std::size_t size)
 	switch (part) {
 	case 0:
 		at = append(buf, size, at,
-			       " v=1 up=%u win_ms=%u ev=%u cmd=%u tick_p=%u tick_d=%u wdt_wake=%u qhw=%u lost_total=%u",
+			       " v=2 up=%u win_ms=%u ev=%u cmd=%u tick_p=%u tick_d=%u wdt_wake=%u qhw=%u lost_total=%u",
 			       s.up_s, s.win_ms, s.events, s.commands, s.ticks_periodic, s.ticks_deadline, s.wdt_wakes,
 			       s.queue_hw, s.lost_total);
 		break;
@@ -368,6 +381,9 @@ int format_line(const Snapshot &s, int part, char *buf, std::size_t size)
 	case 3:
 		at = add_timing(buf, size, at, "disp_wr", s.display_write, true);
 		at = add_timing(buf, size, at, "disp_wr_cpu", s.display_write_cpu, true);
+		at = add_timing(buf, size, at, "disp_full", s.display_full, true);
+		at = append(buf, size, at, " disp_part=%u disp_skip=%u disp_tx=%u", s.display_partial,
+			       s.display_skipped, s.display_transactions);
 		at = append(buf, size, at,
 			       " disp_bytes=%u disp_err=%u panel_on_ms=%u panel_off_ms=%u cpu_pm=%d stk_app=%u/%u "
 			       "stk_disp=%u/%u",

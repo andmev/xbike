@@ -13,7 +13,7 @@ class ZephyrPanel final : public DisplayDevice {
 	ZephyrPanel(const device *panel, const device *bus) : panel_(panel), bus_(bus) {}
 
 	int start() override;
-	int write(const PageFrame &frame) override;
+	int write(const Region &r, const std::uint8_t *data) override;
 	int blanking_on() override;
 	int blanking_off() override;
 	int set_contrast(std::uint8_t contrast) override;

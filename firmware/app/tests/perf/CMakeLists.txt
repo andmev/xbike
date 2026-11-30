@@ -10,6 +10,7 @@ target_sources(app PRIVATE
   src/main.cpp
   ${XBIKE_APP}/src/adapters/reed_fake.cpp
   ${XBIKE_APP}/src/adapters/display/display_engine.cpp
+  ${XBIKE_APP}/src/adapters/display/panel_control.cpp
   ${XBIKE_APP}/src/event_queue.cpp
   ${XBIKE_APP}/src/app_thread.cpp
   ${XBIKE_APP}/src/perf_stats.cpp

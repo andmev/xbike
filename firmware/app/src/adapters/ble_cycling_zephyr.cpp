@@ -108,8 +108,8 @@ static_assert((kAdvOptions & (BT_LE_ADV_OPT_DIR_MODE_LOW_DUTY | BT_LE_ADV_OPT_EX
 	      "no directed and no extended advertising");
 
 // C1, C3-C12: the parameters the host requests after connecting obey the general and the Apple
-// Watch rules. CONFIG_BT_PERIPHERAL_PREF_LATENCY is the latency knob: 0 by default,
-// ble::kRecommendedLatency for the power package (R6) to measure.
+// Watch rules. The latency is 0 by default; CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4 (R6) makes it
+// ble::kRecommendedLatency, to be measured on the bench (H9).
 static_assert(IS_ENABLED(CONFIG_BT_GAP_AUTO_UPDATE_CONN_PARAMS),
 	      "C1: the peripheral requests its parameters itself");
 constexpr ble::ConnParams kConfiguredConnParams{
@@ -133,6 +133,10 @@ static_assert(CONFIG_BT_PERIPHERAL_PREF_LATENCY != 0 || kConfiguredConnParams ==
 static_assert(CONFIG_BT_PERIPHERAL_PREF_LATENCY == 0 ||
 		      CONFIG_BT_PERIPHERAL_PREF_LATENCY == ble::kRecommendedLatency,
 	      "a latency other than 0 or ble::kRecommendedLatency has not been reviewed (H9)");
+// R6: the latency follows CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4 (default n) and nothing else.
+static_assert(IS_ENABLED(CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4) ==
+		      (CONFIG_BT_PERIPHERAL_PREF_LATENCY == ble::kRecommendedLatency),
+	      "set CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4, not CONFIG_BT_PERIPHERAL_PREF_LATENCY");
 
 // The advertising data IS the encoded payload of adv_data.h: the bt_data array below points into
 // these bytes, so the order, the lengths and the TX power value cannot differ from the host-tested

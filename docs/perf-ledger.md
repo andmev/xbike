@@ -6,6 +6,10 @@ show a better number against this baseline is reverted, however good the idea so
 
 Baseline recorded on 2026-11-30 (package FW3R R2) at `develop` 9711318 plus the R2 tooling, which
 changes no product behaviour (the release image is byte-for-byte the same, see section 2.1).
+Package R4 (display efficiency: identical-frame skip, partial updates, smaller I2C buffer) is
+measured against it with the same commands: results in section 2.6, every attempt in section 3.
+Package R6 (power, CPU and size configuration audit) has its own baseline, attempts, bench checks and power
+summary in section 8.
 
 ## 1. What we measure and why
 
@@ -27,8 +31,13 @@ Where the numbers come from:
 
 The host harness lives in `firmware/app/tests/host/perf/` (`replay.h`: the real `AppCore` driven by a
 script with the app thread's timer and reply behaviour emulated; `sessions.h`: the sessions below;
-`frame_diff.h`: page/column diffs and the bus cost model). It is reusable: R4 can replay the same
-sessions through its own frame sink. It is tested by `firmware/app/tests/host/test_perf_replay.cpp`
+`frame_diff.h`: page/column diffs and the bus cost model). Since R4 it also runs the product's own
+display logic (`src/adapters/display/panel_control.h`, Zephyr-free: the code the display thread
+runs) on every replayed `DisplayPower` and `DisplayFrame` against a recording panel
+(`recording_panel.h`: models the controller RAM, counts writes, bytes and transactions, fails
+writes larger than the I2C buffer), and prints that ACTUAL traffic next to the model, plus the
+candidate partial-update strategies (`region_strategies.h`) and the refresh and write-size
+policies on the same sessions. It is tested by `firmware/app/tests/host/test_perf_replay.cpp`
 and never linked into the product.
 
 Noise: the session metrics and the operation counts are **deterministic** (same build, same
@@ -103,7 +112,7 @@ Findings and candidate savings (estimates; nothing changed):
 |---|---|---|
 | Release links picolibc's **double-precision printf** (`__d_vfprintf` + `__dtoa_engine`, 5.9 kB with helpers): `CONFIG_PICOLIBC_IO_FLOAT=y`. Nothing selects it directly: `CONFIG_CBPRINTF_FP_SUPPORT` defaults to y when `CONFIG_FPU=y` (`zephyr/lib/os/Kconfig.cbprintf`; our `prj.conf` sets FPU), and the integer levels of the `PICOLIBC_IO_LEVEL` choice depend on `!CBPRINTF_FP_SUPPORT` (`zephyr/lib/libc/picolibc/Kconfig`), so the choice falls to FLOAT. Callers of `snprintf`: our `main.cpp` and `ble_cycling_zephyr.cpp`, and the Bluetooth host (`addr.c`, `uuid.c`, `conn.c`); nothing of ours prints a float. | `CONFIG_CBPRINTF_FP_SUPPORT=n` (then the choice defaults to `PICOLIBC_IO_LONG_LONG`, since `CBPRINTF_FULL_INTEGRAL=y`); check first that no log line of ours uses `%f` (debug), and that nothing else selects it | about 4-5 kB flash (also smaller cbprintf) |
 | `Event` is 96 B because `Boot` (journal pointer, crash history, fault fingerprint) lives in the union; the queue holds 32 of them. | Boot outside the union (handled once, before the queue exists) | about 2 kB RAM (32 x ~64 B), plus the copy cost per event |
-| The display engine holds two 1 kB frame slots plus a 1 kB page frame (3.4 kB) and I2C a 1 025 B concat buffer. | Converting in place / one slot plus partial writes (R4) | up to 2 kB RAM |
+| The display engine holds two 1 kB frame slots plus a 1 kB page frame (3.4 kB) and I2C a 1 025 B concat buffer. | Converting in place / one slot plus partial writes (R4) | up to 2 kB RAM (R4: -768 B, the concat buffer; the slots stay, section 3) |
 | `CommandQueue` is 32 commands of ~40 B inside AppThread (1.4 kB) for at most a dozen per event. | Size it to the measured maximum | about 0.8 kB RAM |
 | `app_core_home` (610 B) and its home commands are compiled into ble_only. | Leave: 0.3 % of flash, keeps one code path | 0.6 kB flash |
 | No exception tables (8 B `.ARM.exidx`), no iostream, no heap use beyond the SDK's `sys_heap` (118 B of code). | none | - |
@@ -186,6 +195,12 @@ stay full either way. Identical frames: one per level tap (the Dim -> Full brigh
 the same picture) and, while a button is held at the level limit, every 4 Hz repeat (31 of 39
 frames, 23 ms of bus each): an identical-frame skip removes them at no risk.
 
+R4 did this; the result is section 2.6. The product sends a little more than the "rectangle"
+row above (6.69-8.67 instead of 6.60-8.47 s/hour) because the shift frame goes out as the whole
+panel (it doubles as the periodic refresh) in 4 bands of 2 pages (the smaller I2C buffer). A
+rectangle over several pages and narrower than the panel is repacked into the engine's own
+mailbox slot, free once converted: no RAM.
+
 ### 2.4 Core work, core timer ticks and CPU wake-ups per state (host; deterministic)
 
 **Core timer ticks** are the expiries of the core's two timers that the app thread handles (the 1 Hz
@@ -262,12 +277,58 @@ analyser.
 | CPU busy (`cpu_pm`), riding / idle | _ | _ | no |
 | stack high-water app / display (`stk_app`, `stk_disp`) | _ | _ | display: yes (its stack is used by the I2C path) |
 | display write of one frame, tick clock (`disp_wr`) min / avg / max | _ | _ | **yes** |
+| display write of the whole panel (`disp_full`) min / avg / max | _ | _ | **yes** |
+| frames sent as a rectangle / skipped as identical per minute (`disp_part`, `disp_skip`) | _ | _ | **yes** |
+| display bus-active s/hour and driver time per I2C transaction (`parse_perf.py`, from `disp_wr`, `disp_bytes`, `disp_tx`) | _ | _ | **yes** |
 | the same on the DWT clock (`disp_wr_cpu`), cross-check | _ | _ | **yes** |
 | watchdog-feed wake-ups (`wdt_wake`) per minute, idle | _ | _ | no |
 | cost of the perf hook itself (`hook_ns`) | _ | _ | no |
 | bytes to the display per minute (`disp_bytes`) | _ | _ | **yes** (without a panel the adapter disables itself: 0) |
 | panel lit / blanked time (`panel_on_ms`, `panel_off_ms`) | _ | _ | **yes** |
 | average current, idle / riding | _ | _ | needs a current meter (not in this package) |
+
+### 2.6 After R4: display efficiency (host; `perf_host.sh`, deterministic; release sizes from `build.sh`)
+
+Same sessions, same command, the product's own panel logic (ACTUAL DISPLAY TRAFFIC). Checked over
+3 full runs: the deterministic part of the output (everything from "BUS MODEL" on) is identical.
+Bus-active seconds per hour at 0 / 150 / 300 us of driver time per I2C transaction:
+
+| Session | Before R4 | After R4 | Bytes per frame median / p95 before -> after | Frames full / rectangle / skipped (of all) |
+|---|---|---|---|---|
+| `ride_60min` | 73.50 / 74.45 / 75.40 | **6.69 / 7.68 / 8.67** (-91 %, -90 %, -89 %) | 1036 / 1036 -> **67 / 162** | 60 / 3063 / 29 (3152) |
+| `buttons_5min` | 30.22 / 30.61 / 31.00 | 3.81 / 4.26 / 4.72 | 1036 / 1036 -> 24 / 1072 | 7 / 98 / 3 (108) |
+| one button held (rate while held) | 327.4 / 331.6 / 335.8 | 7.40 / 8.26 / 9.13 | 1036 / 1036 -> 0 / 168 | 0 / 8 / 31 (39) |
+| riding steady 80 rpm (shift frames only) | 1.40 / 1.42 / 1.44 | 1.45 / 1.52 / 1.59 | 1036 -> 1072 (4 writes) | 10 / 0 / 0 (10) |
+| idle, display on after a tap | 3.05 / 3.09 / 3.13 | 1.58 / 1.66 / 1.74 | | 1 / 0 / 1 (2) |
+
+Identical frames sent: 29 per ride hour and 31 of 39 while a button is held -> **0** (every
+identical frame with the content known is skipped; the panel RAM rebuilt from the recorded writes
+equals every frame: 0 mismatches in all sessions). The longest time without a whole-panel write
+while riding: 60 s (the burn-in shift).
+
+Budget (section 4): <= 12 s of bus-active time per riding hour, met at every column of the
+sensitivity table (8.67 s at 300 us); <= 3 ms per riding frame on the bus: median 67 B =
+1.5 ms of wire time + 2 transactions.
+
+Sizes (`build.sh ble_only <variant>`):
+
+| Image | Before R4 | After R4 | Delta |
+|---|---|---|---|
+| release flash | 176 944 B | 178 240 B | **+1 296 B** (+0.7 %) |
+| release RAM | 52 243 B | 51 563 B | **-680 B** (the I2C buffer -768, the panel state +88) |
+| debug flash / RAM | 279 260 / 71 119 B | 281 012 / 70 503 B | +1 752 / -616 B |
+| bench flash / RAM | 279 976 / 81 514 B | 281 728 / 80 898 B | +1 752 / -616 B |
+
+Cost elsewhere (deterministic or host):
+- CPU per frame on the display thread (host wall time, a proxy): the conversion `to_pages` was
+  921 ns; `PanelControl::show()` (conversion into the shadow, column diff, rectangle, repack) is
+  1 257 ns, +36 %. On the board `disp_wr_cpu` covers it (it is stamped before the conversion).
+- CPU wake-ups (section 2.4 model, TWIM interrupts now counted from the actual transactions):
+  ride 333 -> 338 per minute (I2C 106 -> 111: a rectangle is still 2 transactions, and the shift
+  frame is 8), one button held 714 -> 342 (I2C 468 -> 96), steady riding 224 -> 230, idle with
+  the display on after a tap 14.2 -> 19.6 (the wake frame is 4 writes). The R2 budget "<= 240 per
+  minute riding after R4" assumed fewer I2C interrupts per frame; partial updates cut bytes, not
+  transactions, so it is not met (reed 163 + core timers 62 dominate anyway).
 
 ## 3. Attempts
 
@@ -276,7 +337,18 @@ same command, same session.
 
 | Date | Package | Commit | Idea | Metric | Method (host / board) | Runs | Baseline -> result | Verdict | Why |
 |---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | |
+| 2026-11-30 | R4 | a234218 | Step 0: move the panel side of the display thread into Zephyr-free `panel_control`; the harness runs it (measurement, no behaviour change) | ride bus s/hour 0/150/300; release size | host `perf_host.sh`; `build.sh` | 3 (deterministic) | actual traffic = R2 model exactly (73.50 / 74.45 / 75.40); flash 176 944 -> 177 268 (+324), RAM 52 243 -> 52 275 (+32) | kept | the measurement of every later step rests on it |
+| 2026-11-30 | R4 | 28878ca | Step 1: identical-frame skip (shadow of the panel RAM = the existing page frame; "content known" tracked; unknown after any failed call, recovery; whole write after a wake) | ride / buttons / held s/hour; identical frames sent | host | 3 | ride 73.50 / 74.45 / 75.40 -> 72.83 / 73.77 / 74.70; held 327.4 -> 67.2 (0 us); identical sent 29 -> 0 per ride hour, 31 -> 0 of 39 held; flash +120, RAM 0 | kept | deterministic gain, no RAM |
+| 2026-11-30 | R4 | f2f169c | Step 2a: partial update, ONE bounding rectangle per frame | ride s/hour; bytes per frame | host, same recorded sequences | 3 | 72.83 / 73.77 / 74.70 -> 6.60 / 7.54 / 8.47; bytes median / p95 1036 / 1036 -> 67 / 162; flash +328, RAM 0 | **kept (chosen)** | best at every column except the split strategies, which cost a search per frame and several times the code for 0.2-1.2 s/hour |
+| 2026-11-30 | R4 | - (harness only) | Step 2b: one write per changed page | ride s/hour | host, same sequences | 3 | 7.72 / 11.96 / 16.21 | not adopted | two transactions per page: loses to the rectangle at every column, over budget at 300 us |
+| 2026-11-30 | R4 | - (harness only) | Step 2c: horizontal bands of pages (optimal grouping by DP at 150 us) | ride s/hour | host | 3 | 5.91 / 7.08 / 8.26 | not adopted | -0.21 to -0.69 s/hour vs the rectangle; a search per frame |
+| 2026-11-30 | R4 | - (harness only) | Step 2d: best 2 rectangles (one page or empty-column-gap cut) | ride s/hour | host | 3 | 5.72 / 6.92 / 8.13 | not adopted | -0.34 to -0.88 s/hour (4-13 %); a cut search per frame, more code and tests |
+| 2026-11-30 | R4 | - (harness only) | Step 2e: best up to 3 rectangles (guillotine) | ride s/hour | host | 3 | 5.44 / 6.67 / 7.90 | not adopted | -0.57 to -1.16 s/hour; recursive search per frame |
+| 2026-11-30 | R4 | 3586a08 | Step 3: robustness: repair a lit panel left unknown (after backoff_ms), whole write after a wake, promote a rectangle >= 75 % to the whole panel, full refresh 60 s after the last whole write | ride s/hour; longest without a whole write | host (`FULL-REFRESH POLICY`) | 3 | 6.60 / 7.54 / 8.47, 3600 s -> 6.64 / 7.57 / 8.51, 60 s; flash +396, RAM +56 | kept (correctness) | a garbled panel can no longer stay garbled; costs +0.04 s/hour. Alternatives on the same sessions: every 300 s 6.61 / 7.54 / 8.48 with 300 s; every 60 s alone or promote alone the same as chosen (both together: the shift frame is the refresh, deterministically) |
+| 2026-11-30 | R4 | 7f50b6e | Step 4: largest write 256 B (bands of whole pages), i2c1 concat buffer 1025 -> 257 B | release RAM; ride s/hour | `build.sh`; host (`WRITE SIZE CAP`) | 3 | RAM 52 331 -> 51 563 (-768), flash +128; s/hour 6.64 / 7.57 / 8.51 -> 6.69 / 7.68 / 8.67 | kept | 768 B of RAM for +0.05 / +0.11 / +0.16 s/hour, inside the budget |
+| 2026-11-30 | R4 | - (harness only) | Step 4 alternatives: cap 512 / 128 | release RAM; ride s/hour | host | 3 | 512: -512 B, 6.65 / 7.61 / 8.56; 128: -896 B, 6.82 / 7.96 / 9.10 | not adopted | 512 saves less RAM; 128 doubles the transactions of the shift frame for 128 B more |
+| 2026-11-30 | R4 | - (not built) | Drop a 1 kB buffer of the display engine (two mailbox slots + the page frame) | release RAM | design review | - | - | not done | the page frame is now the shadow the diff needs; of the two slots, the app thread fills one while the display thread converts the other, so one slot would make the app thread wait for a conversion (the mailbox's rule: it never waits). The converted slot already serves as the repack buffer |
+| 2026-11-30 | R4 | 1b91f9b | Step 5: bench counters for the display (block v=2: `disp_full`, `disp_part`, `disp_skip`, `disp_tx`); `parse_perf.py` derives bus s/hour and the per-transaction time | release size | `build.sh` | 1 | release unchanged (178 240 / 51 563) | kept | needed to confirm the result on the board (section 6) |
 
 ## 4. Budgets
 
@@ -285,17 +357,17 @@ why it was worth it.
 
 | Budget | Hard | Soft | Today |
 |---|---|---|---|
-| Flash, any image (application partition 784 kB; `check_uf2.py` guards the bootloader) | <= 768 kB | - | 272.9 kB (bench) |
-| Flash, release | - | <= 192 kB | 172.8 kB |
-| RAM, release | <= 224 kB (room for the Matter track) | <= 64 kB | 51.0 kB |
+| Flash, any image (application partition 784 kB; `check_uf2.py` guards the bootloader) | <= 768 kB | - | 280.9 kB (bench, after R6) |
+| Flash, release | - | <= 192 kB | 173.5 kB (177 656 B after R6; 178.6 kB before) |
+| RAM, release | <= 224 kB (room for the Matter track) | <= 64 kB | 49.8 kB (51 004 B after R6; 52.3 kB before) |
 | Render, worst golden view | - | <= 6 500 pixel writes (the core test's bound); on the board <= 2 ms | 6 129; board _ |
 | One frame on the bus | - | <= 30 ms (full); after R4: median while riding <= 3 ms (rectangle model: 67 B = 1.5 ms wire + 2 transactions) | 23.3 ms wire (model); board _ |
-| Bus-active time per hour of riding (`ride_60min`, judged with the per-transaction time measured on the board) | - | <= 80 s now; after R4 <= 12 s (rectangle model 6.6-8.5 s over 0-300 us; per-page 7.7-16.2 s) | 73.5-75.4 s |
-| Identical frames sent | - | 0 after R4 | 29 per ride hour; 4/s while a button is held at the limit |
+| Bus-active time per hour of riding (`ride_60min`, judged with the per-transaction time measured on the board) | - | <= 80 s now; after R4 <= 12 s (rectangle model 6.6-8.5 s over 0-300 us; per-page 7.7-16.2 s) | R4: 6.69-8.67 s (was 73.5-75.4 s); board _ |
+| Identical frames sent | - | 0 after R4 | R4: 0 (was 29 per ride hour; 4/s while a button is held at the limit) |
 | Core timer ticks, idle with the display off | <= 1 per minute | only the hourly battery sample | 0.017/min |
 | All CPU wake-ups without Bluetooth, idle with the display off (model; board: `tick_*` + `wdt_wake`) | <= 4 per minute | - | 3.0/min (the watchdog feed) |
 | Core timer ticks, riding | <= 65 per minute | - | 62.4/min (60 + 2.45) |
-| All CPU wake-ups without Bluetooth, riding (model) | - | <= 240 per minute after R4 (frames cost 2 interrupts each today) | 333/min |
+| All CPU wake-ups without Bluetooth, riding (model) | - | <= 240 per minute after R4 (frames cost 2 interrupts each today) | R4: 338/min (was 333): not met, see 2.6 |
 | Core timer ticks, button held / stuck after 60 s | <= 250 / 0 per minute | - | 240 / 0 |
 | Button press -> frame (tap) | <= 250 ms | <= 200 ms | design 20 + 150 ms; board _ |
 | Reed ISR -> handle latency | <= 5 ms max | <= 1 ms max | board _ |
@@ -316,18 +388,25 @@ The block, 10 s after boot and then every 60 s (`CONFIG_XBIKE_PERF_STATS_FIRST_S
 four lines with the same `seq`:
 
 ```
-perf: seq=N v=1 up=<s> win_ms=<ms> ev=<n> cmd=<n> tick_p=<n> tick_d=<n> wdt_wake=<n> qhw=<n> lost_total=<n>
+perf: seq=N v=2 up=<s> win_ms=<ms> ev=<n> cmd=<n> tick_p=<n> tick_d=<n> wdt_wake=<n> qhw=<n> lost_total=<n>
 perf: seq=N h_reed=n/avg/max h_tick=... h_btn=... (every event type seen) exec=n/avg/max hook_ns=n/avg/max
 perf: seq=N reed_lat=n/avg/max btn_frame=n/avg/max render=n/avg/max frames=<n> render_mismatch=<n>
-perf: seq=N disp_wr=n/min/avg/max disp_wr_cpu=n/min/avg/max disp_bytes=<n> disp_err=<n> panel_on_ms=<ms> panel_off_ms=<ms> cpu_pm=<permille> stk_app=used/size stk_disp=used/size
+perf: seq=N disp_wr=n/min/avg/max disp_wr_cpu=n/min/avg/max disp_full=n/min/avg/max disp_part=<n> disp_skip=<n> disp_tx=<n> disp_bytes=<n> disp_err=<n> panel_on_ms=<ms> panel_off_ms=<ms> cpu_pm=<permille> stk_app=used/size stk_disp=used/size
 ```
+
+v=2 since R4: `disp_wr` is one frame sent (its conversion, diff and every device write of it: one
+for a rectangle, four for the whole panel in bands of two pages), `disp_full` the frames that
+rewrote the whole panel (the clear, the first frame after a wake, the shift, the refresh, a
+repair or the frame after a failure), `disp_part` the frames sent as a rectangle, `disp_skip` the
+frames not sent because the panel already showed them, `disp_tx` the I2C transactions and
+`disp_bytes` the bytes of the accepted writes. `parse_perf.py` reads v=1 and v=2.
 
 Times in microseconds (`hook_ns` in nanoseconds); counters per window. Clock per timed metric:
 
 | Metric | Clock | Why |
 |---|---|---|
 | `h_*`, `exec`, `render`, `hook_ns` | DWT cycle counter, 64 MHz (15.6 ns) | short spans on the CPU without sleeping; `k_cycle_get_32()` on the nRF52 is the 32 768 Hz RTC (30.5 us steps) and would round them to 0 or 30 us |
-| `disp_wr` | kernel ticks, 32 768 Hz (30.5 us) | the display thread sleeps in WFI during the ~23 ms TWIM transfer, and the DWT counter is not guaranteed to count while the core sleeps: a DWT time could under-report exactly this number |
+| `disp_wr`, `disp_full` | kernel ticks, 32 768 Hz (30.5 us) | the display thread sleeps in WFI during the TWIM transfer (24 ms for the whole panel), and the DWT counter is not guaranteed to count while the core sleeps: a DWT time could under-report exactly this number |
 | `disp_wr_cpu` | DWT | the same span, printed only to cross-check `disp_wr` on the board |
 | `reed_lat`, `btn_frame` | kernel ticks | measured from the event's timestamp, which the ISR took in ticks |
 | `cpu_pm` | Zephyr thread runtime stats (RTC cycles) | already on in debug for the thread analyzer; coarse (30.5 us per switch), good to a few permille over a minute |
@@ -378,14 +457,25 @@ advance while code runs); only counts and sleeps are meaningful there.
    is skipped by default).
 5. Valid today with no display soldered: `h_*`, `exec`, `render`, `reed_lat`, `btn_frame` (to the
    hand-off to the adapter), `tick_p`, `tick_d`, `qhw`, `lost_total`, `cpu_pm`, `stk_app`.
-   Need the display: `disp_wr`, `disp_bytes`, `panel_on_ms`/`panel_off_ms` and `stk_disp` (without
-   a panel the adapter's `start()` fails and it disables itself, so these read 0).
-6. With the panel fitted, cross-check the display write: `disp_wr` (tick clock) should be close to
-   the 23.3 ms wire-time model plus the driver's time for two transactions; record that difference
-   divided by 2 as the measured per-transaction time (it selects the column of the sensitivity
-   table in 2.3). If `disp_wr_cpu` (DWT) is much smaller than `disp_wr`, the DWT counter stopped in
-   WFI: use `disp_wr` only. `parse_perf.py` warns about and drops incomplete or cut blocks; a
-   capture with many warnings should be repeated.
+   Need the display: `disp_wr`, `disp_full`, `disp_part`, `disp_skip`, `disp_tx`, `disp_bytes`,
+   `panel_on_ms`/`panel_off_ms` and `stk_disp` (without a panel the adapter's `start()` fails and it
+   disables itself, so these read 0).
+6. With the panel fitted, check the display (R4). `parse_perf.py` prints "driver time per I2C
+   transaction" (total `disp_wr` time minus the wire time of `disp_bytes` and `disp_tx` at 400 kHz,
+   divided by `disp_tx`): record it; it selects the column of the sensitivity tables in 2.3 and
+   2.6. Cross-check with `disp_full`: its average should be the 24.2 ms wire time of a whole panel
+   (1072 bytes, 8 transactions) plus 8 times that per-transaction time. If `disp_wr_cpu` (DWT) is
+   much smaller than `disp_wr`, the DWT counter stopped in WFI: use `disp_wr` only.
+   The bench check of partial updates, over the 80 rpm phase of the second cycle (blocks whose
+   window lies in it): `disp_part` about 50-60 per minute (one per cadence change), `disp_full`
+   about 1 per minute (the burn-in shift; it is promoted to the whole panel), `disp_skip` low but
+   counting while "+" is held at level 16, `disp_err` 0, `disp_bytes / (disp_wr n)` about 70-100
+   bytes per frame sent, and "display bus-active time" from parse_perf within the 2.6 column of
+   the measured per-transaction time (6.7-8.7 s/hour while riding; the bench reed's cadence is
+   steadier than the ride session, so expect fewer rectangles per minute, not more). Look at the
+   panel too: no stale digits, no garbage after a tap (the wake frame is whole), the picture
+   moves by one pixel once a minute. `parse_perf.py` warns about and drops incomplete or cut
+   blocks; a capture with many warnings should be repeated.
 7. Fill the blanks of section 2.5 with the median of the blocks and their spread (parse_perf prints
    both), including `hook_ns`. Repeat steps 2-4 once more to state the run-to-run spread.
 
@@ -395,6 +485,111 @@ advance while code runs); only counts and sleeps are meaningful there.
 - Average current: needs a current meter (PPK2 or similar); the proxies above are not a
   substitute.
 - The SSD1306 driver's time per transaction and the TWIM set-up time: the bus model gives 0, 150
-  and 300 us; `disp_wr` on the board is the real total.
+  and 300 us; `disp_wr` on the board is the real total, and `parse_perf.py` derives the
+  per-transaction time from it (section 6, step 6).
+- R4 on a real panel: that the controller takes a column window and repacked rows exactly as the
+  driver source says (the simulator and host tests model the RAM; no panel was attached), and
+  that the RAM survives the blanked periods (the wake rewrite does not depend on it).
 - Bluetooth radio events, SAADC and TWIM interrupts: modelled from the configuration, not counted.
 - Host render wall times are proxies; the cost on the Cortex-M4 is the on-board `render`.
+
+## 8. R6: power, CPU and size configuration audit (2026-11-30)
+
+Method: one change at a time against the build before it, same command (`build.sh ble_only <variant> -p`,
+NCS v3.4.2, Zephyr SDK 1.0.1), keep or revert. Builds are deterministic (section 2.1), so one build per
+attempt is the measurement. No board was used: everything that only the board can show is a bench check
+(8.4). This section quotes the linker's `FLASH:` / `RAM:` lines; `size_report.py` differs by a few bytes
+(it counts every write-flagged section as RAM, including three small ones in flash).
+
+### 8.1 Baseline (`develop` ad81ce9, after R4 and R7)
+
+| Image | FLASH | RAM | `size_report.py` flash / RAM |
+|---|---|---|---|
+| release | 182 884 B (22.78 %) | 53 564 B (20.44 %) | 182 872 / 53 577 |
+| debug | 287 620 B | 72 564 B | 287 604 / 72 525 |
+| bench | 288 328 B | 82 932 B | 288 320 / 82 920 |
+
+Release by area (`size_by_module.py`, flash / RAM in B): SoftDevice Controller + MPSL 56 533 / 10 182,
+Bluetooth host 26 633 / 10 190, our app 21 659 / 20 571, our core 18 547 / 0, arch/SoC/nrfx 16 433 / 451,
+crypto (CC310 platform) 8 975 / 1 141, kernel 8 872 / 7 951, settings/NVS/flash 8 576 / 842,
+libc/libstdc++ 8 207 / 32, other drivers 3 585 / 296, zephyr misc 3 189 / 1 451, display driver 1 527 / 6,
+I2C 1 017 / 407. Our modules (flash / RAM): app spine 2 922 / 11 088, app ble 5 884 / 968, app store
+2 979 / 2 292, app display 2 248 / 5 696, app power 1 954 / 88, app reed 1 540 / 117; core app_core 4 422,
+ui_model 2 608, screen_render 2 568, coast 1 830, button 1 408.
+
+Thread stacks (configured size; each has a 128 B MPU guard on top, the size
+`CONFIG_MPU_STACK_GUARD_MIN_SIZE_FLOAT` needs with FPU sharing): app 3 072, main 2 048, interrupt 2 048,
+system work queue 2 048, display 2 048, Bluetooth RX 1 024, MPSL work 1 024, Bluetooth TX processor 768,
+idle 320. Static buffers: SDC memory pool 5 250, display engine 3 496 (two 1 kB frame slots, the page
+frame/shadow, state), AppCore 3 296, the event queue 3 072 (32 x 96 B), AppThread 1 400 (its CommandQueue:
+32 x 32 B), CC310 mutex slab 1 280 (64 mutexes, fixed in nrfxlib), store adapter 1 116, HCI RX pool 1 036,
+journal bytes 512, I2C concat buffer 257.
+
+### 8.2 Attempts
+
+| # | Idea | Baseline -> result (release FLASH / RAM, B) | Verdict | Why |
+|---|---|---|---|---|
+| 1 | `CONFIG_CBPRINTF_FP_SUPPORT=n` in `release.conf` (55ef7cb) | 182 884 / 53 564 -> **178 136 / 53 564 (-4 748 flash)** | **kept** | `CONFIG_FPU=y` made it default to y, which picked `PICOLIBC_IO_FLOAT` (`__d_vfprintf` + `__dtoa_engine`); the choice now falls to `PICOLIBC_IO_LONG_LONG`. Nothing formats a float: no `%f/%e/%g/%a` in `firmware/app/src` or `firmware/core/src`; release has no console and no log; the remaining `snprintk` users (`main.cpp` boot summary, Bluetooth host address/UUID strings) print integers. Debug and bench keep float printf (not battery images). |
+| 1b | `CONFIG_CBPRINTF_NANO=y` on top of 1 | 178 136 -> 177 440 (-696) | reverted | 0.4 % for a formatter with fewer conversions under code we do not own (settings keys, host strings): not worth a wrong string with 18 kB left under the soft budget. |
+| 2 | Event queue entries: `PackedEvent` (time, type, 4 payload bytes = 16 B) instead of the 96 B `Event`; a queued Boot (tests only: `main()` hands Boot to the core directly) keeps its payload in one side slot (420bd1b) | 178 136 / 53 564 -> **178 424 / 51 132 (+288 flash, -2 432 RAM)** | **kept** | 32 x 80 B of RAM; the reed ISR copies 16 B into the queue instead of 96. Guards: `src/event_pack.h` static_asserts the entry size (16), every payload (<= 4 B, align <= 4), the union offsets and the last `EventType` (a new type fails the build until it is checked); host test `test_event_pack.cpp` round-trips every type; simulator test `spine: test_boot_payload_through_the_compact_queue` (the Boot payload arrives whole, a second Boot while the slot is taken is dropped and counted, the slot is free after the take). |
+| 2b | Boot out of the `Event` union itself (a pointer) | not built | not done | `Event::of(t, Boot)` temporaries are stored in session scripts and posted from many tests; a pointer would dangle. Attempt 2 gets the same RAM without changing the core's API. |
+| 2c | `CommandQueue` capacity 32 -> the measured maximum | not built | not done | No measurement of the most commands one event produces exists (Boot emits many: journal records, battery, advertising, display); an overflow drops commands. 32 x 32 B = 1 kB is not worth that risk without a counter. `Command` is 32 B only because `ArmTimer` holds a `uint64_t` (8-byte alignment): 4 B x 32 = 128 B possible, an API change for too little. |
+| 2d | Display frame buffers | - | not done | R4 reviewed it (section 3, "Drop a 1 kB buffer"): the page frame is the diff shadow and both mailbox slots are needed so the app thread never waits. |
+| 3 | Thread stacks to >= 2x the measured high-water mark | - | **not done: no measurement** | No on-board high-water mark exists yet (2.5 `stk_app` / `stk_disp` and the thread analyzer lines are blank; S3). native_sim stacks are not the Cortex-M4's. Bench check R6-6 gives the numbers. |
+| 4 | Regulators and clocks | - | audit, no change | `zephyr.dts`: REG1 `regulator-initial-mode = DCDC` (set by the board's `xiao_ble_common.dtsi`, restated by the overlay); REG0 `okay` with no mode (reset = LDO; the XIAO powers the chip in normal-voltage mode from its 3.3 V regulator, so REG0 is bypassed); nothing enabled beyond the board definition. `.config`: `CLOCK_CONTROL_NRF_K32SRC_XTAL=y` (LFXO 32 768 Hz) with `K32SRC_50PPM` / `ACCURACY=50`, the conservative default (no LFRC calibration timer). A tighter setting would shorten the receive windows slightly, but the board's crystal tolerance is not documented: left at 50 ppm. `CLOCK_CONTROL_MPSL=y`: HFXO is requested by MPSL for the radio; none of our drivers requests it (QSPI asks for HFCLK192M only on nRF53, `nrf_qspi_nor.c`; TWIM, SAADC, GPIO, WDT need no HFXO); USB requests it in debug images only. |
+| 5a | Unused peripheral: RNG (`&rng` disabled in the overlay, 1b56551) | 178 424 / 51 132 -> **177 656 / 51 004 (-768 flash, -128 RAM)** | **kept** | The release image instantiated gpio0/1, adc, clock, crypto (CC310), **rng**, wdt, flash controller, i2c1 + ssd1306, qspi + p25q16h, bt_hci_sdc. The entropy source is CryptoCell (`zephyr,entropy = &cryptocell`), which the SoftDevice Controller uses (`nrf/subsys/bluetooth/controller/hci_driver.c`, `DT_CHOSEN(zephyr_entropy)`); the RNG instance had no user and ran the RNG at boot to fill its pools. |
+| 5b | CryptoCell platform (8.2 kB flash, 1.1 kB + the 1.3 kB mutex slab of RAM) | chosen entropy -> `&rng`: size unchanged | not possible by configuration | `NRF_CC3XX_PLATFORM` stays selected by nrf_security and the controller. Not pursued: it is the controller's random source. |
+| 5c | UART, SPI, I2C0, PDM, IMU, USB, QSPI, SAADC | - | audit, nothing to do | Release compiles no UART (`SERIAL=n`; uart0 disabled in the overlay), no SPI (`CONFIG_SPI` unset; the board's spi2 node has no driver), no i2c0/PDM driver (board `xiao_ble`, not `xiao_ble/nrf52840/sense`: no IMU or microphone nodes), no USB stack (`USB_DEVICE_STACK_NEXT=n`). QSPI flash: deep power-down at boot (`power.init_early()`, `has-dpd`), never touched again. SAADC: `nrfx_saadc` enables the peripheral per conversion and disables it at END (`nrfx_saadc.c`): on only during the boot measurement and the 5-sample bursts. The Sense board's IMU (supply from P1.08) and microphone (supply from P1.10) get no power: neither pin is configured, both stay in the reset state (input, buffer disconnected); bench check R6-5. The 1200 baud touch needs the USB stack, so it exists in debug and bench only; a release image reaches the bootloader by the 10 s two-button gesture or a double RESET. |
+| 6 | Tickless idle and periodic wake-ups | - | audit, no change | `TICKLESS_KERNEL=y`; on the nRF52 the idle thread sleeps in System ON (WFI) with the RTC running; Zephyr has no deeper power states on this SoC, so `CONFIG_PM` is not needed. Periodic sources in a release image, from the sources: the app thread's 20 s watchdog-feed timeout (3/min idle), the 1 Hz `ArmTick` while riding, the reed adapter's 1 Hz sample only while the magnet rests on the reed, the watchdog adapter's 1 s uptime refresh only in the first 12 s after boot, the boot summary work once at 5 s (rescheduled only in debug builds), advertising (1022.5 ms slow, 20 ms for 30 s after a start). No LFRC calibration (LFXO). This matches the 2.4 model. The simulator cannot list wake-up sources (native_sim time is not the RTC); the 2.4 host model stays the reference. |
+| 7a | LTO (`CONFIG_LTO=y` + `CONFIG_ISR_TABLES_LOCAL_DECLARATION=y`) | 178 424 -> 166 132 (-12 292 flash), RAM unchanged | reverted (not adopted) | A large gain, but there is no flash pressure (22 % used, 18 kB under the soft budget), the SDC/MPSL libraries are prebuilt anyway, and a whole-program compiler change cannot be verified without the board. With LTO the `rodata` output section carries the W flag, so `size_report.py` reports it (6.9 kB) as RAM; the linker's `RAM:` line is right. Recipe if flash ever runs short: those two lines in `release.conf`, then the full bench checklist. |
+| 7b | `-O2` for the whole release image (`CONFIG_SPEED_OPTIMIZATIONS=y`) | 178 424 / 51 132 -> 220 048 / 51 260 (+41 624 flash) | reverted | Over the 192 kB soft budget, and no evidence that the CPU matters (about 3.7 events/s while riding, each a few tens of microseconds; on-board `h_*` pending). `-O2` for the core alone (`target_compile_options`) gave an identical image (Zephyr's `-Os` comes later on the command line); not pursued. |
+| 7c | Stack canaries (`CONFIG_STACK_CANARIES=y`) | 178 424 / 51 132 -> 180 624 / 51 136 (+2 200 flash, +4 RAM, a load and compare per protected function) | not adopted, cost stated | Release keeps `HW_STACK_PROTECTION` (the MPU guard on every stack: catches a stack running into the next region), the Bluetooth host asserts (`BT_ASSERT=y`, without messages) and the fault fingerprint; `CONFIG_ASSERT=n` (the core does not assert, it handles every input). Canaries would also catch a local buffer overrun inside a frame; no code of ours writes a stack buffer with an untrusted length. Open question (8.5). |
+| 8a | Peripheral latency 4 as an option, default off (3c1aaa0) | release unchanged (178 424 / 51 132; `.config` latency 0) | **kept (switch only)** | `CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4` (Kconfig.xbike, default n) is now the only way to change the requested latency: it sets `CONFIG_BT_PERIPHERAL_PREF_LATENCY` (no longer set in `prj.conf`; Zephyr's default is 0), and a static_assert rejects setting the Zephyr symbol directly (checked: that build fails). With y the `.config` has latency 4 and the image builds. Model: 3.4-3.7x fewer connection events while connected (`apple-ble-compliance.md`); the current is bench check H9. |
+| 8b | Controller TX power, PHY, buffers | - | audit, no change | TX power 0 dBm: fixed by the compliance doc (advertised as TX Power Level). PHY: 2M supported, the peripheral starts no PHY update (`BT_AUTO_PHY_PERIPHERAL_NONE`), a central's 2M request is accepted (less air time per packet). Buffers: justified in `prj.conf` (3 links x 2 notifications); the host event pool (10 x 68 B) is the default; nothing measured shows waste. The controller library is the peripheral-only variant. |
+| 9 | Charge current option, default today's (74a310b) | release unchanged (178 424 / 51 132); with y 178 488 (+64) | **kept (switch only)** | `CONFIG_XBIKE_CHARGE_CURRENT_100MA` (default n: P0.13 never driven, about 50 mA). y drives P0.13 LOW from an EARLY init: about 100 mA (Q14, `docs/findings.md`). Literal pin numbers, so `check_p014.py` proves it is not P0.14 (passes). |
+
+### 8.3 Result
+
+| Image | Before R6 (FLASH / RAM) | After R6 | Delta |
+|---|---|---|---|
+| release | 182 884 / 53 564 | **177 656 / 51 004** | **-5 228 flash (-2.9 %), -2 560 RAM (-4.8 %)** |
+| debug | 287 620 / 72 564 | 286 968 / 70 004 | -652 / -2 560 |
+| bench | 288 328 / 82 932 | 287 668 / 80 372 | -660 / -2 560 |
+
+Release after R6 by area: SDC/MPSL 56 533 / 10 182, Bluetooth host 26 633 / 10 190, our app 21 939 / 18 095,
+our core 18 547 / 0, arch/SoC/nrfx 16 405 / 451, crypto 8 233 / 1 071, libc/libstdc++ **3 459** / 32 (was
+8 207); the event queue buffer is **512** B (was 3 072). `size_by_module.py` still lists `__l_vfprintf`
+(1 158 B, picolibc's integer printf) under "printf with floating point" because it matches every `vfprintf`;
+no float printf is left.
+
+### 8.4 Bench checks (R6)
+
+| # | Check | How | Pass |
+|---|---|---|---|
+| R6-1 | Idle current of the release image | PPK2 on the battery input, release image, display asleep, no Watch, 5 min after boot | within the 5.6 budget (10-30 uA plus the display's sleep current): confirms DC/DC, LFXO, QSPI deep power-down, no USB, IMU and microphone unpowered |
+| R6-2 | Event queue with 16-byte entries | bench image, perf block over two cycles (section 6) | `lost_total` 0, `qhw` <= 16, `reed_lat` as before, cadence on the Watch as before; boot as before (Boot is handled directly) |
+| R6-3 | RNG disabled | release image, connect the Watch and nRF Connect | advertising and connections as before; the address unchanged (it comes from FICR) |
+| R6-4 | Charge current option | USB current meter, partly empty cell: release default, then `CONFIG_XBIKE_CHARGE_CURRENT_100MA=y` | default about 50 mA, option about 100 mA (95.6-107.4 mA); ship y only after the owner decides Q14 |
+| R6-5 | Sense IMU and microphone stay off | voltmeter on P1.08 and P1.10 (expect about 0 V), and the R6-1 current | if the idle current is above budget, try P1.08/P1.10 driven LOW in a test image (a pin-map change: the owner decides) |
+| R6-6 | Stack high-water marks | debug image, 11 min capture with the thread analyzer lines (section 6, step 4), panel fitted, a Watch connected | every stack <= 75 % (section 4); then size each stack to >= 2x its worst mark and record it here |
+| R6-7 | USB cost of a debug image, unplugged | PPK2, debug image on battery, USB unplugged | record it (5.6: about 140 uA with CDC); release is not affected (no USB stack) |
+| H9 | Latency 4 | `apple-ble-compliance.md` H9 with `CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4=y` | as written there; make it the default only if it passes and the current drops |
+
+### 8.5 What the firmware now does for power
+
+- Regulator: REG1 in DC/DC (board default, restated in the overlay). Clocks: 32.768 kHz crystal (LFXO, 50 ppm
+  setting, no calibration timer); the 32 MHz crystal runs only when MPSL asks for it (radio events), and for
+  USB in debug images.
+- Sleep: tickless kernel; the CPU sleeps in System ON between events. Periodic wake-ups without a rider: the
+  20 s watchdog-feed timeout (3/min) and slow advertising (about 59/min, in the controller); riding adds the
+  1 Hz tick, two GPIO interrupts per revolution and the display's I2C transactions (2.4, 2.6).
+- Peripherals: SAADC on only during conversions; QSPI flash in deep power-down from boot; no UART, SPI, USB,
+  PDM, IMU or RNG driver in release; the IMU and microphone supplies (P1.08, P1.10) never driven; LEDs off;
+  GPIO edges through PORT/SENSE, not GPIOTE IN channels; the reed pull-up parked while the magnet rests on the
+  reed; System OFF below 3.30 V.
+- Bluetooth: 0 dBm, 90-120 ms requested, latency 0 (4 behind `CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4`, H9),
+  peripheral-only controller library.
+- Size: release 177 656 B flash, 51 004 B RAM. Charging: about 50 mA (100 mA behind
+  `CONFIG_XBIKE_CHARGE_CURRENT_100MA`, Q14).
+- Open questions for the owner: Q14 (charge current); stack canaries in release (+2.2 kB, 7c); LTO if flash
+  ever runs short (7a).

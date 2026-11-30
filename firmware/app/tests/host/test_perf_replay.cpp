@@ -2,6 +2,10 @@
 // docs/perf-ledger.md rest on tested code.
 #include "third_party/doctest.h"
 
+#include <fstream>
+#include <sstream>
+#include <string>
+
 #include "frame_diff.h"
 #include "replay.h"
 #include "sessions.h"
@@ -239,7 +243,10 @@ TEST_CASE("perf baseline: wake-ups per state") {
   CHECK(riding.core_ticks_periodic_per_min == doctest::Approx(60.0));
   CHECK(riding.core_ticks_deadline_per_min == doctest::Approx(1.0));
   CHECK(riding.wake_reed_irq == doctest::Approx(160.0));
-  CHECK(riding.wake_total == doctest::Approx(224.0));
+  // R2: 224 (2 I2C interrupts per frame). R4: the shift frame goes out as the whole panel in 4
+  // writes of 2 pages (8 transactions), so 230.
+  CHECK(riding.wake_i2c == doctest::Approx(8.0));
+  CHECK(riding.wake_total == doctest::Approx(230.0));
   const Summary held = summarize(run_session(state_button_held()));
   CHECK(held.frames == 39);
   CHECK(held.identical == 31);
@@ -247,4 +254,68 @@ TEST_CASE("perf baseline: wake-ups per state") {
   const Summary stuck = summarize(run_session(state_stuck_button()));
   CHECK(stuck.wake_core_timers == 0);
   CHECK(stuck.wake_wdt_feed == doctest::Approx(3.0));
+}
+
+// R4: what the product's panel logic actually sends for the ledger's sessions (docs/perf-ledger.md
+// section 3). A change of the display path that moves these numbers must update the ledger.
+TEST_CASE("perf R4: actual display traffic of the product logic, within the 12 s/hour budget") {
+  const SessionResult ride = run_session(ride_60min());
+  const Summary r = summarize(ride);
+  CHECK(ride.engine.frames == 3152);
+  CHECK(ride.engine.skipped == 29);  // every identical frame, none sent
+  CHECK(ride.engine.skipped == r.identical);
+  CHECK(ride.engine.full == 60);  // the burn-in shift (promoted), once a minute
+  CHECK(ride.engine.partial == 3063);
+  CHECK(ride.engine.failed == 0);
+  CHECK(ride.engine.mismatches == 0);
+  CHECK(ride.engine.max_full_gap_s <= 60.0);
+  CHECK(r.engine_bytes_per_frame.median == 67);
+  CHECK(r.engine_bytes_per_frame.p95 == 162);
+  CHECK(r.engine_writes_per_frame.max == 4);  // the whole panel in bands of 2 pages
+  CHECK(r.engine.seconds_per_hour(r.minutes, 0) == doctest::Approx(6.69).epsilon(0.002));
+  CHECK(r.engine.seconds_per_hour(r.minutes, 300) == doctest::Approx(8.67).epsilon(0.002));
+  CHECK(r.engine.seconds_per_hour(r.minutes, 300) <= 12.0);
+  const SessionResult held = run_session(state_button_held());
+  CHECK(held.engine.skipped == 31);
+  CHECK(held.engine.mismatches == 0);
+  const SessionResult buttons = run_session(buttons_5min());
+  CHECK(buttons.engine.skipped == 3);
+  CHECK(buttons.engine.mismatches == 0);
+}
+
+namespace {
+
+// The default of `config <name>` in Kconfig.xbike.
+long kconfig_default(const std::string& name) {
+  std::ifstream in(XBIKE_KCONFIG_XBIKE);
+  REQUIRE(in.good());
+  std::string line;
+  bool inside = false;
+  while (std::getline(in, line)) {
+    if (line.rfind("config ", 0) == 0) inside = line == "config " + name;
+    const std::size_t at = line.find("default ");
+    if (inside && at != std::string::npos) return std::stol(line.substr(at + 8));
+  }
+  FAIL("no default for " << name);
+  return -1;
+}
+
+}  // namespace
+
+TEST_CASE("perf sessions: the harness replays the product's display configuration") {
+  const app::display::ControlConfig c = product_panel_config();
+  CHECK(c.contrast_full == kconfig_default("XBIKE_DISPLAY_CONTRAST_FULL"));
+  CHECK(c.contrast_dim == kconfig_default("XBIKE_DISPLAY_CONTRAST_DIM"));
+  CHECK(c.full_refresh_ms == kconfig_default("XBIKE_DISPLAY_FULL_REFRESH_S") * 1000);
+  CHECK(c.promote_permille == kconfig_default("XBIKE_DISPLAY_PROMOTE_PERMILLE"));
+  // display_ssd1306.cpp: the largest write is i2c1's concatenation buffer minus the control byte.
+  std::ifstream in(XBIKE_BOARD_OVERLAY);
+  REQUIRE(in.good());
+  std::string line;
+  long concat = -1;
+  while (std::getline(in, line)) {
+    const std::size_t at = line.find("zephyr,concat-buf-size = <");
+    if (at != std::string::npos) concat = std::stol(line.substr(at + 26));
+  }
+  CHECK(c.max_write_bytes == concat - 1);
 }

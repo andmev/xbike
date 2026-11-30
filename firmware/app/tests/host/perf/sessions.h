@@ -7,7 +7,9 @@
 #include <string>
 #include <vector>
 
+#include "display/panel_control.h"
 #include "frame_diff.h"
+#include "region_strategies.h"
 #include "replay.h"
 
 namespace xbike::perf {
@@ -41,6 +43,27 @@ struct FrameStat {
   std::uint64_t ticks = 0;
   std::string kind;
   FrameDiff diff;
+  std::array<BusCost, kStrategies> strategy{};  // region_strategies.h, against the previous frame
+};
+
+// What the product's panel logic (display/panel_control.h, the code the display thread runs) sent
+// for the session's DisplayPower and DisplayFrame commands, against a RecordingPanel: actual device
+// calls, not a model. The display thread's mailbox is not emulated: at most one frame a second
+// comes in these sessions, far slower than a write, so it never replaces a frame.
+struct EngineTraffic {
+  std::uint64_t frames = 0;       // DisplayFrame commands in the window
+  std::uint64_t full = 0;         // ... written as a whole panel
+  std::uint64_t partial = 0;      // ... written as regions
+  std::uint64_t skipped = 0;      // ... identical to the panel: nothing sent
+  std::uint64_t failed = 0;
+  std::uint64_t dropped_off = 0;  // ... arrived for a panel that is to be blank
+  std::uint64_t writes = 0, bus_bytes = 0, transactions = 0;  // frame writes
+  double wire_us = 0;                                          // their wire time
+  std::uint64_t power_calls = 0, power_bytes = 0;             // blank, unblank, contrast
+  std::uint64_t mismatches = 0;  // the modelled panel RAM differed from the frame (must be 0)
+  double max_full_gap_s = 0;     // longest time without a write of the whole panel (window)
+  std::vector<double> bytes_per_frame;  // per DisplayFrame (0 when skipped or dropped)
+  std::vector<double> writes_per_frame;
 };
 
 struct SessionResult {
@@ -50,9 +73,15 @@ struct SessionResult {
   Counters counters;            // inside the window
   std::vector<FrameStat> frames;  // DisplayFrame commands inside the window
   std::uint64_t power_commands = 0;
+  EngineTraffic engine;
 };
 
-SessionResult run_session(Session s);
+// The display adapter's configuration in the product image (Kconfig.xbike defaults:
+// CONFIG_XBIKE_DISPLAY_CONTRAST_FULL / _DIM, _FULL_REFRESH_S, _PROMOTE_PERMILLE; the largest write
+// from i2c1's zephyr,concat-buf-size in boards/xiao_ble.overlay); test_perf_replay.cpp checks it.
+app::display::ControlConfig product_panel_config();
+
+SessionResult run_session(Session s, const app::display::ControlConfig& panel = product_panel_config());
 
 // Order statistics of a sample (nearest-rank percentiles); all 0 for an empty sample.
 struct Dist {
@@ -85,6 +114,10 @@ struct Summary {
   std::uint64_t power_commands = 0;
   Dist pages, changed_bytes, span_bytes, bbox_bytes, runs, per_page_bus_bytes, bbox_bus_bytes;
   BusTotals full, per_page, bbox;
+  BusTotals engine;  // what the product's panel logic actually sent (frame writes)
+  std::array<BusTotals, kStrategies> strategy{};
+  std::array<Dist, kStrategies> strategy_bytes{}, strategy_writes{};
+  Dist engine_bytes_per_frame, engine_writes_per_frame;
   double events_per_s = 0, commands_per_s = 0, frames_per_min = 0;
   // Core timer ticks per minute: the expiries of the core's ArmTick and ArmTimer timers.
   double core_ticks_periodic_per_min = 0, core_ticks_deadline_per_min = 0, arm_timer_per_min = 0;
@@ -95,7 +128,8 @@ struct Summary {
   double wake_button_irq = 0;      // GPIO interrupt per button edge
   double wake_battery = 0;         // SampleBattery: 5 SAADC conversions on the work queue
   double wake_i2c = 0;             // TWIM end-of-transaction interrupts while the display thread
-                                   // waits in WFI: 2 per full frame today, 1 per power command
+                                   // waits in WFI: the transactions the panel logic sent (2 per
+                                   // device write, 1 per power call)
   double wake_total = 0;
   struct Kind {
     std::size_t n = 0;

@@ -51,15 +51,19 @@ struct FrameRecord {
   std::uint64_t ticks = 0;
   UiView view{};
   PageFrame pages{};
+  Framebuffer frame{};  // the core's framebuffer, as the app thread hands it to the display adapter
 };
 
 class Replay {
  public:
   using FrameSink = std::function<void(const FrameRecord&)>;
+  using PowerSink = std::function<void(std::uint64_t ticks, UiBrightness level)>;
 
   explicit Replay(const AppConfig& config = AppConfig{});
 
   void set_frame_sink(FrameSink sink) { sink_ = std::move(sink); }
+  // Every DisplayPower command, in order with the frames (the display adapter's set_power).
+  void set_power_sink(PowerSink sink) { power_sink_ = std::move(sink); }
   // Delivers every timer tick and adapter reply due up to `e.ticks`, then `e`. Events must come in
   // time order; an event earlier than now() is delivered at now().
   void post(const Event& e);
@@ -82,6 +86,7 @@ class Replay {
   AppCore core_;
   CommandQueue out_;
   FrameSink sink_;
+  PowerSink power_sink_;
   Counters counters_;
   std::uint64_t now_ = 0;
   std::uint64_t periodic_at_ = kNoDeadline;
