@@ -740,7 +740,7 @@ capture loop pass and bracket pass), so the bound is deterministic and is a core
 |---|---|---|---|
 | Cost evaluations in one handled event | 416 (the whole fit) | at most 8 | core test, every Tick of whole rides (`test_app_coast_steps.cpp`) |
 | Operations in one handled event, worst case | 416 x 384 + 416 = 160 160 | at most 8 x 384 + 416 = 3 488 (`max_ops_per_poll(8)`), checked on every step, also of the longest possible coast (126 intervals) | core test (`test_coast_steps.cpp`, "longest coast") |
-| Time of that event on the board | 128 104 us measured (`h_tick` max) | about 2.5 ms **estimated** (8/416 of 128 ms, plus the ~0.1 ms of a normal Tick); to be confirmed with `h_tick` max on the bench after a stop | estimate; board _ |
+| Time of that event on the board | 128 104 us measured (`h_tick` max) | **2 946 us measured** (`h_tick` max over 12 one-minute blocks, bench image of `develop` 82784c4, fake reed with stops; a block with a stop shows 52 one-shot Ticks, i.e. the 52 steps ran) | measured on the board |
 | Stop found -> result | 0 (same Tick) | 51 gaps of 7.8 ms = 0.398 s in core time (test); on the board each gap starts after its step: about 51 x (7.8 + 2.5) ms = 0.53 s | core test; board estimate |
 | Core timer wake-ups per stop | 0 extra | +51 one-shot Ticks (52 steps, the first in the Tick that finds the stop), only after a stop; the 1 Hz Tick may take one of them | core test (`test_app_coast_steps.cpp`) |
 | Release image (`build.sh ble_only release -p`): flash / RAM | 180 780 B / 51 132 B | 181 280 B / 51 769 B | +500 B flash; +637 B RAM (512 B captured coast, the search state and the 16 level costs) |
@@ -757,4 +757,23 @@ cadence, trust, battery and journal updates; at boot only, the 64-record journal
 
 Bench check (to add to the integrator's list when the bench is next run): ride, stop for 5 s, and read `h_tick` max in
 the next `perf:` block: expected about 2.5 ms (it was 128 ms), and `tick_d` up by about 51 per stop.
+
+### 10.1 On-board confirmation (2026-11-30, bench image of `develop` 82784c4, no panel fitted)
+
+Same method as 2.5 (12 one-minute `perf:` blocks, `tools/fw/parse_perf.py`). Before -> after the stepped fit:
+
+| Counter | 4751ce2 (one-Tick fit) | 82784c4 (stepped fit) |
+|---|---|---|
+| `AppCore::handle`, tick: max | 128 104 us | **2 946 us** |
+| `AppCore::handle`, tick: avg | 868 us | 702 us |
+| `AppCore::handle`, reed edge: avg / max | 87.3 / 2 842 us | 92.1 / 2 789 us |
+| reed edge ISR stamp -> handle: avg / max | 133 / 213 us | 163 / 244 us |
+| one-shot timer Ticks per minute (range) | 1..1 | 1..52 (the 52 steps of one fit) |
+| event queue high-water / events lost | 2 / 0 | 2 / 0 |
+| CPU busy, permille | 3 (3..6) | 4 (4..6) |
+| stack high-water `stk_app` | 1052 / 3072 B | 1052 / 3072 B |
+| stack high-water `stk_disp` | 456 / 2048 B | 504 / 2048 B (start-up retries every 5 s, no panel) |
+
+The longest single event on the app thread is now under 3 ms. The remaining ~2.8 ms maxima of reed edges and battery
+samples are older and unchanged; they are within the 5 ms budget.
 
