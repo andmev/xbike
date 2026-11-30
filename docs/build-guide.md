@@ -16,6 +16,8 @@ The order of work matters, and it is deliberate:
 
 Wiring diagram (open it and keep it next to you at every soldering step): [`wiring.svg`](wiring.svg).
 
+Bringing up the release-candidate firmware at the desk, step by step: [`bench-checklist.md`](bench-checklist.md).
+
 Some firmware parts are not written yet. Where a step says "from firmware stage FW3.x", that part of the program
 arrives with that stage of [`tasks/todo.md`](../tasks/todo.md). Until then, that check cannot be done: skip it, and
 do the electrical checks only.

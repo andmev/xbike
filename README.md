@@ -44,6 +44,7 @@ no cloud, no account, no hub.
 | [`firmware/`](firmware/) | The firmware: hardware-free C++17 core with host tests, and the Zephyr application ([README](firmware/README.md)) |
 | [`docs/firmware-architecture.md`](docs/firmware-architecture.md) | Architecture, key decisions, 70+ catalogued corner cases, test strategy |
 | [`docs/build-guide.md`](docs/build-guide.md) | Step-by-step hardware build for beginners, with a [wiring diagram](docs/wiring.svg) |
+| [`docs/bench-checklist.md`](docs/bench-checklist.md) | One-page desk checklist for the first bring-up of the release candidate: soldering checks, flashing, first light, Watch, hardware checks |
 | [`docs/findings.md`](docs/findings.md) | What was measured on the bike: Bluetooth behavior, brake model, power table, the Apple Home experiment and the design decision |
 | [`tools/fw/`](tools/fw/) | Firmware tooling: UF2 safety checker, power-table and golden-data generators |
 | [`tools/hil/`](tools/hil/) | Hardware-in-the-loop bench (second board as a pulse generator) |
