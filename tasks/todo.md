@@ -326,6 +326,13 @@ DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
 
 #### FW3.9 🧑🤖 Watch with power (experiment X3, continued)
 **What:** with the bench build and a level set by the buttons, record what the Apple Watch does.
+> 2026-11-30, first run: the Watch found "Xbike" under Health Devices only while the bench build was pedalling (the
+> debug build stays silent when idle, by design). It connected (CONNECTED shown), shows cadence, and shows power
+> once a power view is switched on in the Indoor Cycle workout views (Workout -> ... -> Workout Views); power follows
+> the level set with the buttons (owner: "power changes with the level"). A Mac listener on a second link at the
+> same time got CPS 32 W at level 1 and 0 W in the pauses. The Watch chose 600 ms intervals, latency 1, when idle.
+> Not yet recorded: what the Watch shows when power stops while cadence continues (needs a board with no level
+> stored), and whether it keeps the link outside a workout.
 **Acceptance:**
 - [ ] Recorded: the Watch shows power; it changes when the level is changed with the buttons; what it shows when
       power stops (no level) while cadence continues; whether it keeps the connection outside a workout.
