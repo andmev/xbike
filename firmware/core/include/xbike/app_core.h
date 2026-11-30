@@ -112,6 +112,8 @@ class AppCore {
   void on_disconnected(const BleDisconnected& d, std::uint64_t now, CommandQueue& out);
   void on_subscribed(const BleSubscribed& s);
   void on_battery(const BatterySample& b, std::uint64_t now, CommandQueue& out);
+  // SetBatteryStatus when the power state differs from the last one sent (always at boot).
+  void report_battery_status(bool usb_present, bool charging, CommandQueue& out);
 
   void notify(std::uint64_t now, CommandQueue& out);
   void became_active(std::uint64_t now, CommandQueue& out);
@@ -180,6 +182,8 @@ class AppCore {
 
   std::uint64_t battery_due_ = 0;
   int reported_percent_ = -1;
+  bool status_reported_ = false;        // a SetBatteryStatus went out (boot)
+  SetBatteryStatus reported_status_{};  // the last one
   BatteryState battery_state_ = BatteryState::OK;
   bool clamp_logged_ = false;
   std::uint64_t armed_deadline_ = kNoDeadline;

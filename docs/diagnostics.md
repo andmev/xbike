@@ -14,8 +14,8 @@ first, then connect.
 |---|---|---|
 | Cycling Speed and Cadence | `0x1816` | Measurement `0x2A5B` (notify), Feature `0x2A5C` (read), Sensor Location `0x2A5D` (read) |
 | Cycling Power | `0x1818` | Measurement `0x2A63` (notify), Feature `0x2A65` (read), Sensor Location `0x2A5D` (read) |
-| Battery | `0x180F` | Battery Level `0x2A19` (read, notify) |
-| Device Information | `0x180A` | Manufacturer `0x2A29` = `xbike`, Model `0x2A24` = `XIAO nRF52840 bridge`, Firmware Revision `0x2A26` |
+| Battery | `0x180F` | Battery Level `0x2A19` (read, notify), Battery Level Status `0x2BED` (read, notify, indicate; layout in `docs/apple-ble-compliance.md`) |
+| Device Information | `0x180A` | Manufacturer `0x2A29` = `xbike`, Model `0x2A24` = `XIAO nRF52840 bridge`, Serial Number `0x2A25` (16 hex digits from the chip ID), Hardware Revision `0x2A27` = `xiao_ble/nrf52840`, Firmware Revision `0x2A26`, Software Revision `0x2A28` = `NCS 3.4.2` |
 | **Diagnostics** | `d74d0001-454d-4ffa-975d-351f2bcbeb86` | Status, Firmware version, Journal (below) |
 
 ## Diagnostics UUIDs

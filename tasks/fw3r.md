@@ -17,5 +17,5 @@ descend from the clean public history). At most three packages at a time; one bo
 | R4 | Display efficiency: partial updates (only changed regions), identical-frame skip, bounded bus time; measured before/after | no (bench check later) | queued |
 | R5 | Screens in an Apple-like visual language (rounded digits, calm layout, connection banner and boot mark), golden images | no | queued after R1, R4 |
 | R6 | Power and CPU configuration audit for the nRF52840 (regulators, clocks, unused peripherals, Bluetooth connection parameters, compiler settings), each change measured | partly | queued after R2 |
-| R7 | Bluetooth compliance with Apple's guidelines and richer standard services where the Watch uses them | no | running |
+| R7 | Bluetooth compliance with Apple's guidelines and richer standard services where the Watch uses them | no | merged, reviewed (`docs/apple-ble-compliance.md`; hardware checks H1–H9 pending) |
 | R8 | Release candidate: version, checked UF2s, tomorrow's bench checklist | yes | last |

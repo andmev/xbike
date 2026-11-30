@@ -102,13 +102,20 @@ Expected output, one JSON object per line (values in `<>` vary):
 
 ```
 {"event":"scanning","t":<t>}
-{"event":"found","id":"<uuid>","name":"Xbike","rssi":<dBm>,"t":<t>}
+{"connectable":true,"event":"found","id":"<uuid>","name":"Xbike","rssi":<dBm>,"t":<t>,"tx_power":0}
 {"event":"connected","t":<t>}
 {"event":"device_info","field":"manufacturer","hex":"7862696b65","t":<t>,"value":"xbike"}
 {"event":"device_info","field":"model","hex":"...","t":<t>,"value":"XIAO nRF52840 bridge"}
+{"event":"device_info","field":"serial","hex":"...","t":<t>,"value":"<16 hex digits, e.g. D5C77D67A512FA5A>"}
+{"event":"device_info","field":"hardware","hex":"7869616f5f626c652f6e72663532383430","t":<t>,"value":"xiao_ble/nrf52840"}
 {"event":"device_info","field":"firmware","hex":"...","t":<t>,"value":"<version, e.g. 0.3.0>"}
-{"event":"subscribed","battery":true,"t":<t>}   after all services are discovered and every subscription is active
+{"event":"device_info","field":"software","hex":"4e435320332e342e32","t":<t>,"value":"NCS 3.4.2"}
+{"event":"subscribed","battery":true,"battery_status":true,"t":<t>}   after all services are discovered and every subscription is active
 {"battery":<percent>,"char":"2A19","hex":"<xx>","t":<t>}  the level read once at connect time
+{"battery_present":true,"char":"2BED","charge_level":"good","charge_state":"discharging_active","charging_fault":0,"charging_type":0,"flags":0,"hex":"00c100","power_state":193,"t":<t>,"wired_power":"no","wireless_power":"no"}
+                                                         Battery Level Status read at connect time, on the battery
+                                                         (on USB: "wired_power":"yes", "charge_state":"charging" or
+                                                         "discharging_inactive", "charge_level":"unknown", hex 002300 / 006300)
 {"cadence_rpm":null,"char":"2A5B","evt":<n>,"hex":"02<revs><evt>","revs":<n>,"t":<t>}
 {"cadence_rpm":<rpm>,"char":"2A5B",...}                  one line per second
 {"battery":<percent>,"char":"2A19","hex":"<xx>","t":<t>}  when the level changes
@@ -117,8 +124,20 @@ Expected output, one JSON object per line (values in `<>` vary):
 
 PASS when:
 
-- `found` names `Xbike` within a few seconds of pedalling (fast advertising, 20 ms) and `device_info` shows
-  manufacturer `xbike`, model `XIAO nRF52840 bridge`, a firmware version, and no `serial` line.
+- `found` names `Xbike` within a few seconds of pedalling (fast advertising, 20 ms), with `"tx_power":0` (the
+  advertised TX Power Level) and `"connectable":true`; `device_info` shows manufacturer `xbike`, model
+  `XIAO nRF52840 bridge`, a `serial` of 16 hex digits (the same on every run and after a reflash; on the debug
+  image the console's `ble: ready, ... serial <S>` line shows the same value), hardware `xiao_ble/nrf52840`, a
+  firmware version and software `NCS 3.4.2`.
+- `subscribed` has `"battery_status":true` and a `2BED` line arrives at connect time as shown. Plugging or
+  unplugging USB during the run gives new `2BED` lines (each notification changes one field; the last one is the
+  final state) and no `2A19` line unless the percentage changed.
+- On the `ble_only-debug` image, the console shows at start-up `ble: controller advertising TX power 0 dBm (as
+  advertised)`, and per connection `ble: link <n> data length request 69 octets (0)` (the bridge's own request;
+  `(-120)` = already that length), no `latency mode not set` warning, `ble: link <n> data length tx 69 rx 69 octets`
+  and `ble: link <n> ATT MTU tx <x> rx <y>` (note which comes first: rule D2 of `docs/apple-ble-compliance.md`), and
+  about 5 s after connecting `ble: link <n> params <i> x 1.25 ms, latency 0, timeout 6000 ms` with `<i>` between 72
+  and 96 when the central accepted the request (90-120 ms).
 - `subscribed` appears (the bridge accepts CSC and CPS subscriptions without asking for pairing: no pairing dialog
   on the Mac), and `2A5B` lines arrive once per second; `revs` grows by the revolutions you made. After you stop, the
   lines keep coming once per second with unchanged `revs` and `evt` (`cadence_rpm` null): that is how a receiver

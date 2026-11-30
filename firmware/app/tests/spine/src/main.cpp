@@ -22,7 +22,7 @@ namespace {
 
 // ---- recording adapters (called on the app thread) -------------------------------------------
 
-constexpr std::size_t kCommandKinds = static_cast<std::size_t>(CommandType::EnterBootloader) + 1;
+constexpr std::size_t kCommandKinds = static_cast<std::size_t>(CommandType::SetBatteryStatus) + 1;
 atomic_t g_commands[kCommandKinds];
 atomic_t g_feeds;
 
@@ -42,6 +42,10 @@ class RecBle final : public BleCycling {
 	void notify_csc(const NotifyCsc &) override { record(CommandType::NotifyCsc); }
 	void notify_cps(const NotifyCps &) override { record(CommandType::NotifyCps); }
 	void set_battery_level(std::uint8_t) override { record(CommandType::SetBatteryLevel); }
+	void set_battery_status(const SetBatteryStatus &) override
+	{
+		record(CommandType::SetBatteryStatus);
+	}
 	void adv_start(std::uint16_t) override { record(CommandType::AdvStart); }
 	void adv_stop() override { record(CommandType::AdvStop); }
 	void disconnect_all() override { record(CommandType::DisconnectAll); }
@@ -223,6 +227,7 @@ ZTEST(spine, test_boot_and_100_edges_from_isr)
 		zassert_equal(f.reason, 4u);
 	}
 	zassert_equal(commands(CommandType::SetBatteryLevel), 1);
+	zassert_equal(commands(CommandType::SetBatteryStatus), 1);  // R7: once at boot
 	zassert_equal(commands(CommandType::Led), 1);  // BootFlash
 
 	zassert_true(post_event(Event::of(now_ticks(), BleConnected{1})));
