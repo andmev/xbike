@@ -9,12 +9,17 @@ enable_testing()
 
 set(APP_SRC ${CMAKE_CURRENT_LIST_DIR}/../../src)
 set(CORE_SRC ${CMAKE_CURRENT_LIST_DIR}/../../../core/src)
+file(GLOB XBIKE_CORE_SOURCES CONFIGURE_DEPENDS ${CORE_SRC}/*.cpp)
 set(HOST_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -O0 -g)
 
 add_executable(xbike_app_host_tests
   main.cpp
   test_ble_address.cpp
   test_ble_logic.cpp
+  test_conn_params.cpp
+  test_adv_data.cpp
+  test_serial_number.cpp
+  test_battery_status.cpp
   test_diagnostics.cpp
   test_usb_touch_logic.cpp
   test_pulse_probe_math.cpp
@@ -22,20 +27,22 @@ add_executable(xbike_app_host_tests
   test_watchdog_logic.cpp
   test_frame_convert.cpp
   test_reed_pullup_policy.cpp
+  test_perf_replay.cpp
+  perf/replay.cpp
+  perf/sessions.cpp
   ${APP_SRC}/adapters/ble/ble_logic.cpp
   ${APP_SRC}/adapters/ble/diagnostics.cpp
   ${APP_SRC}/adapters/reed/pullup_policy.cpp
-  # The core's reed chain, for the end-to-end policy tests.
-  ${CORE_SRC}/debounce.cpp
-  ${CORE_SRC}/crank.cpp
-  ${CORE_SRC}/cadence.cpp
-  ${CORE_SRC}/ticks.cpp
+  # The whole core: the reed chain for the end-to-end policy tests, AppCore for the perf replay.
+  ${XBIKE_CORE_SOURCES}
 )
 target_include_directories(xbike_app_host_tests PRIVATE
   ${APP_SRC}/adapters/ble
   ${APP_SRC}/adapters
   ${APP_SRC}/adapters/watchdog
   ${CMAKE_CURRENT_LIST_DIR}/../../../core/include
+  ${CMAKE_CURRENT_LIST_DIR}/../../../core/gen
+  ${CMAKE_CURRENT_LIST_DIR}/perf
   ${CMAKE_CURRENT_LIST_DIR}/../../../core/test)  # third_party/doctest.h
 target_compile_options(xbike_app_host_tests PRIVATE -Wall -Wextra -Werror -Wconversion ${HOST_FLAGS})
 target_link_options(xbike_app_host_tests PRIVATE ${HOST_FLAGS})
@@ -45,6 +52,23 @@ add_test(NAME app_host COMMAND xbike_app_host_tests)
 # matched: a missing file (exit 2) fails the test as well.
 add_test(NAME no_zephyr_includes COMMAND sh -c
   "grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/pulse_probe_replay.h ${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h ${APP_SRC}/adapters/reed/pullup_policy.h ${APP_SRC}/adapters/reed/pullup_policy.cpp; test $? -eq 1")
+# The Apple-guideline checks and the Device Information / Battery Level Status values (R7) likewise.
+add_test(NAME ble_r7_no_zephyr_includes COMMAND sh -c
+  "grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/conn_params.h ${APP_SRC}/adapters/ble/adv_data.h ${APP_SRC}/adapters/ble/serial_number.h ${APP_SRC}/adapters/ble/battery_status.h; test $? -eq 1")
 # The display adapter's pure parts (FW3.6) likewise.
 add_test(NAME display_no_zephyr_includes COMMAND sh -c
   "grep -nE '<zephyr/' ${APP_SRC}/adapters/display/frame_convert.h ${APP_SRC}/adapters/display/display_device.h ${APP_SRC}/adapters/display/display_stats.h; test $? -eq 1")
+
+# The performance harness (firmware/scripts/perf_host.sh, docs/perf-ledger.md): the real core, the
+# adapter's frame conversion and the replayed sessions, optimised and without sanitizers so that its
+# wall times mean something. Not a test and never part of the product image.
+add_executable(xbike_perf_host perf/perf_host_main.cpp perf/replay.cpp perf/sessions.cpp ${XBIKE_CORE_SOURCES})
+target_include_directories(xbike_perf_host PRIVATE
+  ${APP_SRC}/adapters
+  ${CORE_SRC}
+  ${CMAKE_CURRENT_LIST_DIR}/perf
+  ${CMAKE_CURRENT_LIST_DIR}/../../../core/include
+  ${CMAKE_CURRENT_LIST_DIR}/../../../core/gen)
+target_compile_options(xbike_perf_host PRIVATE -O2 -Wall -Wextra -Werror)
+# The harness must run to the end (a smoke test; the numbers themselves are read by perf_host.sh).
+add_test(NAME perf_host_smoke COMMAND xbike_perf_host --repeats 1 --iterations 10)

@@ -16,6 +16,7 @@ target_include_directories(app PRIVATE src)
 target_sources(app PRIVATE
   src/adapters/ble_cycling_zephyr.cpp
   src/adapters/ble/gatt_tables.c
+  src/adapters/ble/sdc_vs.c
   src/adapters/ble/ble_logic.cpp
   src/adapters/ble/diagnostics.cpp
 )
@@ -78,6 +79,21 @@ if(NOT CONFIG_XBIKE_DEBUG_BUILD)
 endif()
 if(CONFIG_XBIKE_USB_BOOTLOADER_TOUCH)
   target_sources(app PRIVATE src/adapters/usb_bootloader_touch.cpp)
+endif()
+# perf stats (bench, docs/perf-ledger.md): counters and timings on the debug console. Same rule: a
+# release image must never contain them, so an attempt is an error, not a silent drop.
+if(NOT CONFIG_XBIKE_DEBUG_BUILD)
+  foreach(xbike_conf ${merge_config_files})
+    file(STRINGS ${xbike_conf} xbike_perf_hit REGEX "^CONFIG_XBIKE_PERF_STATS=y")
+    if(xbike_perf_hit)
+      message(FATAL_ERROR "CONFIG_XBIKE_PERF_STATS=y in ${xbike_conf}, but this is not a debug-class "
+                          "build (CONFIG_XBIKE_DEBUG_BUILD=n): the perf counters are for debug and "
+                          "bench images only, never for a release image")
+    endif()
+  endforeach()
+endif()
+if(CONFIG_XBIKE_PERF_STATS)
+  target_sources(app PRIVATE src/perf_stats.cpp)
 endif()
 if(CONFIG_XBIKE_BENCH_FAKE_REED)
   target_sources(app PRIVATE src/adapters/reed_fake.cpp)

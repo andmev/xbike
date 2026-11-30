@@ -32,6 +32,7 @@
 #include "adapters/watchdog.h"
 #include "app_thread.h"
 #include "event_queue.h"
+#include "perf_stats.h"
 
 LOG_MODULE_DECLARE(xbike_app, CONFIG_XBIKE_LOG_LEVEL);
 
@@ -108,6 +109,7 @@ int main(void)
 	// ---- 1. HOOK (FW2.5): P0.14 output LOW. Nothing may run before this line. -------------
 	Power &power = power_adapter();
 	power.init_early();
+	perf::init();  // bench counters (debug/bench only; empty in release)
 
 	// ---- 2. HOOK (FW2.8): reset reason and retained uptime of the previous boot. ----------
 	Watchdog &watchdog = watchdog_adapter();

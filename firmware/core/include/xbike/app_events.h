@@ -8,7 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 
-#include "xbike/button.h"  // ButtonId
+#include "xbike/battery.h"  // BatteryState
+#include "xbike/button.h"   // ButtonId
 #include "xbike/cps_codec.h"
 #include "xbike/csc_codec.h"
 #include "xbike/journal.h"
@@ -191,6 +192,15 @@ struct NotifyCps {
 struct SetBatteryLevel {
   std::uint8_t percent;
 };
+// The power state behind the Battery Service's Battery Level Status (BAS 1.1, Apple ADG ch. 33).
+// Sent once at boot right after SetBatteryLevel, then only when one of these fields changes and
+// never for a percent change alone: ADG 33.1 wants a level change notified on Battery Level and a
+// power-state change on Battery Level Status, each on its own characteristic.
+struct SetBatteryStatus {
+  bool external_power;  // USB (VBUS) present, or the charger reports charging
+  bool charging;        // the charger's status pin
+  BatteryState state;   // Battery::state(): always OK while on external power
+};
 struct AdvStart {
   std::uint16_t interval_units;  // 0.625 ms
 };
@@ -259,6 +269,7 @@ enum class CommandType : std::uint8_t {
   DisplayFrame,
   DisplayPower,
   EnterBootloader,
+  SetBatteryStatus,  // appended (R7): the values above stay as they were
 };
 
 struct Command {
@@ -285,6 +296,7 @@ struct Command {
     DisplayFrame display_frame;
     DisplayPower display_power;
     EnterBootloader enter_bootloader;
+    SetBatteryStatus battery_status;
   };
 
   static Command of(const NotifyCsc& p) { Command c = make(CommandType::NotifyCsc); c.csc = p; return c; }
@@ -308,6 +320,7 @@ struct Command {
   static Command of(const DisplayFrame& p) { Command c = make(CommandType::DisplayFrame); c.display_frame = p; return c; }
   static Command of(const DisplayPower& p) { Command c = make(CommandType::DisplayPower); c.display_power = p; return c; }
   static Command of(const EnterBootloader& p) { Command c = make(CommandType::EnterBootloader); c.enter_bootloader = p; return c; }
+  static Command of(const SetBatteryStatus& p) { Command c = make(CommandType::SetBatteryStatus); c.battery_status = p; return c; }
 
  private:
   static Command make(CommandType type) {

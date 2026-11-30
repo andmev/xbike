@@ -3,6 +3,8 @@
 #include <zephyr/logging/log.h>
 #include <zephyr/sys/time_units.h>
 
+#include "perf_stats.h"  // bench counters; empty in release
+
 LOG_MODULE_REGISTER(xbike_display, CONFIG_XBIKE_LOG_LEVEL);
 
 namespace xbike::app::display {
@@ -23,6 +25,7 @@ int DisplayEngine::init()
 		k_thread_create(&thread_, stack_, stack_size_, run, this, nullptr, nullptr,
 				config_.thread_priority, 0, K_NO_WAIT);
 		k_thread_name_set(&thread_, "display");
+		perf::watch_display_thread(&thread_, stack_size_);
 	}
 	return 0;
 }
@@ -104,7 +107,8 @@ void DisplayEngine::thread_main()
 	// it first, then clear the RAM, so the first wake never shows garbage (D22).
 	(void)apply_power(UiBrightness::Off);
 	pages_ = PageFrame{};
-	(void)check(device_.write(pages_), "clear");
+	const perf::Stamp clear_start = perf::begin();
+	perf::display_write(clear_start, check(device_.write(pages_), "clear"), perf::kFullFrameBusBytes);
 	LOG_INF("display: panel found");
 
 	for (;;) {
@@ -174,7 +178,10 @@ void DisplayEngine::pass()
 			atomic_inc(&dropped_);  // never written to a panel that is to be blank
 		} else {
 			to_pages(*work_, pages_);
-			if (check(device_.write(pages_), "write")) {
+			const perf::Stamp write_start = perf::begin();
+			const bool written = check(device_.write(pages_), "write");
+			perf::display_write(write_start, written, perf::kFullFrameBusBytes);
+			if (written) {
 				atomic_inc(&written_);
 			} else {
 				atomic_inc(&dropped_);
@@ -219,6 +226,9 @@ bool DisplayEngine::apply_power(UiBrightness target)
 		}
 	}
 	panel_ = ok ? want : Panel::Unknown;
+	if (ok) {
+		perf::panel_power(want != Panel::Off);
+	}
 	if (!ok) {
 		retry_at_ = k_uptime_get() + config_.backoff_ms;
 	}

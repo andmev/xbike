@@ -82,6 +82,38 @@ config XBIKE_PULSE_PROBE_E_REPLAY
 	  high + 10 ms low on E, E low between bursts, then hold E high. A k_timer sets the edges and
 	  every E edge is logged as an "epin:" line. O is recorded throughout.
 
+config XBIKE_PERF_STATS
+	bool "Bench: performance counters on the debug console (never in a release image)"
+	depends on XBIKE_DEBUG_BUILD
+	default y
+	help
+	  y (default in debug and bench): src/perf_stats.cpp collects handle() and render() times,
+	  event latencies, timer wake-ups, queue high-water mark, display write times, CPU load and
+	  stack high-water marks, and prints them as a block of "perf:" lines 10 s after boot and then
+	  every XBIKE_PERF_STATS_PERIOD_S from a low-priority thread of its own (docs/perf-ledger.md; parsed by tools/fw/parse_perf.py).
+	  Every hook compiles to nothing without it. CMakeLists.txt stops the configuration if a
+	  release image asks for it.
+
+config XBIKE_PERF_STATS_PERIOD_S
+	int "Seconds between two perf blocks"
+	depends on XBIKE_PERF_STATS
+	default 60
+	range 5 3600
+
+config XBIKE_PERF_STATS_THREAD_PRIORITY
+	int "Priority of the thread that prints the perf block"
+	depends on XBIKE_PERF_STATS
+	default 14
+	help
+	  Preemptible and below every thread that matters (app -9, Bluetooth RX -8, system work queue
+	  -1, main 0, display 10): printing four long lines over USB CDC never holds off an event.
+
+config XBIKE_PERF_STATS_FIRST_S
+	int "Seconds after boot of the first perf block"
+	depends on XBIKE_PERF_STATS
+	default 10
+	range 1 3600
+
 config XBIKE_USB_BOOTLOADER_TOUCH
 	bool "Bench: restart into the UF2 bootloader on the 1200 baud touch (never in a release image)"
 	depends on XBIKE_DEBUG_BUILD && USB_DEVICE_STACK_NEXT

@@ -106,7 +106,7 @@ what it posts and executes.
 
 | Command | To | Status |
 |---|---|---|
-| `NotifyCsc`, `NotifyCps`, `SetBatteryLevel` | `ble_cycling` | implemented; `NotifyCps` whenever the level is trusted (`level_trust.watts_allowed()`) and the device is not in safe mode, with or without Matter (FW3.4) |
+| `NotifyCsc`, `NotifyCps`, `SetBatteryLevel`, `SetBatteryStatus` | `ble_cycling` | implemented; `NotifyCps` whenever the level is trusted (`level_trust.watts_allowed()`) and the device is not in safe mode, with or without Matter (FW3.4); `SetBatteryStatus` (external power, charging, battery state) at boot and on a change of one of them, for Battery Level Status (R7) |
 | `AdvStart{interval}`, `AdvStop`, `DisconnectAll` | `ble_cycling` | implemented |
 | `SampleBattery`, `EnterLowBattery` | `power` | implemented |
 | `PersistLevel`, `PersistCrashLoop`, `JournalPersist` | `store` | implemented |
@@ -345,7 +345,11 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
 
 ### 5.2 Bluetooth for Apple Watch
 - Services declared by hand (`BT_GATT_SERVICE_DEFINE`, `gatt_tables.c`): there is no CSC/CPS library in Zephyr/NCS [P].
-  Battery Service from Zephyr; Device Information and Diagnostics are our own tables.
+  Battery Service from Zephyr, with Battery Level Status `0x2BED` (`CONFIG_BT_BAS_BLS`, without its optional level
+  field) fed by the core's `SetBatteryStatus`; Device Information (manufacturer, model, serial number, hardware,
+  firmware and software revision) and Diagnostics are our own tables. The serial number is the first 8 bytes of a
+  SHA-256 of the chip's device ID (`serial_number.h`). Audit against Apple's Accessory Design Guidelines R32u1
+  chapters 57 and 33, rule by rule with the test that guards each: [`apple-ble-compliance.md`](apple-ble-compliance.md).
 - CSC and CPS are fed from **one counter**, so it makes no difference which one the Watch takes cadence from.
 - No pairing, no bonding, no privacy (`BT_SMP=n`, `BT_PRIVACY=n`, `BT_SETTINGS=n`). **The address is fixed**: a static
   random address derived at every start from the chip's FICR device ID (`ble_address.h`, docs/diagnostics.md), never
@@ -353,11 +357,18 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
   flashing a different build [M].
 - Advertising: 20 ms for the first 30 s, then 1022.5 ms (Apple's accessory guidelines) [P]; observed on the board:
   started 1 s after the first pulses, fast for 30 s, then slow [M]. Flags, both service UUIDs, Appearance `0x0484`
-  (cycling power sensor) and the **complete name "Xbike" in the advertising packet** as well as the scan response:
-  with the name only in the scan response the Watch listed the device as "Accessory" [M]. After a disconnect
-  advertising restarts from the `recycled` callback [P].
-- Connection parameters requested: 90–105 ms, latency 0, supervision timeout 6 s. macOS accepted 105 ms / 0 / 6 s [M];
-  what the Watch grants is not recorded yet (X3). A refusal is fine: we work with the central's parameters.
+  (cycling power sensor), TX Power Level (the configured `CONFIG_BT_CTLR_TX_PWR_DBM`, 0 dBm) and the **complete name
+  "Xbike" in the advertising packet** (23 of 31 bytes) as well as the scan response: with the name only in the scan
+  response the Watch listed the device as "Accessory" [M]. The layout, the name rules, the intervals and the
+  channel/undirected options are checked at compile time (`adv_data.h`). After a disconnect advertising restarts
+  from the `recycled` callback [P].
+- Connection parameters requested: 90–120 ms, latency 0, supervision timeout 6 s, checked at compile time against
+  Apple's general and Apple Watch rules (`conn_params.h`). The former 90–105 ms broke the Watch rule "max ≥ min +
+  30 ms" [P]; macOS accepted 105 ms / 0 / 6 s with it [M]. What the Watch grants is not recorded yet (X3). A refusal
+  is fine: we work with the central's parameters. Peripheral latency stays 0; 4 is the value the power package (R6)
+  is to measure (radio event model in `apple-ble-compliance.md`).
+- Data length extension up to 69 octets and ATT MTU 65 (one ATT PDU per link-layer packet; fewer round trips in
+  service discovery and journal reads; +1.9 kB RAM) [P].
 - `CONFIG_BT_MAX_CONN=3`; `adv_policy` stops advertising at 2 links (two Watches), the third slot is spare.
 - When standing still the device keeps notifying at 1 Hz with unchanged counters, so the receiver computes 0 rpm by
   itself [P]. On the bench build: 105 CSC notifications in 104 s, receiver cadence exactly 60 rpm and 89.96–90.02 rpm
@@ -603,9 +614,10 @@ Note: the case family **U** (7.7) and the level code **U** share a letter; case 
 | B10 | Power stops (NO_LEVEL, CONFLICT, safe mode) | the Watch does not show frozen watts; cadence stays | A (X3) |
 | B11 | A third-party phone connects (no encryption) | allowed; with 2 links advertising stops | S |
 | B12 | Matter commissioning over Bluetooth during a Watch connection | optional track only (appendix A.4) | — |
-| B13 | Connection parameters rejected | the device works with the central's parameters | HW |
+| B13 | Connection parameters rejected | the device works with the central's parameters; the request (90–120 ms, latency 0, 6 s) obeys Apple's general and Watch rules, checked at compile time | U (host), HW |
 | B14 | Old watchOS bugs: cadence twice too low, "sticky" watts | checked on the current watchOS | A |
 | B15 | The level changes while a Watch is connected | the next CPS notification uses the new level; CSC counters untouched | U, A (X3) |
+| B16 | Battery percent changes; USB plugged or unplugged; battery state changes | a percent change notifies Battery Level only; a change of external power, charging or battery state notifies Battery Level Status only (Apple ADG 33.1) | U, HW |
 
 ### 7.3 Matter, Thread, Home: moved to the optional track
 
