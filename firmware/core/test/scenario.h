@@ -215,7 +215,9 @@ class Sim {
   // One magnet pass at time t: closing with contact bounce (0.1-2 ms), then open.
   void pulse(std::uint64_t t, bool bounce = true) {
     at(t, ReedEdge{true});
-    // The reference counts the pulse as soon as the closing edge was delivered.
+    // The reference counts the pulse as soon as the closing edge was delivered: not at all once the
+    // device is off (System OFF or the bootloader came while the time advanced to t).
+    if (off) return;
     ++pulses_sent;
     have_pulse = true;
     last_pulse_ticks = t;

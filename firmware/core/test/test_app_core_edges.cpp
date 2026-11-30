@@ -508,3 +508,24 @@ TEST_CASE("app_core edges: D14 bootloader: display off, then the record, EnterBo
   REQUIRE(off != SIZE_MAX);
   CHECK(off < record);
 }
+
+// Fuzz finding (fuzz_app_core, crash-9e63f04c): both buttons held while pedalling restart into the
+// bootloader in the middle of a pulse burst. The Sim counted the pulse whose closing edge it could no
+// longer deliver, so the cadence-never-blocked checker reported a lost pulse. A test-harness defect
+// (scenario.h), not one of AppCore: nothing is delivered after EnterBootloader.
+TEST_CASE("app_core edges: a restart into the bootloader during a pulse burst loses no counted pulse") {
+  // The artefact's input, decoded: level 5, 3.522 V, boot at tick 0xFF00, Down then Up pressed 255 ticks
+  // apart (a chord, held), then bursts at 144 and 128 rpm.
+  Sim s;
+  Boot b = product_boot(5);
+  b.battery_mv = 3522;
+  s.boot(b, 0xFF00);
+  s.idle(255);
+  s.send(ButtonEdge{ButtonId::Down, true});
+  s.idle(255);
+  s.send(ButtonEdge{ButtonId::Up, true});
+  s.pedal(144, 7.5);
+  s.pedal(128, 7.5);
+  REQUIRE(s.bootloader);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
