@@ -193,17 +193,17 @@ TEST_CASE("perf baseline: ride_60min") {
   const Summary m = summarize(run_session(ride_60min()));
   CHECK(m.frames == 3152);
   CHECK(m.identical == 29);
-  // R5 (the new look): cadence and power stay in two pages each; before R5 5 / 6, 95 / 153, 67 / 162.
-  CHECK(m.pages.median == 4);
-  CHECK(m.pages.p95 == 4);
-  // FW3.18: the open 4 has a different column pattern, one byte more in the median per-page frame (was 87).
-  CHECK(m.per_page_bus_bytes.median == 88);
-  CHECK(m.per_page_bus_bytes.p95 == 134);
-  CHECK(m.bbox_bus_bytes.median == 62);
-  CHECK(m.bbox_bus_bytes.p95 == 122);
+  // Typeface A: cadence (rows 19-36) and power (rows 43-60) take three pages each (R5: two; before R5 5 / 6).
+  CHECK(m.pages.median == 6);
+  CHECK(m.pages.p95 == 6);
+  // Typeface A (docs/perf-ledger.md section 11): 88 / 134, 62 / 122 before (R5 and FW3.18).
+  CHECK(m.per_page_bus_bytes.median == 123);
+  CHECK(m.per_page_bus_bytes.p95 == 177);
+  CHECK(m.bbox_bus_bytes.median == 78);
+  CHECK(m.bbox_bus_bytes.p95 == 156);
   CHECK(m.full.seconds_per_hour(m.minutes, 300) == doctest::Approx(75.40).epsilon(0.001));
-  CHECK(m.per_page.seconds_per_hour(m.minutes, 300) == doctest::Approx(13.88).epsilon(0.001));
-  CHECK(m.bbox.seconds_per_hour(m.minutes, 300) == doctest::Approx(7.98).epsilon(0.001));
+  CHECK(m.per_page.seconds_per_hour(m.minutes, 300) == doctest::Approx(19.26).epsilon(0.001));
+  CHECK(m.bbox.seconds_per_hour(m.minutes, 300) == doctest::Approx(9.295).epsilon(0.001));
   CHECK(m.full.seconds_per_hour(m.minutes, 0) == doctest::Approx(73.50).epsilon(0.001));
   CHECK(m.core_ticks_periodic_per_min == doctest::Approx(3599.0 / 60));
   CHECK(m.core_ticks_deadline_per_min == doctest::Approx(2.45));
@@ -215,13 +215,13 @@ TEST_CASE("perf baseline: buttons_5min") {
   const Summary m = summarize(run_session(buttons_5min()));
   CHECK(m.frames == 108);
   CHECK(m.identical == 3);
-  // R5: a level step rewrites the large level (five pages); before R5 2 / 8, 36, 24.
+  // R5: a level step rewrites the large level (five pages; six with typeface A at p95); before R5 2 / 8, 36, 24.
   CHECK(m.pages.median == 5);
-  CHECK(m.pages.p95 == 6);
-  CHECK(m.per_page_bus_bytes.median == 163);
+  CHECK(m.pages.p95 == 7);
+  CHECK(m.per_page_bus_bytes.median == 142);  // typeface A (163 before)
   CHECK(m.bbox_bus_bytes.median == 122);
   CHECK(m.full.seconds_per_hour(m.minutes, 300) == doctest::Approx(31.00).epsilon(0.001));
-  CHECK(m.bbox.seconds_per_hour(m.minutes, 300) == doctest::Approx(5.72).epsilon(0.001));
+  CHECK(m.bbox.seconds_per_hour(m.minutes, 300) == doctest::Approx(6.22).epsilon(0.001));
   CHECK(m.core_ticks_periodic_per_min == 0);
   CHECK(m.core_ticks_deadline_per_min == doctest::Approx(39.4));
 }
@@ -242,7 +242,7 @@ TEST_CASE("perf baseline: wake-ups per state") {
   const Summary riding = summarize(run_session(state_riding()));
   CHECK(riding.frames == 10);  // the burn-in shift once a minute; frames before the window excluded
   CHECK(riding.identical == 0);
-  CHECK(riding.pages.median == 7);  // R5: the shift moves the picture, page 7 stays dark
+  CHECK(riding.pages.median == 8);  // typeface A: the body reaches row 60, the shift moves it into page 7 (R5: 7)
   CHECK(riding.core_ticks_periodic_per_min == doctest::Approx(60.0));
   CHECK(riding.core_ticks_deadline_per_min == doctest::Approx(1.0));
   CHECK(riding.wake_reed_irq == doctest::Approx(160.0));
@@ -272,11 +272,11 @@ TEST_CASE("perf R4: actual display traffic of the product logic, within the 12 s
   CHECK(ride.engine.failed == 0);
   CHECK(ride.engine.mismatches == 0);
   CHECK(ride.engine.max_full_gap_s <= 60.0);
-  CHECK(r.engine_bytes_per_frame.median == 62);  // R5; before 67 / 162
-  CHECK(r.engine_bytes_per_frame.p95 == 122);
+  CHECK(r.engine_bytes_per_frame.median == 78);  // typeface A; R5 62 / 122; before 67 / 162
+  CHECK(r.engine_bytes_per_frame.p95 == 156);
   CHECK(r.engine_writes_per_frame.max == 4);  // the whole panel in bands of 2 pages
-  CHECK(r.engine.seconds_per_hour(r.minutes, 0) == doctest::Approx(6.38).epsilon(0.002));
-  CHECK(r.engine.seconds_per_hour(r.minutes, 300) == doctest::Approx(8.36).epsilon(0.002));
+  CHECK(r.engine.seconds_per_hour(r.minutes, 0) == doctest::Approx(7.52).epsilon(0.002));
+  CHECK(r.engine.seconds_per_hour(r.minutes, 300) == doctest::Approx(9.50).epsilon(0.002));
   CHECK(r.engine.seconds_per_hour(r.minutes, 300) <= 12.0);
   const SessionResult held = run_session(state_button_held());
   CHECK(held.engine.skipped == 31);

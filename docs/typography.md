@@ -1,12 +1,15 @@
 # Display typography: rules and three proposals
 
-Status: **proposal**. The firmware still uses the faces in `tools/fw/gen_screen_glyphs.py`. The owner picks one
-option (or a mix), and a later package moves it into the generator, the renderer and the golden images.
+Status: **option A chosen and implemented.** Its faces are the firmware's, in `tools/fw/gen_screen_glyphs.py`;
+`firmware/core/src/screen_render.cpp` draws the grid below, and `tools/fw/tests/test_type_preview.py` checks the
+golden images against `type_preview.py`'s option A composition pixel for pixel. B and C remain as proposal data.
+One addition to rule 16: where the word fits, the check stands at its place from the confirmation's first step; after
+"CHECK LEVEL" the check alone at the right margin. The Info line shows at most 15 characters of the version.
 
-- Glyphs: `tools/fw/type_options.py` (hand-made pixel rows, like `CAPTION` in the generator).
+- Glyphs: option A in `tools/fw/gen_screen_glyphs.py`; B and C in `tools/fw/type_options.py` (hand-made pixel rows).
 - Screens and sheets: `python3 tools/fw/type_preview.py` writes `docs/typography/*.png`; `--check` runs the
   self-review below.
-- Sheets: `ride_compare.png` (the ride screen: current, A, B, C, and at Dim), `option_a.png`, `option_b.png`,
+- Sheets: `ride_compare.png` (the ride screen: A, B, C, and at Dim), `option_a.png`, `option_b.png`,
   `option_c.png` (every screen in that option), `glyphs_a.png`, `glyphs_b.png`, `glyphs_c.png` (every glyph).
   Each panel pixel is drawn as a 3 x 3 dot on a grey grid, as the panel looks.
 
@@ -97,8 +100,8 @@ face improves the wordmark enough to redraw it.
 
 ## Self-review
 
-`python3 tools/fw/type_preview.py --check` checks every option, and the same checks run on the current set for
-comparison:
+`python3 tools/fw/type_preview.py --check` checks every option (the round-pen set it replaced was checked the same way
+before it was removed; its findings are kept below for the record):
 
 - no spurs (a lit pixel with at most one lit neighbour) and one connected part per digit;
 - vertical stems on the glyph's edges all of the face's stem width;

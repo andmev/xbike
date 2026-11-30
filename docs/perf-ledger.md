@@ -434,7 +434,7 @@ why it was worth it.
 | Flash, any image (application partition 784 kB; `check_uf2.py` guards the bootloader) | <= 768 kB | - | 280.9 kB (bench, after R6) |
 | Flash, release | - | <= 192 kB | 173.5 kB (177 656 B after R6; 178.6 kB before) |
 | RAM, release | <= 224 kB (room for the Matter track) | <= 64 kB | 49.8 kB (51 004 B after R6; 52.3 kB before) |
-| Render, worst golden view | - | <= 4 000 pixel writes (the core test's bound since R5; 6 500 before); on the board <= 2 ms | 3 735 (R5; 6 129 before); board _ |
+| Render, worst golden view | - | <= 4 500 pixel writes (the core test's bound since typeface A; 4 000 from R5, 6 500 before); on the board <= 2 ms | 4 248 (typeface A; 3 735 R5; 6 129 before); board _ |
 | One frame on the bus | - | <= 30 ms (full); after R4: median while riding <= 3 ms (rectangle model: 67 B = 1.5 ms wire + 2 transactions) | 23.3 ms wire (model); board _ |
 | Bus-active time per hour of riding (`ride_60min`, judged with the per-transaction time measured on the board) | - | <= 80 s now; after R4 <= 12 s (rectangle model 6.6-8.5 s over 0-300 us; per-page 7.7-16.2 s) | R4: 6.69-8.67 s (was 73.5-75.4 s); board _ |
 | Identical frames sent | - | 0 after R4 | R4: 0 (was 29 per ride hour; 4/s while a button is held at the limit) |
@@ -760,7 +760,7 @@ The sessions of section 2.4 have no stop inside their windows (the ride ends wit
 not change: `test_perf_replay.cpp` pins them and passes unchanged. A ride with a stop every few minutes adds about
 51 one-shot Ticks per stop, for example 10 stops per hour: 0.14 per minute on top of 62.4 (budget <= 65).
 
-Other work in a single event, by code reading (not changed here): the render of a changed view (at most 4 000 pixel
+Other work in a single event, by code reading (not changed here): the render of a changed view (at most 4 500 pixel
 writes, section 2.2, tens to a few hundred us), the buttons' catch-up after a late wake (at most about 240 repeat steps
 of a held button, well under 1 ms), the UI model's walk over its few timed transitions, and constant-time power,
 cadence, trust, battery and journal updates; at boot only, the 64-record journal deserialisation. None comes near
@@ -788,3 +788,30 @@ Same method as 2.5 (12 one-minute `perf:` blocks, `tools/fw/parse_perf.py`). Bef
 The longest single event on the app thread is now under 3 ms. The remaining ~2.8 ms maxima of reed edges and battery
 samples are older and unchanged; they are within the 5 ms budget.
 
+## 11. Typeface A, "Geometric" (2026-11-30)
+
+The owner chose option A of `docs/typography.md`: numerals 22 x 42 and 11 x 18 drawn on their own grids, 5 x 7
+captions with tracking and kerning, and the grid of `tools/fw/type_preview.py` (the level and the medium numbers on
+one baseline, row 61). Same commands as section 2 (`perf_host.sh`, deterministic sessions), before = `develop`
+d24e3c9, after = the typeface A branch. Host ns are medians of 7 repeats of one run each (proxies).
+
+| Measure | Before | After | Change |
+|---|---|---|---|
+| Render, worst golden view (`prompt_worst_case`): pixel writes / fills / host ns | 3 735 / 313 / 7 553 | 4 248 / 397 / 8 725 | +13.7 % / +27 % / +15.5 % (budget about +20 %); the core test's bound 4 000 -> 4 500 |
+| Render, ride: pixel writes / fills / host ns | 1 105 / 234 / 2 761 | 1 319 / 283 / 3 393 | +19 % / +21 % / +23 %: larger numerals and captions (more lit runs) |
+| Render, LEVEL? prompt: pixel writes / host ns | 2 268 / 3 859 | 2 538 / 4 680 | +12 % / +21 % |
+| Render, INFO: pixel writes / host ns | 295 / 1 724 | 520 / 2 942 | 7-row captions; still the cheapest screen but one |
+| `ride_60min`: changed pages per frame median / p95 | 4 / 4 | 6 / 6 | cadence (rows 19-36) and power (rows 43-60) now span three pages each: the design puts them on the level's top and baseline, not on page boundaries |
+| `ride_60min`: bytes per frame actually sent, median / p95 | 62 / 122 | 78 / 156 | +26 % / +28 % |
+| `ride_60min`: bus-active s/hour at 0 / 300 us per transaction (product logic) | 6.38 / 8.36 | 7.52 / 9.50 | +1.1 s/hour; within the 12 s/hour budget |
+| `ride_60min`: per-page model median / p95 bytes; bbox model median / p95 | 88 / 134; 62 / 122 | 123 / 177; 78 / 156 | harness models, same cause |
+| `buttons_5min`: pages p95, per-page median bytes, bbox s/hour at 300 us | 6, 163, 5.72 | 7, 142, 6.22 | a level step: six pages at p95 (rows 19-60) |
+| `state_riding`: pages per shift frame median | 7 | 8 | the body reaches row 61 after the shift (page 7) |
+| Frames per minute, identical frames skipped, wake-ups | 52.53, 29 | 52.53, 29 | none (the model did not change) |
+| Demo image (`build.sh ble_only demo -p`): flash / RAM | - | 295 192 B / 70 975 B | glyph tables +244 B (2 110 -> 2 354, `type_preview.py --check`) plus 23 B of spacing tables; release not rebuilt here |
+
+Bound per one-step change (core test "a change of one step rewrites a small, bounded region"): cadence or power +-1
+at most 111 B (3 pages x 37 columns; measured worst 102), level +-1 at most 282 B (6 pages x 47 columns; measured
+282), the confirmation at most one page of the status part's 71 columns. `test_perf_replay.cpp`'s pinned numbers
+were updated to the after column in the same commit. Kept: the owner's choice of face; the extra bus time is about
+1 s per hour of riding.
