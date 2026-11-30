@@ -593,3 +593,36 @@ no float printf is left.
   `CONFIG_XBIKE_CHARGE_CURRENT_100MA`, Q14).
 - Open questions for the owner: Q14 (charge current); stack canaries in release (+2.2 kB, 7c); LTO if flash
   ever runs short (7a).
+
+## 9. R5: the new look of the screens (2026-11-30)
+
+Same commands as section 2 (`perf_host.sh`, deterministic sessions; `build.sh ble_only release -p`), before = `develop`
+2eb2a86 (after R6), after = the R5 branch. What changed: rounded tabular numerals and a caption face instead of the
+5 x 7 font and the seven-segment digits, a two-band grid whose medium numbers sit inside two controller pages each,
+the boot mark and the "connected" confirmation (`docs/firmware-architecture.md` 5.4).
+
+| Measure | Before | After | Change |
+|---|---|---|---|
+| `ride_60min`: median / p95 bytes per frame actually sent | 67 / 162 | 62 / 122 | -7 % / -25 % |
+| `ride_60min`: bus-active s/hour at 0 / 150 / 300 us per transaction | 6.69 / 7.68 / 8.67 | 6.38 / 7.37 / 8.36 | -4.6 % to -3.6 % (budget was +15 %) |
+| `ride_60min`: frames per minute, identical frames skipped | 52.53, 29 | 52.53, 29 | none (the model's redraw rules did not change) |
+| `ride_60min`: changed pages per frame median / p95 (cadence and power) | 5 / 6 | 4 / 4 | the medium numbers stay inside pages 2-3 and 5-6 |
+| `buttons_5min`: bus-active s/hour 0 / 300 us | 3.81 / 4.72 | 5.34 / 6.24 | +1.5 s/hour of button use: a level step rewrites the large level (5 pages x 47 columns, 122 B median instead of 24) |
+| one button held: bus-active s/hour 0 / 300 us | 7.40 / 9.13 | 8.95 / 10.67 | same cause; only while held |
+| Render, ride: pixel writes / fill() calls / host ns | 2 057 / 195 / 2 065 | 1 105 / 234 / 2 822 | half the pixels; one fill per horizontal run of a glyph row, so more calls and +37 % host time (still a few tens of us on the board, a guess) |
+| Render, worst golden view (`prompt_worst_case`): pixel writes | 6 129 | 3 735 | the core test's bound lowered from 6 500 to 4 000 |
+| Release image (`build.sh ble_only release -p`): flash / RAM | 177 656 B / 51 004 B | 180 748 B / 51 129 B | +3 092 B flash (budget 6 kB): 2 290 B of generated glyph tables less the old 5 x 7 font (528 B) and segment tables, plus the new drawing and model code; +125 B RAM (model and view state) |
+
+Bound per one-step change (core test "a change of one step rewrites a small, bounded region", one rectangle of
+pages x columns as the panel logic sends it): cadence or power +-1 at most 68 B (2 pages x 34 columns; 20 B when only
+the units digit changes), level +-1 at most 235 B (5 pages x 47 columns), at either burn-in offset.
+
+Cost of the motion (bounded, never while idle; the model's `ticks_until_deadline` is `kNoDeadline` once each ends):
+
+| Animation | Frames | Bytes on the bus | Wire time | Core timer wake-ups | When |
+|---|---|---|---|---|---|
+| Boot mark (1.5 s, dimmed) | 4 (whole panel first, then 3 wipe steps of at most 3 pages x 16 columns) + DisplayPower Dim and Off | at most 1 072 + 3 x 60 + 7 = 1 259 | about 28 ms | 4 | once per power-on (not at a low-battery boot) |
+| "Connected" confirmation (2 s) | 3 (check, check and word, marks again), page 0 only, at most 48 columns | at most 3 x 60 = 180 | about 4 ms | 2 | once per Watch subscription while the display is on |
+
+The ride sessions subscribe the Watch before the display is on, so they contain no confirmation; the session numbers
+above are therefore the steady-state cost. Kept.
