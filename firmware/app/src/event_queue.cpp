@@ -15,8 +15,20 @@ std::uint64_t now_ticks()
 
 bool EventQueue::post(const Event &e)
 {
-	if (k_msgq_put(q_, &e, K_NO_WAIT) == 0) {
+	const bool boot = e.type == EventType::Boot;
+	if (boot) {
+		if (!atomic_cas(&boot_busy_, 0, 1)) {
+			atomic_inc(&lost_);
+			return false;
+		}
+		boot_ = e.boot;
+	}
+	const PackedEvent p = pack_event(e);
+	if (k_msgq_put(q_, &p, K_NO_WAIT) == 0) {
 		return true;
+	}
+	if (boot) {
+		atomic_clear(&boot_busy_);
 	}
 	atomic_inc(&lost_);
 	return false;
@@ -30,7 +42,16 @@ bool EventQueue::post_from_isr(const Event &e)
 
 bool EventQueue::take(Event &out, k_timeout_t timeout)
 {
-	return k_msgq_get(q_, &out, timeout) == 0;
+	PackedEvent p;
+	if (k_msgq_get(q_, &p, timeout) != 0) {
+		return false;
+	}
+	out = unpack_event(p);
+	if (out.type == EventType::Boot) {
+		out.boot = boot_;
+		atomic_clear(&boot_busy_);
+	}
+	return true;
 }
 
 XBIKE_EVENT_MSGQ_DEFINE(xbike_event_msgq, CONFIG_XBIKE_EVENT_QUEUE_DEPTH);

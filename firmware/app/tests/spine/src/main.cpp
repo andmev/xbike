@@ -322,3 +322,48 @@ ZTEST(spine, test_tiny_queue_counts_losses_without_blocking)
 	zassert_equal(e.ticks, 101u);
 	zassert_false(g_tiny.take(e, K_NO_WAIT));
 }
+
+// R6: the queue holds 16-byte entries; a Boot's payload waits in one side slot. It comes out whole,
+// a second Boot while the first waits is dropped and counted, and the slot is free again after the
+// take.
+namespace {
+XBIKE_EVENT_MSGQ_DEFINE(g_boot_msgq, 4);
+EventQueue g_boot_q(&g_boot_msgq);
+} // namespace
+
+ZTEST(spine, test_boot_payload_through_the_compact_queue)
+{
+	Boot b{};
+	b.reset_reason = ResetReason::Fault;
+	b.previous_uptime_s = 123456;
+	b.battery_mv = 3777;
+	b.fault_valid = true;
+	b.fault_pc = 0x00012345u;
+	b.crash_count = 3;
+	b.crash_uptimes[2] = 99;
+	zassert_true(g_boot_q.post(Event::of(42, b)));
+	zassert_true(g_boot_q.post(Event::of(43, ReedEdge{true})));
+	zassert_false(g_boot_q.post(Event::of(44, b)), "a second Boot while the slot is taken");
+	zassert_equal(g_boot_q.lost(), 1u);
+
+	Event e;
+	zassert_true(g_boot_q.take(e, K_NO_WAIT));
+	zassert_equal(e.type, EventType::Boot);
+	zassert_equal(e.ticks, 42u);
+	zassert_equal(e.boot.reset_reason, ResetReason::Fault);
+	zassert_equal(e.boot.previous_uptime_s, 123456u);
+	zassert_equal(e.boot.battery_mv, 3777);
+	zassert_true(e.boot.fault_valid);
+	zassert_equal(e.boot.fault_pc, 0x00012345u);
+	zassert_equal(e.boot.crash_count, 3);
+	zassert_equal(e.boot.crash_uptimes[2], 99u);
+	zassert_true(g_boot_q.take(e, K_NO_WAIT));
+	zassert_equal(e.type, EventType::ReedEdge);
+	zassert_true(e.reed.closed);
+	zassert_equal(e.ticks, 43u);
+
+	zassert_true(g_boot_q.post(Event::of(45, b)), "the slot is free after the take");
+	zassert_true(g_boot_q.take(e, K_NO_WAIT));
+	zassert_equal(e.boot.battery_mv, 3777);
+	zassert_false(g_boot_q.take(e, K_NO_WAIT));
+}

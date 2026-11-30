@@ -8,6 +8,10 @@
 // Time: every event carries now_ticks(), 64-bit ticks of 1/32768 s since boot. It is the kernel
 // uptime itself (CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, asserted in event_queue.cpp), so the core's
 // kTicksPerSecond and the kernel's ticks are the same unit.
+//
+// Storage (R6): the k_msgq holds 16-byte PackedEvents (event_pack.h), not 96-byte Events. A Boot,
+// which only tests post (main() hands it to the core directly), waits in one side slot: a second
+// Boot posted before the first was taken is dropped and counted like a full queue.
 #include <zephyr/kernel.h>
 #include <zephyr/sys/atomic.h>
 
@@ -15,6 +19,8 @@
 #include <type_traits>
 
 #include <xbike/app_events.h>
+
+#include "event_pack.h"
 
 namespace xbike::app {
 
@@ -25,7 +31,7 @@ std::uint64_t now_ticks();
 
 // Define the k_msgq that backs an EventQueue: XBIKE_EVENT_MSGQ_DEFINE(my_msgq, 8);
 #define XBIKE_EVENT_MSGQ_DEFINE(name, depth) \
-	K_MSGQ_DEFINE(name, sizeof(::xbike::Event), (depth), alignof(::xbike::Event))
+	K_MSGQ_DEFINE(name, sizeof(::xbike::app::PackedEvent), (depth), alignof(::xbike::app::PackedEvent))
 
 class EventQueue {
  public:
@@ -44,6 +50,8 @@ class EventQueue {
  private:
 	k_msgq *q_;
 	mutable atomic_t lost_ = ATOMIC_INIT(0);
+	atomic_t boot_busy_ = ATOMIC_INIT(0);  // 1 from a Boot's post until its take
+	Boot boot_{};
 };
 
 // The application's queue (depth CONFIG_XBIKE_EVENT_QUEUE_DEPTH).
