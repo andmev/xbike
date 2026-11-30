@@ -147,6 +147,28 @@ frame at 400 kHz is about 1024 bytes × 9 bits plus a few control bytes ≈ 25 m
 and records it here. (4) Settings writes use partial erase (`CONFIG_SOC_FLASH_NRF_PARTIAL_ERASE`, 3 ms slices), so a
 page erase delays an interrupt by at most about 3 ms.
 
+**Time per event (timing budget).** The app thread is cooperative and above the Bluetooth host RX thread and the
+system work queue, so while one `AppCore::handle` runs, nothing below it runs either: a reed edge that arrives keeps
+its interrupt timestamp (cadence values stay right) but its handling, a button press and the Bluetooth host's work
+wait. Rule: **no single handled event may take more than about 5 ms** on the board; work that needs longer is split
+into bounded steps driven by the core's own deadline (`next_deadline()` → `ArmTimer` → `Tick{Deadline}`), with a gap
+between steps in which the app thread blocks, so everything else runs. Typical events take about 0.1 ms. What one
+event can cost, by code reading (board numbers: `h_reed`, `h_tick`, `h_btn` of the bench `perf:` lines,
+`docs/perf-ledger.md`):
+
+| Work in one event | Bound | Estimated cost on the board |
+|---|---|---|
+| Coast fit (5.3), one step | 8 cost evaluations, at most 3 488 counted operations (`CoastDetector::max_ops_per_poll(8)`, tested) | about 2.5 ms (8/416 of the 128 ms measured for the whole fit); to be confirmed with `h_tick` max |
+| Render of a changed view (`DisplayLink::flush`) | at most 4 000 pixel writes (`screen_render` test bound) and a 1 kB clear | tens to a few hundred µs [H] |
+| Button catch-up (`Buttons::advance`) after a late wake | one step per due deadline; a held button repeats every 250 ms and stops after 60 s, so at most about 240 steps | well under 1 ms [H] |
+| UI model walk (`UiModel::advance`) | one step per timed transition (a handful of messages and brightness changes) | negligible |
+| Power, cadence, level trust, battery, journal append, adv policy | constant time (the battery's percent table has 13 entries; a journal record is 8 bytes into a 64-record ring) | negligible |
+| Boot only: journal deserialisation (64 records), crash history (5 entries) | once per reset | negligible |
+
+Before the coast fit ran in steps, the whole fit ran inside one 1 Hz Tick 4 s after the last pulse: 16 levels × 26
+cost evaluations × 256 integration steps, **128 ms measured** in one `h_tick` on the board, after every stop of 4 s or
+more, also mid-ride.
+
 ### 3.4 Device states
 
 The device state is about the radio and power. What the display shows is a separate state machine (3.4.1).
@@ -276,7 +298,7 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
 | `csc_codec` | CSC Measurement (5 bytes, flags `0x02`), Feature `0x0002`, Sensor Location 6 | reference bytes; the receiver formula gives 60 rpm for 60 pulses in 1 s | implemented |
 | `cps_codec` | Cycling Power Measurement (8 bytes, flags `0x0020`), Feature `0x00000008`, Sensor Location 6; power clamped to 0…32767 W | reference bytes; clamping; the same counters as CSC | implemented |
 | `power_model` | `P = I·(a_L + b_L·g(ω))·ω` from `gen/power_table.h` (generated from `data/levels.csv`); cadence clamped to 130 rpm; level outside 1…16 → 0 W; never NaN | ≥ 300 vectors from the Python reference within ±0.5 W; 0 rpm → 0 W | implemented |
-| `coast` | finds a free coast to a stop in the pulse stream (4 s stop timeout) and fits the level: `kEstimate` with a range, `kHeavyOnly` (≥ 12), or `kNone` with a reason | replay of 95 recorded coasts and synthetic ones; refusals for too few intervals, knob turned, pedalling resumed (`docs/coast-accuracy.md`) | implemented |
+| `coast` | finds a free coast to a stop in the pulse stream (4 s stop timeout) and fits the level: `kEstimate` with a range, `kHeavyOnly` (≥ 12), or `kNone` with a reason; the fit runs in bounded steps (5.3) | replay of 95 recorded coasts and synthetic ones; refusals for too few intervals, knob turned, pedalling resumed (`docs/coast-accuracy.md`); stepped fit bit-identical to the fit in one go, bounded work per step | implemented |
 | `level_trust` | trust state NO_LEVEL / ASSUMED / VERIFIED / CONFLICT from level writes, coast results and power samples; shadow mode; plausibility cap (5.3) | every transition; Device-sourced writes are ignored (no loop); plausibility timing and sample gaps | implemented; the buttons are a rider source (`LevelSource::Rider`, FW3.4) |
 | `battery` | mV → % (generic LiPo table), median of 5, thresholds 3.50 / 3.40 / 3.30 V with 50 mV hysteresis, charging, invalid samples | noise, sag, thresholds, charging | implemented |
 | `activity` | IDLE ↔ ACTIVE: 2 accepted pulses within 10 s start, 10 min of silence stops | a single bump does not start; restart after the timeout | implemented |
@@ -426,6 +448,32 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   |estimate − level| ≤ 2; `docs/coast-accuracy.md` recommends a stricter bracket rule. Thresholds, whether to leave
   shadow mode, and any auto-correction (not implemented; an extension point in `level_trust.h`) are decided from a
   month of logged rides (X7). Levels 9–13 can never be checked this way: there the cap is the only safeguard.
+- **The coast check in steps.** The fit (16 levels × 26 evaluations of the model cost, each 256 integration steps
+  plus one per coast interval: about 128 ms on the board) must not run in one event (3.3, time per event). When
+  `poll()` finds the stop, `CoastDetector` copies the coast intervals into a buffer of its own (immutable until the
+  result), forgets the pulse history, and then does at most `AppConfig::coast_evals_per_step` = 8 evaluations per
+  handled Tick (at most 3 488 counted operations, about 2.5 ms, an estimate). While a fit is in progress
+  `next_deadline()` asks for a `Tick{Deadline}` `coast_step_gap_ticks` = 256 ticks (7.8 ms) after each step, in
+  ACTIVE and IDLE; the app thread blocks in between, so queued events, Bluetooth and the display run first. 52 steps:
+  the result comes **about 0.4 s** after the stop is found (51 gaps of 7.8 ms in core time; on the board each gap starts
+  after its step of about 2.5 ms, so about 0.53 s in all, well under 1 s), instead of at once. The result is bit-identical to the fit in one
+  go (`coast_evals_per_step = 0`): `test_coast_steps.cpp` compares the stepped detector with the old one kept as a
+  test-only reference (`test/coast_reference.h`) on the 95 recorded coasts with 10 step sizes and on 160 random pulse
+  streams with pulses between the steps; `fuzz_coast` does the same on arbitrary streams; `test_app_coast_steps.cpp`
+  compares journal and trust of whole rides with the monolithic configuration. What happens meanwhile:
+  - *a reed pulse (pedalling resumed)*: the fit goes on and its result is delivered; the coast it judges was complete
+    when the stop was found. The pulse starts the next history (DECISION: completing, not abandoning, gives the same
+    result as before the steps).
+  - *a rider level decision* (button step, confirmation, a level from Home): the fit is dropped, as a coast in
+    progress is (P11); no result and no `CoastEstimate` record for that stop. DECISION: the only difference from the
+    fit in one Tick, where a press in the 0.4 s after the stop was found came after the result; the coast was judged
+    against a level the rider has just changed, so dropping it is the safe side.
+  - *a second stop* before the fit is done: only if the steps are not driven for longer than a stop timeout (never
+    in the app); it is taken by the first poll after the first result.
+  - *the display going off*: no effect (the fit does not depend on the display). *System OFF* (`LowBattery`): the
+    core handles nothing more, the fit is dropped with the rest of RAM; *the bootloader*: the chip resets. Neither
+    waits for the fit. *The watchdog* (fed by the app thread after every event, at least every 20 s): unaffected; the
+    step Ticks are events too.
 - **What remains unprotected:** a level wrong by one or two (+5…40 %, plan section 9), knob backlash at 10–11, and
   a warm brake (10–14 % weaker, not compensated). The display showing the level in use is the main defence.
 
@@ -699,6 +747,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | P10 | A warm brake (10–14 % weaker) | not compensated; a known error | — |
 | P11 | The level is changed with a button during a coast-down | the coast result is discarded (the knob probably moved): a step, a confirmation or a level written in Home restarts the coast detector | U |
 | P12 | A strong rider at levels 15–16 legitimately above the cap for 30 s | CONFLICT and "CHECK LEVEL"; one press confirms the level and power resumes. The cap is 500 W since FW3.4 (350 W before) and is revisited with X7 data | U, X7 |
+| P13 | Events while the coast fit runs (0.4 s after the stop is found) | a reed pulse: the fit completes on the captured coast; a level decision: the fit is dropped (P11); System OFF or the bootloader: dropped; no event waits more than one step (about 2.5 ms) for it (5.3, "the coast check in steps") | U |
 
 ### 7.5 Battery and power supply
 | # | Case | Expected behavior | Level |

@@ -262,7 +262,7 @@ TEST_CASE("coast steps: the constants match the fit") {
   CHECK(CoastDetector::kLevelsFitted == kNumLevels);
   CHECK(CoastDetector::kEvalsPerAnalysis == 416);
   CHECK(CoastDetector::kMaxOpsPerEval == 384);
-  // The application's step (AppConfig::coast_evals_per_step = 8): at most 3 520 operations, about
+  // The application's step (AppConfig::coast_evals_per_step = 8): at most 3 488 operations, about
   // 8 / 416 of the 128 ms measured for the whole fit on the board: about 2.5 ms (docs/perf-ledger.md).
   CHECK(CoastDetector::max_ops_per_poll(8) == 8 * 384 + 3 * 128 + 32);
   CHECK(CoastDetector::max_ops_per_poll(0) == 416 * 384 + 3 * 128 + 32);
@@ -467,6 +467,18 @@ TEST_CASE("coast steps: reset drops a fit in progress; the steps do not depend o
   REQUIRE(rest.result.has_value());
   CHECK(same(*want, *rest.result));
   CHECK(rest.calls == 52 - 2);
+
+  // reset() in the middle of a history forgets it: no stop is found later, and the next pulse is
+  // the first of a new history.
+  CoastDetector h;
+  feed_record(h, recs[5], 1, 0.0, t0);
+  h.reset();
+  CHECK_FALSE(h.poll(stop + kS, 8).has_value());
+  h.on_pulse(10);
+  h.on_pulse(10 + kS);
+  const auto one = h.poll(10 + kS + CoastConfig{}.stop_timeout_ticks, 8);
+  REQUIRE(one.has_value());
+  CHECK(one->reason == CoastReason::kNoReference);  // a single interval, not a stop timeout's gap
 
   CoastDetector e;
   feed_record(e, recs[5], 1, 0.0, t0);
