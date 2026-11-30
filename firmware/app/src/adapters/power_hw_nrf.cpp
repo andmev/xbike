@@ -55,6 +55,29 @@ int xbike_p014_early_low()
 
 SYS_INIT(xbike_p014_early_low, EARLY, 0);
 
+// Charge current (R6, open question Q14; docs/findings.md): the BQ25101's ISET is 2.7 kOhm to GND
+// plus 2.7 kOhm to P0.13. P0.13 left alone (input, disconnected: today's behaviour and the default)
+// = about 50 mA; P0.13 driven LOW = 1.35 kOhm = about 100 mA. Only CONFIG_XBIKE_CHARGE_CURRENT_100MA
+// drives it; System OFF keeps the GPIO configuration, so the choice also holds while the device is
+// off and charging. Nothing else in the firmware names P0.13.
+#if defined(CONFIG_XBIKE_CHARGE_CURRENT_100MA)
+namespace {
+
+static_assert(NRF_GPIO_PIN_MAP(0, 13) != kP014, "P0.13 is the charger's ISET, not the battery divider");
+
+int xbike_charge_current_100ma()
+{
+	// Literal pin numbers: tools/fw/check_p014.py (C-RAW) proves them different from P0.14.
+	nrf_gpio_pin_clear(NRF_GPIO_PIN_MAP(0, 13));
+	nrf_gpio_cfg_output(NRF_GPIO_PIN_MAP(0, 13));
+	return 0;
+}
+
+} // namespace
+
+SYS_INIT(xbike_charge_current_100ma, EARLY, 1);
+#endif
+
 namespace xbike::app::power_hw {
 
 int flash_deep_power_down()

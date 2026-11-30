@@ -543,7 +543,8 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   threshold). Implemented.
 - Known current traps closed: QSPI flash in deep power-down (otherwise 10–26 µA) [P]; release has no USB stack (USB CDC
   ≈ 140 µA) [P]; LEDs off; no GPIOTE IN channels. Charge state read on P0.17 (`pwm0` disabled because it claims that
-  pin). P0.13 is not driven: charge current about 50 mA; 100 mA is default, open question Q14 (decided in FW5), because
+  pin). P0.13 is not driven: charge current about 50 mA; 100 mA is default, open question Q14 (decided in FW5; R6 added
+  `CONFIG_XBIKE_CHARGE_CURRENT_100MA`, default n = today's 50 mA, y drives P0.13 LOW from the EARLY init), because
   the charger's safety timer ends before a 1500 mAh cell is full at either current (`docs/findings.md`, E8).
 - **Budget (plan section 9; all estimates [H], nothing measured yet):**
 
