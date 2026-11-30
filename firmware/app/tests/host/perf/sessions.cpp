@@ -4,6 +4,9 @@
 #include <cmath>
 #include <map>
 
+#include "display/panel_control.h"
+#include "recording_panel.h"
+
 namespace xbike::perf {
 
 namespace {
@@ -162,6 +165,25 @@ SessionResult run_session(Session s) {
   PageFrame prev{};
   UiView prev_view{};
   bool in_window = false;
+  // The product's panel logic with the product's configuration, brought up as the display thread
+  // does at boot (blank, clear).
+  RecordingPanel panel;
+  app::display::PanelControl control(panel, app::display::ControlConfig{255, 16});
+  control.bring_up();
+  UiBrightness target = UiBrightness::Off;
+  EngineTraffic& et = r.engine;
+  const auto ms = [](std::uint64_t ticks) { return static_cast<std::int64_t>(ticks * 1000 / kSec); };
+  replay.set_power_sink([&](std::uint64_t, UiBrightness level) {
+    target = level;
+    const std::size_t before = panel.calls.size();
+    (void)control.apply_power(level);
+    if (!in_window) return;
+    for (std::size_t i = before; i < panel.calls.size(); ++i) {
+      ++et.power_calls;
+      et.power_bytes += panel.calls[i].op == RecordingPanel::Op::Contrast ? app::display::kContrastBusBytes
+                                                                           : app::display::kBlankBusBytes;
+    }
+  });
   replay.set_frame_sink([&](const FrameRecord& f) {
     if (in_window) {
       FrameStat st;
@@ -172,6 +194,33 @@ SessionResult run_session(Session s) {
     }
     prev = f.pages;
     prev_view = f.view;
+    // The display thread: a frame for a panel that is to be blank is dropped.
+    const std::uint64_t bytes0 = panel.bus_bytes, tx0 = panel.transactions, writes0 = panel.writes_ok;
+    app::display::Shown shown = app::display::Shown::Failed;
+    bool dropped = target == UiBrightness::Off;
+    if (!dropped) {
+      Framebuffer scratch = f.frame;  // the engine's mailbox slot, clobbered by show()
+      shown = control.show(scratch, ms(f.ticks));
+      if (shown != app::display::Shown::Failed && !panel.shows(f.pages)) ++et.mismatches;
+    }
+    if (!in_window) return;
+    ++et.frames;
+    const std::uint64_t bytes = panel.bus_bytes - bytes0;
+    const std::uint64_t tx = panel.transactions - tx0;
+    et.bus_bytes += bytes;
+    et.transactions += tx;
+    et.writes += panel.writes_ok - writes0;
+    et.wire_us += wire_us(BusCost{static_cast<int>(bytes), static_cast<int>(tx)});
+    et.bytes_per_frame.push_back(static_cast<double>(bytes));
+    et.writes_per_frame.push_back(static_cast<double>(panel.writes_ok - writes0));
+    if (dropped) {
+      ++et.dropped_off;
+      return;
+    }
+    switch (shown) {
+      case app::display::Shown::Full: ++et.full; break;
+      case app::display::Shown::Failed: ++et.failed; break;
+    }
   });
   // Events exactly at the window start belong to the window.
   s.script.sort();
@@ -245,6 +294,11 @@ Summary summarize(const SessionResult& r) {
   s.runs = dist(runs);
   s.per_page_bus_bytes = dist(pp);
   s.bbox_bus_bytes = dist(bb);
+  s.engine.bytes = static_cast<double>(r.engine.bus_bytes);
+  s.engine.transactions = static_cast<double>(r.engine.transactions);
+  s.engine.wire_us = r.engine.wire_us;
+  s.engine_bytes_per_frame = dist(r.engine.bytes_per_frame);
+  s.engine_writes_per_frame = dist(r.engine.writes_per_frame);
   for (const auto& [kind, list] : kinds) {
     Summary::Kind k;
     k.n = list.size();

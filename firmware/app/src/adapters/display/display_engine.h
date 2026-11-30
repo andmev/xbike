@@ -9,7 +9,7 @@
 // hold a mutex only while the display thread swaps two pointers. The newest frame wins; a frame
 // replaced before it was written is counted as dropped.
 //
-// Display thread, one pass per wake-up:
+// Display thread, one pass per wake-up (the panel side is panel_control.h, Zephyr-free):
 //   1. take the wanted power state and the pending frame (pointer swap, under the mutex);
 //   2. apply the power state if it differs from the panel's: Off = blanking on; Dim/Full = contrast,
 //      then blanking off (so a wake never flashes at the wrong brightness);
@@ -38,6 +38,7 @@
 #include "display_device.h"
 #include "display_stats.h"
 #include "frame_convert.h"
+#include "panel_control.h"
 
 namespace xbike::app::display {
 
@@ -66,13 +67,11 @@ class DisplayEngine final : public Display {
 	DisplayStats stats() const;
 
  private:
-	enum class Panel : std::uint8_t { Unknown, Off, Dim, Full };
-
 	static void run(void *self, void *, void *);
 	void thread_main();
 	void pass();
 	bool apply_power(UiBrightness target);
-	bool check(int rc, const char *what);
+	void account_errors();
 	k_timeout_t next_wait(std::int64_t now) const;
 	bool nothing_to_do() const;  // caller holds lock_
 
@@ -96,10 +95,10 @@ class DisplayEngine final : public Display {
 	bool idle_ = false;
 
 	// Display thread only.
-	PageFrame pages_{};
-	Panel panel_ = Panel::Unknown;
+	PanelControl panel_;
 	UiBrightness target_ = UiBrightness::Off;
-	std::uint32_t consecutive_errors_ = 0;
+	std::uint32_t errors_seen_ = 0;  // panel_.errors() already counted in errors_
+	bool logged_run_ = false;   // this run of errors was logged (once per run)
 	bool backing_off_ = false;  // since the last success (logs once per run of errors)
 	std::int64_t backoff_until_ = 0;  // k_uptime_get() ms
 	std::int64_t retry_at_ = 0;       // a failed power state is retried from then on

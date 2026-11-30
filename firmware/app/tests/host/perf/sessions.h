@@ -43,6 +43,25 @@ struct FrameStat {
   FrameDiff diff;
 };
 
+// What the product's panel logic (display/panel_control.h, the code the display thread runs) sent
+// for the session's DisplayPower and DisplayFrame commands, against a RecordingPanel: actual device
+// calls, not a model. The display thread's mailbox is not emulated: at most one frame a second
+// comes in these sessions, far slower than a write, so it never replaces a frame.
+struct EngineTraffic {
+  std::uint64_t frames = 0;       // DisplayFrame commands in the window
+  std::uint64_t full = 0;         // ... written as a whole panel
+  std::uint64_t partial = 0;      // ... written as regions
+  std::uint64_t skipped = 0;      // ... identical to the panel: nothing sent
+  std::uint64_t failed = 0;
+  std::uint64_t dropped_off = 0;  // ... arrived for a panel that is to be blank
+  std::uint64_t writes = 0, bus_bytes = 0, transactions = 0;  // frame writes
+  double wire_us = 0;                                          // their wire time
+  std::uint64_t power_calls = 0, power_bytes = 0;             // blank, unblank, contrast
+  std::uint64_t mismatches = 0;  // the modelled panel RAM differed from the frame (must be 0)
+  std::vector<double> bytes_per_frame;  // per DisplayFrame (0 when skipped or dropped)
+  std::vector<double> writes_per_frame;
+};
+
 struct SessionResult {
   std::string name;
   std::string what;
@@ -50,6 +69,7 @@ struct SessionResult {
   Counters counters;            // inside the window
   std::vector<FrameStat> frames;  // DisplayFrame commands inside the window
   std::uint64_t power_commands = 0;
+  EngineTraffic engine;
 };
 
 SessionResult run_session(Session s);
@@ -85,6 +105,8 @@ struct Summary {
   std::uint64_t power_commands = 0;
   Dist pages, changed_bytes, span_bytes, bbox_bytes, runs, per_page_bus_bytes, bbox_bus_bytes;
   BusTotals full, per_page, bbox;
+  BusTotals engine;  // what the product's panel logic actually sent (frame writes)
+  Dist engine_bytes_per_frame, engine_writes_per_frame;
   double events_per_s = 0, commands_per_s = 0, frames_per_min = 0;
   // Core timer ticks per minute: the expiries of the core's ArmTick and ArmTimer timers.
   double core_ticks_periodic_per_min = 0, core_ticks_deadline_per_min = 0, arm_timer_per_min = 0;

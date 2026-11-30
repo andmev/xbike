@@ -42,7 +42,7 @@ set_property(SOURCE src/adapters/ble_cycling_zephyr.cpp src/main.cpp APPEND PROP
 target_sources(app PRIVATE src/adapters/led_gpio.cpp)
 # display (FW3.6): the SSD1306 adapter (display_null.cpp stays for builds without a panel).
 target_sources(app PRIVATE src/adapters/display_ssd1306.cpp src/adapters/display/display_engine.cpp
-  src/adapters/display/zephyr_panel.cpp)
+  src/adapters/display/zephyr_panel.cpp src/adapters/display/panel_control.cpp)
 # buttons (FW3.5): the GPIO adapter.
 target_sources(app PRIVATE src/adapters/buttons_gpio.cpp)
 # The UF2 bootloader restart: EnterBootloader (both buttons 10 s, every build) and the USB touch.

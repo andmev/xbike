@@ -66,13 +66,16 @@ class NoWatchdog final : public Watchdog {
 	void feed() override {}
 };
 
-// A panel that takes the bus time of a full frame (1036 bytes at 400 kHz: about 23 ms).
+// A panel that takes the wire time of each write at 400 kHz (9 bit times per byte): a full frame,
+// 1036 bytes, about 23 ms.
 class SlowPanel final : public display::DisplayDevice {
  public:
 	int start() override { return 0; }
-	int write(const display::PageFrame &) override
+	int write(const display::Region &r, const std::uint8_t *) override
 	{
-		k_sleep(K_MSEC(23));
+		const std::uint32_t bytes = display::write_bus_bytes(r.bytes());
+		k_sleep(K_USEC(bytes * 9u * 1000u / 400u));
+		bus_bytes += bytes;
 		++writes;
 		return 0;
 	}
@@ -80,6 +83,7 @@ class SlowPanel final : public display::DisplayDevice {
 	int blanking_off() override { return 0; }
 	int set_contrast(std::uint8_t) override { return 0; }
 	volatile std::uint32_t writes = 0;
+	volatile std::uint32_t bus_bytes = 0;
 };
 
 NoBle g_ble;

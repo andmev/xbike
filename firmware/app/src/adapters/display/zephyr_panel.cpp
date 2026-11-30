@@ -26,18 +26,23 @@ int ZephyrPanel::start()
 	return display_set_pixel_format(panel_, PIXEL_FORMAT_MONO01);
 }
 
-// One display_write = two I2C transactions on the SSD1306: the addressing commands (9 bytes with
-// the control byte) and the 1024 data bytes plus the control byte (1025 bytes, which is why i2c1
-// needs zephyr,concat-buf-size >= 1025).
-int ZephyrPanel::write(const PageFrame &frame)
+// One display_write = two I2C transactions on the SSD1306 (ssd1306_write_default): the addressing
+// commands (0x20 0x00 0x21 c0 c1 0x22 p0 p1, 9 bytes with the control byte) and the data plus the
+// control byte, which the TWIM driver joins in its concatenation buffer (i2c1's
+// zephyr,concat-buf-size must hold 1 + the largest write). The driver takes any column window and
+// rows in whole pages, but checks neither against the panel size: Region::valid() does.
+int ZephyrPanel::write(const Region &r, const std::uint8_t *data)
 {
+	if (!r.valid() || data == nullptr) {
+		return -EINVAL;
+	}
 	wake_bus();
 	display_buffer_descriptor desc{};
-	desc.buf_size = sizeof(frame.bytes);
-	desc.width = kDisplayWidth;
-	desc.height = kDisplayHeight;
-	desc.pitch = kDisplayWidth;
-	return display_write(panel_, 0, 0, &desc, frame.bytes);
+	desc.buf_size = static_cast<std::uint32_t>(r.bytes());
+	desc.width = r.cols;
+	desc.height = static_cast<std::uint16_t>(r.pages * 8);
+	desc.pitch = r.cols;
+	return display_write(panel_, r.col0, static_cast<std::uint16_t>(r.page0 * 8), &desc, data);
 }
 
 // SSD1306 driver: blanking_on sends 0xAE (display off = sleep; the charge pump runs only while the

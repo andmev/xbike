@@ -11,7 +11,8 @@ namespace xbike::app::display {
 
 DisplayEngine::DisplayEngine(DisplayDevice &device, k_thread_stack_t *stack, std::size_t stack_size,
 			     const EngineConfig &config)
-	: device_(device), stack_(stack), stack_size_(stack_size), config_(config)
+    : device_(device), stack_(stack), stack_size_(stack_size), config_(config),
+      panel_(device, ControlConfig{config.contrast_full, config.contrast_dim})
 {
 	k_mutex_init(&lock_);
 	k_condvar_init(&idle_cv_);
@@ -103,12 +104,16 @@ void DisplayEngine::thread_main()
 		k_mutex_unlock(&lock_);
 		return;
 	}
-	// The driver's init ends with the display on, showing whatever the RAM held at power-up: blank
-	// it first, then clear the RAM, so the first wake never shows garbage (D22).
-	(void)apply_power(UiBrightness::Off);
-	pages_ = PageFrame{};
+	// D22: asleep and cleared before the first request (panel_control.h).
 	const perf::Stamp clear_start = perf::begin();
-	perf::display_write(clear_start, check(device_.write(pages_), "clear"), perf::kFullFrameBusBytes);
+	panel_.bring_up();
+	perf::display_write(clear_start, panel_.consecutive_errors() == 0, panel_.traffic().bus_bytes);
+	if (panel_.power() == PanelControl::Power::Off) {
+		perf::panel_power(false);
+	} else {
+		retry_at_ = k_uptime_get() + config_.backoff_ms;  // the blank failed: retry it later
+	}
+	account_errors();
 	LOG_INF("display: panel found");
 
 	for (;;) {
@@ -143,7 +148,7 @@ void DisplayEngine::thread_main()
 
 bool DisplayEngine::nothing_to_do() const
 {
-	return !frame_pending_ && want_ == target_ && panel_ != Panel::Unknown;
+	return !frame_pending_ && want_ == target_ && panel_.power() != PanelControl::Power::Unknown;
 }
 
 k_timeout_t DisplayEngine::next_wait(std::int64_t now) const
@@ -151,7 +156,7 @@ k_timeout_t DisplayEngine::next_wait(std::int64_t now) const
 	if (now < backoff_until_) {
 		return K_MSEC(backoff_until_ - now);
 	}
-	if (panel_ == Panel::Unknown) {  // a power state failed to apply: retry it later
+	if (panel_.power() == PanelControl::Power::Unknown) {  // a power state failed: retry it later
 		return now < retry_at_ ? K_MSEC(retry_at_ - now) : K_NO_WAIT;
 	}
 	return K_FOREVER;
@@ -177,10 +182,11 @@ void DisplayEngine::pass()
 		if (target_ == UiBrightness::Off) {
 			atomic_inc(&dropped_);  // never written to a panel that is to be blank
 		} else {
-			to_pages(*work_, pages_);
+			// work_ is the display thread's until the next swap: show() may use it as scratch.
 			const perf::Stamp write_start = perf::begin();
-			const bool written = check(device_.write(pages_), "write");
-			perf::display_write(write_start, written, perf::kFullFrameBusBytes);
+			const Shown shown = panel_.show(*work_, k_uptime_get());
+			const bool written = shown != Shown::Failed;
+			perf::display_write(write_start, written, panel_.traffic().bus_bytes);
 			if (written) {
 				atomic_inc(&written_);
 			} else {
@@ -188,66 +194,53 @@ void DisplayEngine::pass()
 			}
 		}
 	}
+	account_errors();
 
 	// Only a pass that failed again starts a pause: a pass with nothing to do (the mailbox
 	// emptied during the pause) leaves the counter as it is and the thread goes idle.
 	const bool failed_now = atomic_get(&errors_) != errors_before;
-	if (failed_now && consecutive_errors_ >= config_.errors_before_backoff) {
+	const std::uint32_t in_a_row = panel_.consecutive_errors();
+	if (failed_now && in_a_row >= config_.errors_before_backoff) {
 		atomic_inc(&backoffs_);
 		if (!backing_off_) {  // once per run of errors, not every pause
 			backing_off_ = true;
 			LOG_WRN("display: %u errors in a row, pausing %u ms each time until a call succeeds",
-				consecutive_errors_, config_.backoff_ms);
+				in_a_row, config_.backoff_ms);
 		}
 		device_.recover();
 		backoff_until_ = k_uptime_get() + config_.backoff_ms;
 	}
 }
 
-// Brings the panel to `target`. Returns false (and leaves the panel Unknown) if a call failed; the
-// caller's loop retries it.
+// Brings the panel to `target` (panel_control.h). A state that failed is retried after backoff_ms.
 bool DisplayEngine::apply_power(UiBrightness target)
 {
-	const Panel want = target == UiBrightness::Off   ? Panel::Off
-			   : target == UiBrightness::Dim ? Panel::Dim
-							 : Panel::Full;
-	if (panel_ == want) {
-		return true;
-	}
-	bool ok;
-	if (want == Panel::Off) {
-		ok = check(device_.blanking_on(), "blank");
-	} else {
-		const std::uint8_t contrast =
-			want == Panel::Full ? config_.contrast_full : config_.contrast_dim;
-		ok = check(device_.set_contrast(contrast), "contrast");
-		if (ok && (panel_ == Panel::Off || panel_ == Panel::Unknown)) {
-			ok = check(device_.blanking_off(), "unblank");
-		}
-	}
-	panel_ = ok ? want : Panel::Unknown;
-	if (ok) {
-		perf::panel_power(want != Panel::Off);
-	}
+	const PanelControl::Power before = panel_.power();
+	const bool ok = panel_.apply_power(target);
 	if (!ok) {
 		retry_at_ = k_uptime_get() + config_.backoff_ms;
+	} else if (panel_.power() != before) {
+		perf::panel_power(panel_.power() != PanelControl::Power::Off);
 	}
 	return ok;
 }
 
-bool DisplayEngine::check(int rc, const char *what)
+// Mirrors the panel's error count into the counter stats() reads; logs once per run of errors.
+void DisplayEngine::account_errors()
 {
-	if (rc == 0) {
-		consecutive_errors_ = 0;
+	const std::uint32_t errors = panel_.errors();
+	if (errors != errors_seen_) {
+		atomic_add(&errors_, static_cast<atomic_val_t>(errors - errors_seen_));
+		errors_seen_ = errors;
+		if (!logged_run_) {
+			logged_run_ = true;
+			LOG_WRN("display: %s failed (%d)", panel_.last_failure(), panel_.last_rc());
+		}
+	}
+	if (panel_.consecutive_errors() == 0) {
+		logged_run_ = false;
 		backing_off_ = false;
-		return true;
 	}
-	atomic_inc(&errors_);
-	if (consecutive_errors_ == 0) {
-		LOG_WRN("display: %s failed (%d)", what, rc);  // once per run of errors
-	}
-	++consecutive_errors_;
-	return false;
 }
 
 } // namespace xbike::app::display

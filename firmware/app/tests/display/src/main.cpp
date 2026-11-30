@@ -39,6 +39,7 @@ struct Call {
 	std::uint8_t arg;  // contrast value
 	std::int64_t ms;   // k_uptime_get() when the call began
 	int rc;
+	Region region;     // Write only
 };
 
 constexpr int kMaxCalls = 256;
@@ -48,11 +49,21 @@ constexpr int kKeptFrames = 4;
 class FakeDevice final : public DisplayDevice {
  public:
 	int start() override { return record(Op::Start, 0, start_rc); }
-	int write(const PageFrame &frame) override
+	// The panel RAM is modelled: a successful write lands in ram; a failed one leaves its region
+	// with garbage (a transfer cut anywhere: the panel may show anything there).
+	int write(const Region &r, const std::uint8_t *data) override
 	{
+		region_ = r;
 		const int rc = record(Op::Write, 0, next_rc());
+		for (int p = 0; p < r.pages; ++p) {
+			for (int c = 0; c < r.cols; ++c) {
+				const std::size_t at =
+					static_cast<std::size_t>((r.page0 + p) * kDisplayWidth + r.col0 + c);
+				ram.bytes[at] = rc == 0 ? data[p * r.cols + c] : 0xA5;
+			}
+		}
 		if (rc == 0) {
-			frames[written % kKeptFrames] = frame;
+			frames[written % kKeptFrames] = ram;
 			++written;
 		}
 		return rc;
@@ -80,10 +91,12 @@ class FakeDevice final : public DisplayDevice {
 	atomic_t recovers = ATOMIC_INIT(0);
 	atomic_t idles = ATOMIC_INIT(0);
 	bool suspended = false;  // idle() since the last call
-	PageFrame frames[kKeptFrames] = {};
+	PageFrame frames[kKeptFrames] = {};  // the panel RAM after each successful write
 	int written = 0;
+	PageFrame ram = {};
 
  private:
+	Region region_{};
 	int next_rc()
 	{
 		if (fail_next > 0) {
@@ -97,7 +110,7 @@ class FakeDevice final : public DisplayDevice {
 		suspended = false;  // every call wakes the bus
 		const int i = count();
 		if (i < kMaxCalls) {
-			calls[i] = Call{op, arg, k_uptime_get(), rc};
+			calls[i] = Call{op, arg, k_uptime_get(), rc, op == Op::Write ? region_ : Region{}};
 		}
 		atomic_inc(&ncalls);
 		if (cpu_us != 0) {

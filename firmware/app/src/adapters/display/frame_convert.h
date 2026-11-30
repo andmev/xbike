@@ -26,21 +26,30 @@ struct PageFrame {
 	std::uint8_t bytes[kFramebufferBytes];
 };
 
+// One page (8 rows) of `in` in page layout: out[x] holds the pixels (x, 8 * page .. 8 * page + 7).
+inline void to_page(const Framebuffer &in, int page, std::uint8_t (&out)[kDisplayWidth])
+{
+	for (int x = 0; x < kDisplayWidth; ++x) {
+		const std::size_t col_byte = static_cast<std::size_t>(x / 8);
+		const unsigned mask = 0x80u >> (x % 8);
+		unsigned v = 0;
+		for (int bit = 0; bit < 8; ++bit) {
+			const std::size_t row = static_cast<std::size_t>(page * 8 + bit);
+			if ((in[row * kRowBytes + col_byte] & mask) != 0u) {
+				v |= 1u << bit;
+			}
+		}
+		out[x] = static_cast<std::uint8_t>(v);
+	}
+}
+
 inline void to_pages(const Framebuffer &in, PageFrame &out)
 {
 	for (int page = 0; page < kPages; ++page) {
+		std::uint8_t row[kDisplayWidth];
+		to_page(in, page, row);
 		for (int x = 0; x < kDisplayWidth; ++x) {
-			const std::size_t col_byte = static_cast<std::size_t>(x / 8);
-			const unsigned mask = 0x80u >> (x % 8);
-			unsigned v = 0;
-			for (int bit = 0; bit < 8; ++bit) {
-				const std::size_t row = static_cast<std::size_t>(page * 8 + bit);
-				if ((in[row * kRowBytes + col_byte] & mask) != 0u) {
-					v |= 1u << bit;
-				}
-			}
-			out.bytes[static_cast<std::size_t>(page * kDisplayWidth + x)] =
-				static_cast<std::uint8_t>(v);
+			out.bytes[static_cast<std::size_t>(page * kDisplayWidth + x)] = row[x];
 		}
 	}
 }

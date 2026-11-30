@@ -277,7 +277,10 @@ int main(int argc, char** argv) {
   tab << "\nSESSIONS (deterministic: identical on every run)\n";
   tab << "  session                   min    ev/s   cmd/s  coreTickP/min coreTickD/min armT/min frames/min ident  "
          "pages med/p95/max  bus bytes/frame full|page med,p95|rect med,p95\n";
-  std::ostringstream bus_tab, wake_tab;
+  std::ostringstream bus_tab, wake_tab, engine_tab;
+  engine_tab << "\nACTUAL DISPLAY TRAFFIC: the product's panel logic (display/panel_control.h) against a recording panel\n"
+             << "  session                  frames  full  part  skip  off  fail | bytes/frame med  p95 | writes/frame med p95"
+                " | bus-active s/hour 0 / 150 / 300 us | power calls  mismatches\n";
   bus_tab << "\nBUS-ACTIVE SECONDS PER HOUR by driver time per transaction (full | per-page | rectangle)\n"
           << "  session                    0 us                    150 us                  300 us\n";
   wake_tab << "\nCPU WAKE-UPS PER MINUTE (modelled; Bluetooth radio events not included, see the ledger)\n"
@@ -327,6 +330,18 @@ int main(int argc, char** argv) {
          << num(t->seconds_per_hour(m.minutes, 300)) << "}}";
       f2 = false;
     }
+    {
+      const EngineTraffic& e = r.engine;
+      js << "},\"engine\":{\"frames\":" << e.frames << ",\"full\":" << e.full << ",\"partial\":" << e.partial
+         << ",\"skipped\":" << e.skipped << ",\"dropped_off\":" << e.dropped_off << ",\"failed\":" << e.failed
+         << ",\"writes\":" << e.writes << ",\"bus_bytes\":" << e.bus_bytes << ",\"transactions\":" << e.transactions
+         << ",\"power_calls\":" << e.power_calls << ",\"power_bytes\":" << e.power_bytes
+         << ",\"mismatches\":" << e.mismatches << ",\"bytes_per_frame\":" << dist_json(m.engine_bytes_per_frame)
+         << ",\"writes_per_frame\":" << dist_json(m.engine_writes_per_frame)
+         << ",\"active_s_per_hour\":{\"0\":" << num(m.engine.seconds_per_hour(m.minutes, 0))
+         << ",\"150\":" << num(m.engine.seconds_per_hour(m.minutes, 150))
+         << ",\"300\":" << num(m.engine.seconds_per_hour(m.minutes, 300)) << "}";
+    }
     js << "},\"by_transition\":{";
     f2 = true;
     for (const auto& [kind, k] : m.by_kind) {
@@ -358,6 +373,19 @@ int main(int argc, char** argv) {
                   m.full.seconds_per_hour(m.minutes, 300), m.per_page.seconds_per_hour(m.minutes, 300),
                   m.bbox.seconds_per_hour(m.minutes, 300));
     bus_tab << line;
+    {
+      const EngineTraffic& e = r.engine;
+      std::snprintf(line, sizeof(line),
+                    "  %-24s %6llu %5llu %5llu %5llu %4llu %5llu |     %6.0f %6.0f |      %4.0f %4.0f | %7.2f %7.2f %7.2f | %6llu %6llu\n",
+                    m.name.c_str(), static_cast<unsigned long long>(e.frames), static_cast<unsigned long long>(e.full),
+                    static_cast<unsigned long long>(e.partial), static_cast<unsigned long long>(e.skipped),
+                    static_cast<unsigned long long>(e.dropped_off), static_cast<unsigned long long>(e.failed),
+                    m.engine_bytes_per_frame.median, m.engine_bytes_per_frame.p95, m.engine_writes_per_frame.median,
+                    m.engine_writes_per_frame.p95, m.engine.seconds_per_hour(m.minutes, 0),
+                    m.engine.seconds_per_hour(m.minutes, 150), m.engine.seconds_per_hour(m.minutes, 300),
+                    static_cast<unsigned long long>(e.power_calls), static_cast<unsigned long long>(e.mismatches));
+      engine_tab << line;
+    }
     std::snprintf(line, sizeof(line), "  %-24s %10.2f %9.2f %9.2f %11.2f %8.3f %10.2f %8.2f\n", m.name.c_str(),
                   m.wake_core_timers, m.wake_wdt_feed, m.wake_reed_irq, m.wake_button_irq, m.wake_battery, m.wake_i2c,
                   m.wake_total);
@@ -366,7 +394,7 @@ int main(int argc, char** argv) {
   js << "},\"ble_model_events_per_min\":{\"connected_min\":" << num(kBleConnEventsPerMinMin)
      << ",\"connected_max\":" << num(kBleConnEventsPerMinMax) << ",\"slow_advertising\":" << num(kBleSlowAdvEventsPerMin)
      << "}}";
-  tab << bus_tab.str() << wake_tab.str();
+  tab << bus_tab.str() << engine_tab.str() << wake_tab.str();
   {
     char line[200];
     std::snprintf(line, sizeof(line),
