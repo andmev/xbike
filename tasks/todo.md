@@ -339,7 +339,7 @@ DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
 **Acceptance:**
 - [ ] Recorded: the Watch shows power; it changes when the level is changed with the buttons; what it shows when
       power stops (no level) while cadence continues; whether it keeps the connection outside a workout.
-- [ ] The "power unknown" policy is chosen and written into the architecture (5.2).
+- [x] The "power unknown" policy is chosen and written into the architecture (5.2). (2026-11-30: `Suppress`, the owner's choice)
 **Dependencies:** FW3.8 · **Size:** S
 
 #### FW3.10 🧑🤖 Pulse board: what each pin does

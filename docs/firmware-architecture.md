@@ -403,8 +403,9 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
   sends CPS since FW3.4; power on the Watch has not been seen yet.
 - **"Power unknown"** (NO_LEVEL, CONFLICT, safe mode): the specification has no "no data" value [P]. The default
   (`CpsPolicy::Suppress`) is to send **no** Cycling Power Measurement and let cadence go through CSC; the
-  alternatives `ZeroWatts` and `CadenceOnly` are implemented for X3 to choose from. The choice is recorded here
-  after X3.
+  alternatives `ZeroWatts` and `CadenceOnly` are implemented for X3 to choose from. **Chosen 2026-11-30 by the
+  owner after X3: `Suppress`.** Reason: a 0 W value would be shown and stored in Health as real power and pull the
+  workout's average power down; X3 showed the Watch displays every 0 W it receives as 0.
 
 ### 5.3 Level and trust in the watts
 
