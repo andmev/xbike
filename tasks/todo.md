@@ -414,7 +414,7 @@ Nothing about the grips leaves the device: no Bluetooth field, no journal entry.
 **Acceptance:**
 - [x] Simulator test: an emulated pulse train on D6 during a ride shows the animation once; a second hold within
       10 minutes shows nothing; D7 is HIGH only while ACTIVE.
-- [ ] Golden images of each animation frame; the owner agrees with the look.
+- [x] Golden images of each animation frame; the owner agrees with the look (2026-11-30, demo build on the bench).
 - [x] A test proves the GATT table and the CSC/CPS frames are identical with and without grip activity.
 **Status:** built 2026-11-30: 4 frames (rise, up, joy A/B), 8 steps of 250 ms, ride screen back at 2.0 s; 9 frames per celebration (`docs/perf-ledger.md` 9); `CONFIG_XBIKE_GRIP` on D6/D7, the probe moved to `build.sh <config> probe`. Waiting for the owner's look on the device (FW3.17).
 **Dependencies:** FW3.13, FW3.6 · **Size:** M
@@ -433,7 +433,8 @@ fills solid white at 10 x 15 with a 3 px pen.
 **Acceptance:**
 - [x] The medium and the large 4 show a clear gap between the stems above the crossbar; a generator test fails if
       any medium or large numeral has a solid lit block larger than its pen (4 x 4 for medium, 7 x 7 for large).
-- [ ] Goldens and `docs/screens.png` regenerated; the owner sees the new 4 on the device.
+- [x] Goldens and `docs/screens.png` regenerated; the owner sees the new 4 on the device. (2026-11-30: superseded by
+      typeface A, `docs/typography.md`, which the owner chose and approved on the device: "everything is clearly visible".)
 **Dependencies:** none · **Size:** XS
 
 **Work order for FW3.13, FW3.14, FW3.18 (2026-11-30).** Packages: (A) FW3.18 font fix; (B) FW3.13 `grip_touch` core;
