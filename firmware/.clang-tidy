@@ -1,0 +1,61 @@
+# Static analysis for the hardware-free core and the Zephyr-free app helpers (firmware/scripts/lint.sh).
+# Zero-findings policy: every check here is an error in lint.sh. A false positive is suppressed at the
+# line with NOLINTNEXTLINE(check) and a comment giving the reason, never by disabling the check here.
+# Excluded on purpose (noise for this code base, not risk):
+#   bugprone-easily-swappable-parameters  plain value APIs (ticks, ticks) everywhere
+#   cert-err58-cpp                        constexpr tables; no exceptions on the target
+#   cppcoreguidelines-avoid-magic-numbers protocol and display constants are named where it helps
+#   cppcoreguidelines-pro-bounds-*        fixed-size buffers indexed with checked arithmetic
+#   cppcoreguidelines-pro-type-reinterpret-cast, -union-access, -vararg: not used / embedded idioms
+#   cppcoreguidelines-avoid-c-arrays, -non-private-member-variables-in-classes: plain structs by design
+#   cppcoreguidelines-avoid-const-or-ref-data-members, -special-member-functions: value types
+#   readability-* except the subset below: the existing style (Google-like, clang-format) wins
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  cert-dcl21-cpp,
+  cert-dcl58-cpp,
+  cert-err34-c,
+  cert-err52-cpp,
+  cert-err60-cpp,
+  cert-flp30-c,
+  cert-msc50-cpp,
+  cert-msc51-cpp,
+  cert-oop54-cpp,
+  cert-oop57-cpp,
+  cert-oop58-cpp,
+  cert-str34-c,
+  clang-analyzer-*,
+  performance-*,
+  cppcoreguidelines-init-variables,
+  cppcoreguidelines-narrowing-conversions,
+  cppcoreguidelines-pro-type-member-init,
+  cppcoreguidelines-slicing,
+  cppcoreguidelines-virtual-class-destructor,
+  cppcoreguidelines-missing-std-forward,
+  cppcoreguidelines-prefer-member-initializer,
+  readability-misleading-indentation,
+  readability-redundant-declaration,
+  readability-redundant-control-flow,
+  readability-duplicate-include,
+  readability-misplaced-array-index,
+  readability-non-const-parameter,
+  readability-static-definition-in-anonymous-namespace,
+  readability-container-size-empty,
+  readability-delete-null-pointer,
+  readability-implicit-bool-conversion,
+  readability-inconsistent-declaration-parameter-name,
+  readability-simplify-boolean-expr,
+  readability-uniqueptr-delete-release,
+WarningsAsErrors: '*'
+HeaderFilterRegex: '.*/firmware/(core/(src|include)|app/src/adapters)/.*'
+CheckOptions:
+  - key: readability-implicit-bool-conversion.AllowPointerConditions
+    value: true
+  - key: readability-implicit-bool-conversion.AllowIntegerConditions
+    value: false
+  - key: bugprone-narrowing-conversions.WarnOnIntegerToFloatingPointNarrowingConversion
+    value: false
+  - key: cppcoreguidelines-narrowing-conversions.WarnOnIntegerToFloatingPointNarrowingConversion
+    value: false

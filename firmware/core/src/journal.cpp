@@ -42,7 +42,7 @@ void pack_crash_fingerprint(const CrashFingerprint& f, JournalArgs out[kCrashFin
 }
 
 CrashFingerprint unpack_crash_fingerprint(const JournalArgs in[kCrashFingerprintRecords]) {
-  CrashFingerprint f;
+  CrashFingerprint f{};
   f.pc = (static_cast<std::uint32_t>(in[2].arg16 & 0xFF) << 24) | (static_cast<std::uint32_t>(in[0].arg8) << 16) |
          in[0].arg16;
   f.lr = (static_cast<std::uint32_t>(in[2].arg16 >> 8) << 24) | (static_cast<std::uint32_t>(in[1].arg8) << 16) |

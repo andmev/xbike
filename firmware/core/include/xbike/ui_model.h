@@ -94,7 +94,7 @@ class UiModel {
   UiResult on_button(const ButtonEvent& event);  // time is event.at
   UiResult on_activity(ActivityEvent event, std::uint64_t ticks);
   UiResult on_pulse(std::uint64_t ticks);  // an accepted reed pulse
-  UiResult set_status(const UiStatus& status, std::uint64_t ticks);
+  UiResult set_status(const UiStatus& raw, std::uint64_t ticks);
   UiResult poll(std::uint64_t now_ticks);
 
   // Ticks from `now_ticks` until poll() could change the view (0 if already due), or kNoDeadline.
@@ -104,6 +104,7 @@ class UiModel {
 
  private:
   // Messages in priority order, highest first.
+  // NOLINTNEXTLINE(performance-enum-size): an array index; a private constant, not stored.
   enum Message : std::size_t { kInfo, kLowBattery, kCheckLevel, kLevelPrompt, kMessageCount };
 
   struct Slot {

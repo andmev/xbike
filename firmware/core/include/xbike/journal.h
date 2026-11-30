@@ -44,6 +44,7 @@ constexpr std::uint8_t kJournalLastKnownType = 19;
 
 // LevelSet arg16: where the level came from. Values are fixed forever (0 and 1 are the values the
 // records of LevelSource had before the buttons).
+// NOLINTNEXTLINE(performance-enum-size): the value is a journal arg16 (wire format), sized to match it.
 enum class LevelSetOrigin : std::uint16_t {
   Home = 0,     // written in Apple Home (optional track)
   Button = 2,   // stepped with the buttons; one record when the level settles (10 s after the last step)

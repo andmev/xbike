@@ -17,7 +17,7 @@ namespace {
 void blit(Canvas& c, int x, int y, const font::Bitmap& b, int scale, bool lit) {
   for (int row = 0; row < b.height; ++row) {
     for (int col = 0; col < b.width; ++col) {
-      if ((b.rows[static_cast<std::size_t>(row)] >> (b.width - 1 - col)) & 1u) {
+      if (((b.rows[static_cast<std::size_t>(row)] >> (b.width - 1 - col)) & 1u) != 0u) {
         c.fill({x + col * scale, y + row * scale, scale, scale}, lit);
       }
     }
@@ -97,7 +97,7 @@ void draw_segments(Canvas& c, int x, int y, const SegmentFont& f, std::uint8_t s
       {x, y + mid, f.width, f.stroke},                   // g
   };
   for (int i = 0; i < 7; ++i) {
-    if ((segments >> i) & 1u) c.fill(bars[i], lit);
+    if (((segments >> i) & 1u) != 0u) c.fill(bars[i], lit);
   }
 }
 
