@@ -1193,3 +1193,36 @@ TEST_CASE("ui: zero or huge animation periods cannot hang or overflow") {
   z.set_status(s, kT0 + 1);
   CHECK(z.view().connected_step == 0);  // zero length: never shown
 }
+
+TEST_CASE("ui: the confirmation's timing in absolute terms: second frame at 120 ms, gone at 2.0 s") {
+  // Pinned in seconds, not through UiConfig, so a change of the defaults is a visible change of the look.
+  Rig r;
+  r.pulse(kT0 + 10);
+  const std::uint64_t t = kT0 + sec(1);
+  r.set(subscribed(r.status), t);
+  r.run_until(t + ms(119));
+  CHECK(r.m.view().connected_step == 1);  // the check alone
+  r.run_until(t + ms(120));
+  CHECK(r.m.view().connected_step == 2);  // the check and "CONNECTED"
+  r.run_until(t + ms(1900));
+  CHECK(r.m.view().connected_step == 2);
+  r.run_until(t + sec(2) - 1);
+  CHECK(r.m.view().connected_step == 2);
+  r.run_until(t + sec(2));
+  CHECK(r.m.view().connected_step == 0);  // the status marks again, at 2.0 s exactly
+}
+
+TEST_CASE("ui: the boot mark's timing in absolute terms: steps 80 ms apart, dark at 1.5 s") {
+  Rig r;
+  r.take(r.m.on_boot(kT0));
+  r.now = kT0;
+  r.run_until(kT0 + ms(80) - 1);
+  CHECK(r.m.view().boot_step == 0);
+  r.run_until(kT0 + ms(80));
+  CHECK(r.m.view().boot_step == 1);
+  r.run_until(kT0 + sec(1) + ms(500) - 1);
+  CHECK(r.screen() == UiScreen::Boot);
+  CHECK(r.m.view().boot_step == kBootSteps - 1);
+  r.run_until(kT0 + sec(1) + ms(500));
+  CHECK(r.screen() == UiScreen::Off);
+}
