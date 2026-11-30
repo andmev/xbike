@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
 """Turn the screen golden images (PBM) into PNGs a person can review.
-
 Writes <out>/<name>.png, 4x enlarged, for every firmware/core/test/data/screens/*.pbm, and one labelled contact
 sheet of all screens at 4x, docs/screens.png, grouped by family (ride, prompts, messages, motion). A screen whose
 name contains "dim" is drawn with dimmer pixels, as the panel shows it at its low contrast (the image itself is
 the same). Standard library only (a small zlib PNG encoder). Run in the container:
 
     firmware/scripts/dev.sh --no-ncs python3 tools/fw/pbm_to_png.py
+
+The celebration's frames alone, for the owner's review (FW3.14):
+
+    python3 tools/fw/pbm_to_png.py --match 'celebrate_*.pbm' --out docs/celebration \
+        --sheet docs/celebration/sheet.png
 """
 import argparse
 import pathlib
@@ -22,7 +26,7 @@ LIT_DIM = 120  # the same pixels at the panel's dim contrast
 # Contact sheet order: families by name prefix, in this order; anything else after them, by name.
 FAMILIES = ["ride", "ride_level", "ride_cadence", "ride_power", "ride_safe", "ride_battery", "ride_charging",
             "ride_not_connected", "ride_shift", "ride_dim", "prompt", "check_level", "low_battery", "info",
-            "boot", "ride_connected", "prompt_connected", "off"]
+            "boot", "ride_connected", "prompt_connected", "celebrate", "off"]
 BEZEL, PAPER, INK = 70, 225, 0  # contact sheet: frame around each panel, background, label text
 
 # 3 x 5 label font: the characters golden image names use.
@@ -138,9 +142,10 @@ def main(argv=None):
     ap.add_argument("--screens", type=pathlib.Path, default=ROOT / "firmware/core/test/data/screens")
     ap.add_argument("--out", type=pathlib.Path, default=ROOT / "build/screens", help="per-screen PNGs")
     ap.add_argument("--sheet", type=pathlib.Path, default=ROOT / "docs/screens.png")
+    ap.add_argument("--match", default="*.pbm", help="only these images, e.g. 'celebrate_*.pbm'")
     args = ap.parse_args(argv)
 
-    paths = sorted(args.screens.glob("*.pbm"), key=lambda p: family_key(p.stem))
+    paths = sorted(args.screens.glob(args.match), key=lambda p: family_key(p.stem))
     if not paths:
         print(f"no .pbm files in {args.screens}", file=sys.stderr)
         return 1

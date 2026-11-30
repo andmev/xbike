@@ -38,6 +38,8 @@ void check_invariants(const UiView& v) {
   CHECK(v.boot_step < kBootSteps);
   if (v.boot_step > 0) CHECK(v.screen == UiScreen::Boot);
   if (v.screen == UiScreen::Boot) CHECK(v.brightness == UiBrightness::Dim);
+  CHECK(v.celebrate_step < kCelebrateSteps);
+  if (v.celebrate_step > 0) CHECK(v.screen == UiScreen::Celebrate);
   CHECK(v.connected_step <= kConnectedSteps);
   if (v.connected_step > 0) {
     CHECK((v.screen == UiScreen::Ride || v.screen == UiScreen::LevelPrompt || v.screen == UiScreen::CheckLevel));
@@ -77,6 +79,10 @@ struct Rig {
   UiResult pulse(std::uint64_t t) {
     run_until(t);
     return take(m.on_pulse(t));
+  }
+  UiResult celebrate(std::uint64_t t) {
+    run_until(t);
+    return take(m.on_celebrate(t));
   }
   UiResult activity(ActivityEvent e, std::uint64_t t) {
     run_until(t);
@@ -1396,4 +1402,182 @@ TEST_CASE("ui: the last frame boundary of a boot mark with steps of half the end
   m.poll(kNoDeadline / 2);  // the second frame: the third starts 2 * (kNoDeadline / 2) = kNoDeadline - 1 later
   CHECK(m.view().boot_step == 1);
   CHECK(m.ticks_until_deadline(kNoDeadline / 2) == kNoDeadline - 1 - kNoDeadline / 2);
+}
+
+// ---- The celebration (FW3.14): two raised hands in place of the ride screen ------------------------------------
+
+namespace {
+// The display on, the ride screen on top (pedalling keeps it on, dimmed), at kT0 + 1 s.
+Rig riding() {
+  Rig r;
+  r.pulse(kT0 + sec(1));
+  REQUIRE(r.screen() == UiScreen::Ride);
+  return r;
+}
+}  // namespace
+
+TEST_CASE("ui: a celebration on the ride screen: one frame per step, 250 ms apart, the ride screen after 2.0 s") {
+  Rig r = riding();
+  const std::uint64_t t = kT0 + sec(2);
+  const UiResult start = r.celebrate(t);
+  CHECK(start.view_changed);
+  CHECK_FALSE(start.brightness_changed);  // the current brightness: no wake, no change
+  CHECK(r.screen() == UiScreen::Celebrate);
+  CHECK(r.m.view().celebrate_step == 0);
+  CHECK(r.m.ticks_until_deadline(t) == ms(250));
+  const std::size_t before = r.results.size();
+  r.run_until(t + sec(2) - 1);
+  CHECK(r.screen() == UiScreen::Celebrate);
+  CHECK(r.m.view().celebrate_step == kCelebrateSteps - 1);
+  r.run_until(t + sec(2));
+  CHECK(r.screen() == UiScreen::Ride);
+  CHECK(r.m.view().celebrate_step == 0);
+  // Pinned in absolute terms: the steps at 250, 500, ... 1750 ms, the ride screen at 2000 ms, each one redraw.
+  std::size_t redraws = 0;
+  for (std::size_t i = before; i < r.results.size(); ++i) redraws += r.results[i].view_changed ? 1 : 0;
+  CHECK(redraws == kCelebrateSteps);  // 7 steps after the first, and the return
+  // Nothing more is due for it.
+  CHECK(r.m.ticks_until_deadline(r.now) > sec(10));
+}
+
+TEST_CASE("ui: between its steps the celebration is never redrawn, whatever the status does") {
+  Rig r = riding();
+  const std::uint64_t t = kT0 + sec(2);
+  r.celebrate(t);
+  UiStatus s = r.status;
+  s.cadence_rpm = 77;
+  s.power_w = 144;
+  s.power_valid = true;
+  s.battery_percent = 12;
+  s.ble_connected = true;
+  CHECK_FALSE(r.set(s, t + ms(100)).view_changed);
+  CHECK(r.m.view().cadence_rpm == 77);  // kept in the view for the ride screen
+  CHECK(r.m.ticks_until_deadline(t + ms(100)) == ms(250) - ms(100));
+  r.run_until(t + ms(250));
+  CHECK(r.results.back().view_changed);
+  r.run_until(t + sec(2));
+  CHECK(r.results.back().view_changed);
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: a celebration with the display off is skipped, not queued, and wakes nothing") {
+  Rig r;
+  const UiResult res = r.celebrate(kT0 + sec(1));
+  CHECK_FALSE(res.view_changed);
+  CHECK_FALSE(res.brightness_changed);
+  CHECK(r.screen() == UiScreen::Off);
+  CHECK(r.m.ticks_until_deadline(r.now) == kNoDeadline);  // no wake-up for it
+  r.pulse(kT0 + sec(1) + ms(100));
+  CHECK(r.screen() == UiScreen::Ride);  // the next wake shows the ride screen, not the hands
+  r.run_until(kT0 + sec(5));
+  for (const UiResult& x : r.results) CHECK(x.command == UiCommand::None);
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: a celebration under a message is skipped, not queued") {
+  for (const Start start : {Start::Prompt, Start::Info, Start::LowBattery, Start::CheckLevel}) {
+    CAPTURE(static_cast<int>(start));
+    Rig r = enter(start);
+    const UiScreen message = r.screen();
+    REQUIRE(message != UiScreen::Ride);
+    CHECK_FALSE(r.celebrate(r.now + 1).view_changed);
+    CHECK(r.screen() == message);
+    // Closing the message by a press brings the ride screen back, not the hands.
+    const UiResult close = r.button(press(kUp, r.now + ms(100)));
+    r.apply(close, r.now);
+    if (r.screen() != UiScreen::Ride) continue;  // INFO closes, LOW BATTERY may follow: not the hands either
+    CHECK(r.screen() == UiScreen::Ride);
+    r.run_until(r.now + ms(500));
+    CHECK(r.screen() == UiScreen::Ride);
+  }
+}
+
+TEST_CASE("ui: a celebration neither wakes the display nor keeps it on") {
+  const UiConfig cfg;
+  Rig with = riding();
+  Rig without = riding();
+  const std::uint64_t off_at = kT0 + sec(1) + cfg.off_ticks;
+  with.celebrate(off_at - sec(3));
+  with.run_until(off_at - 1);
+  without.run_until(off_at - 1);
+  CHECK(with.screen() == UiScreen::Ride);
+  CHECK(with.brightness() == without.brightness());
+  with.run_until(off_at);
+  without.run_until(off_at);
+  CHECK(with.screen() == UiScreen::Off);
+  CHECK(without.screen() == UiScreen::Off);
+}
+
+TEST_CASE("ui: the display going off ends a celebration for good") {
+  const UiConfig cfg;
+  Rig r = riding();
+  const std::uint64_t off_at = kT0 + sec(1) + cfg.off_ticks;
+  r.celebrate(off_at - sec(1));
+  CHECK(r.screen() == UiScreen::Celebrate);
+  r.run_until(off_at);
+  CHECK(r.screen() == UiScreen::Off);
+  CHECK(r.m.ticks_until_deadline(r.now) == kNoDeadline);
+  r.pulse(off_at + ms(100));
+  CHECK(r.screen() == UiScreen::Ride);  // a wake does not continue it
+  r.run_until(off_at + sec(2));
+  CHECK(r.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: a press ends a celebration at once and then acts as usual") {
+  Rig r = riding();
+  const std::uint64_t t = kT0 + sec(2);
+  r.celebrate(t);
+  REQUIRE(r.screen() == UiScreen::Celebrate);
+  // The display was on (dimmed by pedalling): the press steps the level, as on the ride screen.
+  const UiResult up = r.button(press(kUp, t + ms(600)));
+  CHECK(r.screen() == UiScreen::Ride);
+  CHECK(up.view_changed);
+  CHECK(is_set_level(up, 6));
+  r.apply(up, t + ms(600));
+  r.run_until(t + sec(3));
+  CHECK(r.screen() == UiScreen::Ride);
+  // Both buttons held: INFO, at once.
+  Rig q = riding();
+  q.celebrate(t);
+  q.button(both(ButtonEventKind::BothHeld2s, t + ms(300)));
+  CHECK(q.screen() == UiScreen::Info);
+}
+
+TEST_CASE("ui: a message raised during a celebration ends it; the hands do not come back after it") {
+  Rig r = riding();
+  const std::uint64_t t = kT0 + sec(2);
+  r.celebrate(t);
+  UiStatus s = r.status;
+  s.battery = BatteryState::WARNING;
+  CHECK(r.set(s, t + ms(300)).view_changed);
+  CHECK(r.screen() == UiScreen::LowBattery);
+  const UiConfig cfg;
+  r.run_until(t + ms(300) + cfg.low_battery_ticks);
+  CHECK(r.screen() == UiScreen::Ride);
+  // A ride start (LEVEL?) does the same.
+  Rig q = riding();
+  q.celebrate(t);
+  q.activity(ActivityEvent::BecameActive, t + ms(10));
+  CHECK(q.screen() == UiScreen::LevelPrompt);
+  q.button(press(kUp, t + ms(500)));
+  CHECK(q.screen() == UiScreen::Ride);
+}
+
+TEST_CASE("ui: celebration periods of zero or the end of time cannot hang or overflow") {
+  UiConfig odd;
+  odd.celebrate_ticks = kNoDeadline;
+  odd.celebrate_step_ticks = 0;
+  UiModel m(odd);
+  m.on_pulse(kT0);
+  m.on_celebrate(kT0 + 1);
+  CHECK(m.view().screen == UiScreen::Celebrate);
+  CHECK(m.ticks_until_deadline(kT0 + 1) == 1);
+  m.poll(kT0 + 100);
+  CHECK(m.view().celebrate_step == kCelebrateSteps - 1);
+  UiConfig none;
+  none.celebrate_ticks = 0;
+  UiModel z(none);
+  z.on_pulse(kT0);
+  CHECK_FALSE(z.on_celebrate(kT0 + 1).view_changed);  // zero length: never shown
+  CHECK(z.view().screen == UiScreen::Ride);
 }

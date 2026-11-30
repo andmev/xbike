@@ -33,6 +33,24 @@ void blit(Canvas& c, int x, int y, const font::Glyph& g, bool lit = true, int co
   }
 }
 
+// The lit pixels of `g` mirrored left to right, top left at (x, y), one fill per horizontal run.
+void blit_mirrored(Canvas& c, int x, int y, const font::Glyph& g) {
+  if (g.bits == nullptr) return;
+  for (int row = 0; row < g.height; ++row) {
+    int col = 0;
+    while (col < g.width) {
+      if (!g.lit(g.width - 1 - col, row)) {
+        ++col;
+        continue;
+      }
+      int end = col + 1;
+      while (end < g.width && g.lit(g.width - 1 - end, row)) ++end;
+      c.fill({x + col, y + row, end - col, 1}, true);
+      col = end;
+    }
+  }
+}
+
 // Every other lit pixel of `g` (a checkerboard in design coordinates): the same mark, lighter.
 void blit_light(Canvas& c, int x, int y, const font::Glyph& g) {
   for (int row = 0; row < g.height; ++row) {
@@ -311,6 +329,24 @@ void draw_boot(Canvas& c, const UiView& v) {
   blit(c, (kDesignArea.w - mark.width) / 2, kWordmarkTop, mark, true, mark.width * step / kBootSteps);
 }
 
+// The celebration: the picture of this step (two raised hands, the marks around them), composed by the generator.
+// No words (wording is the owner's decision). A step beyond the last shows the last picture. A hand rising into
+// place runs off the bottom of the design area: its rows below it are not drawn, so the burn-in offset never shows
+// more of it.
+void draw_celebrate(Canvas& c, const UiView& v) {
+  const std::size_t frame = font::celebrate_frame_of_step(v.celebrate_step);
+  for (std::size_t i = 0; i < font::celebrate_item_count(frame); ++i) {
+    const font::Placement p = font::celebrate_item(frame, i);
+    font::Glyph g = *p.glyph;
+    g.height = static_cast<std::uint8_t>(std::clamp(kDesignArea.h - p.y, 0, static_cast<int>(g.height)));
+    if (p.mirrored) {
+      blit_mirrored(c, p.x, p.y, g);
+    } else {
+      blit(c, p.x, p.y, g);
+    }
+  }
+}
+
 }  // namespace
 
 int clamped_shift(std::uint8_t shift) { return std::min<int>(shift, kMaxShift); }
@@ -349,6 +385,7 @@ void draw_screen(const UiView& view, Canvas& c) {
     case UiScreen::LowBattery: draw_low_battery(c, view); break;
     case UiScreen::Info: draw_info(c, view); break;
     case UiScreen::Boot: draw_boot(c, view); break;
+    case UiScreen::Celebrate: draw_celebrate(c, view); break;
     case UiScreen::Off:
     default: break;  // Off, or a value outside the enum: all dark
   }

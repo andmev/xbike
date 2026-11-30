@@ -31,12 +31,16 @@ auto fields(const UiView& v) {
   return std::tie(v.screen, v.brightness, v.level, v.cadence_rpm, v.power_w, v.power_valid,
                   v.safe_mode, v.battery_percent, v.charging, v.ble_connected, v.shift_x,
                   v.shift_y, v.fw_version, v.battery_mv, v.reset_reason, v.address_tail,
-                  v.bootloader_countdown_s, v.boot_step, v.connected_step);
+                  v.bootloader_countdown_s, v.boot_step, v.connected_step, v.celebrate_step);
 }
 
-// Nothing is drawn while the display stays off.
+// Nothing is drawn while the display stays off. The celebration's picture depends on its step alone: between its
+// steps nothing redraws it (a new cadence, the burn-in offset or the brightness wait for the next step).
 bool redraw_needed(const UiView& before, const UiView& after) {
   if (before.screen == UiScreen::Off && after.screen == UiScreen::Off) return false;
+  if (before.screen == UiScreen::Celebrate && after.screen == UiScreen::Celebrate) {
+    return before.celebrate_step != after.celebrate_step;
+  }
   return fields(before) != fields(after);
 }
 
@@ -65,6 +69,8 @@ UiModel::UiModel(const UiConfig& config) : cfg_(config) {
   cfg_.boot_step_ticks = std::clamp<std::uint64_t>(cfg_.boot_step_ticks, 1, std::max<std::uint64_t>(cfg_.boot_ticks, 1));
   cfg_.connected_step_ticks =
       std::clamp<std::uint64_t>(cfg_.connected_step_ticks, 1, std::max<std::uint64_t>(cfg_.connected_ticks, 1));
+  cfg_.celebrate_step_ticks =
+      std::clamp<std::uint64_t>(cfg_.celebrate_step_ticks, 1, std::max<std::uint64_t>(cfg_.celebrate_ticks, 1));
 }
 
 // --- Inputs -------------------------------------------------------------------------------------
@@ -74,6 +80,7 @@ UiModel::UiModel(const UiConfig& config) : cfg_(config) {
 UiResult UiModel::on_button(const ButtonEvent& event) {
   const UiView before = view_;
   const std::uint64_t t = advance(event.at);
+  celebrate_until_ = 0;  // any button event ends the celebration, then acts as usual
   UiResult result;
   switch (event.kind) {
     case ButtonEventKind::Press:
@@ -137,6 +144,16 @@ UiResult UiModel::on_boot(std::uint64_t ticks) {
   if (!on_) {
     boot_at_ = t;
     boot_until_ = add_sat(t, cfg_.boot_ticks);
+  }
+  return finish(before, UiResult{});
+}
+
+UiResult UiModel::on_celebrate(std::uint64_t ticks) {
+  const UiView before = view_;
+  const std::uint64_t t = advance(ticks);
+  if (on_ && top() == kMessageCount) {  // skipped, not queued; never wakes the display or keeps it on
+    celebrate_at_ = t;
+    celebrate_until_ = add_sat(t, cfg_.celebrate_ticks);
   }
   return finish(before, UiResult{});
 }
@@ -237,6 +254,7 @@ void UiModel::wake(std::uint64_t at) {
   on_ = true;
   boot_until_ = 0;       // a wake ends the boot mark
   connected_until_ = 0;  // and never continues a confirmation from an earlier wake
+  celebrate_until_ = 0;  // nor a celebration
   // DECISION: the offset carries on where it stopped, so short wakes do not all wear offset 0.
   next_shift_at_ = add_sat(at, cfg_.shift_ticks);
   if (battery_low(status_.battery)) raise(kLowBattery);
@@ -334,10 +352,13 @@ void UiModel::compose(std::uint64_t at) {
   constexpr UiScreen kMessageScreen[kMessageCount] = {UiScreen::Info, UiScreen::LowBattery,
                                                       UiScreen::CheckLevel, UiScreen::LevelPrompt};
   const std::size_t m = top();
+  if (m != kMessageCount) celebrate_until_ = 0;  // a message on top ends the celebration for good
   if (!on_) {
     view_.screen = booting(at) ? UiScreen::Boot : UiScreen::Off;
+  } else if (m != kMessageCount) {
+    view_.screen = kMessageScreen[m];
   } else {
-    view_.screen = m == kMessageCount ? UiScreen::Ride : kMessageScreen[m];
+    view_.screen = celebrating(at) ? UiScreen::Celebrate : UiScreen::Ride;
   }
   view_.brightness = brightness(at);
   view_.level = level_;
@@ -361,9 +382,12 @@ void UiModel::compose(std::uint64_t at) {
       shows_status(view_.screen) && confirming(at)
           ? static_cast<std::uint8_t>(1 + motion_step(connected_at_, cfg_.connected_step_ticks, kConnectedSteps, at))
           : std::uint8_t{0};
+  view_.celebrate_step = view_.screen == UiScreen::Celebrate
+                             ? motion_step(celebrate_at_, cfg_.celebrate_step_ticks, kCelebrateSteps, at)
+                             : std::uint8_t{0};
 }
 
-// The next tick at which the boot mark or the confirmation shows its next frame or ends.
+// The next tick at which the boot mark, the confirmation or the celebration shows its next frame or ends.
 std::uint64_t UiModel::motion_due(std::uint64_t at) const {
   std::uint64_t due = kNoDeadline;
   if (booting(at)) {
@@ -372,6 +396,10 @@ std::uint64_t UiModel::motion_due(std::uint64_t at) const {
   if (shows_status(view_.screen) && confirming(at)) {
     due = std::min({due, next_step_at(connected_at_, cfg_.connected_step_ticks, kConnectedSteps, at),
                     connected_until_});
+  }
+  if (view_.screen == UiScreen::Celebrate && celebrating(at)) {
+    due = std::min({due, next_step_at(celebrate_at_, cfg_.celebrate_step_ticks, kCelebrateSteps, at),
+                    celebrate_until_});
   }
   return due;
 }

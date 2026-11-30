@@ -2,6 +2,8 @@
 
 #include <screen_glyphs.h>
 
+#include "xbike/ui_view.h"  // kCelebrateSteps
+
 namespace xbike::font {
 
 namespace g = gen;
@@ -54,6 +56,32 @@ static_assert(bitmap_ok(g::kWordmarkBits, g::kWordmarkWidth, g::kWordmarkHeight)
 static_assert(bitmap_ok(g::kBluetoothBits, g::kBluetoothWidth, g::kBluetoothHeight) && g::kBluetoothHeight <= 8,
               "Bluetooth rune: inside the caption band");
 static_assert(bitmap_ok(g::kBoltBits, g::kBoltWidth, g::kBoltHeight) && g::kBoltHeight <= 8, "bolt");
+static_assert(bitmap_ok(g::kHandBits, g::kHandWidth, g::kHandHeight) &&
+                  bitmap_ok(g::kSparkleBits, g::kSparkleWidth, g::kSparkleHeight) &&
+                  bitmap_ok(g::kSparkBits, g::kSparkWidth, g::kSparkHeight) &&
+                  bitmap_ok(g::kShakeBits, g::kShakeWidth, g::kShakeHeight),
+              "celebration pictures");
+
+// The celebration's tables: frames in order, every item a known picture whose columns lie inside the design area
+// (127 wide) and whose top row is on it (a hand rising into place may run off the bottom edge), and one frame per step.
+constexpr bool celebration_ok() {
+  constexpr std::size_t kItems = sizeof(g::kCelebrateItems) / sizeof(g::kCelebrateItems[0]);
+  constexpr std::uint8_t kWidths[] = {g::kHandWidth, g::kSparkleWidth, g::kSparkWidth, g::kShakeWidth};
+  if (count_of(g::kCelebrateFirst) != g::kCelebrateFrameCount + 1u || g::kCelebrateFirst[0] != 0) return false;
+  for (std::size_t f = 0; f < g::kCelebrateFrameCount; ++f) {
+    if (g::kCelebrateFirst[f + 1] < g::kCelebrateFirst[f]) return false;
+  }
+  if (g::kCelebrateFirst[g::kCelebrateFrameCount] != kItems) return false;
+  for (std::size_t i = 0; i < kItems; ++i) {
+    const std::uint8_t* item = g::kCelebrateItems[i];
+    if (item[0] >= 4 || item[1] + kWidths[item[0]] > 127 || item[2] >= 63 || item[3] > 1) return false;
+  }
+  for (std::uint8_t frame : g::kCelebrateStepFrame) {
+    if (frame >= g::kCelebrateFrameCount) return false;
+  }
+  return count_of(g::kCelebrateStepFrame) == kCelebrateSteps;
+}
+static_assert(celebration_ok(), "celebration frames");
 static_assert(bitmap_ok(g::kCheckBits, g::kCheckWidth, g::kCheckHeight) && g::kCheckHeight <= 8, "check");
 
 bool find(const Face& face, char c, Glyph& out) {
@@ -86,5 +114,28 @@ const Glyph kWordmark{g::kWordmarkWidth, g::kWordmarkHeight, g::kWordmarkBits};
 const Glyph kBluetooth{g::kBluetoothWidth, g::kBluetoothHeight, g::kBluetoothBits};
 const Glyph kBolt{g::kBoltWidth, g::kBoltHeight, g::kBoltBits};
 const Glyph kCheck{g::kCheckWidth, g::kCheckHeight, g::kCheckBits};
+
+const Glyph kHand{g::kHandWidth, g::kHandHeight, g::kHandBits};
+const Glyph kSparkle{g::kSparkleWidth, g::kSparkleHeight, g::kSparkleBits};
+const Glyph kSpark{g::kSparkWidth, g::kSparkHeight, g::kSparkBits};
+const Glyph kShake{g::kShakeWidth, g::kShakeHeight, g::kShakeBits};
+
+std::size_t celebrate_frame_of_step(std::size_t step) {
+  constexpr std::size_t kSteps = count_of(g::kCelebrateStepFrame);
+  return g::kCelebrateStepFrame[step < kSteps ? step : kSteps - 1];
+}
+
+std::size_t celebrate_item_count(std::size_t frame) {
+  if (frame >= g::kCelebrateFrameCount) return 0;
+  return static_cast<std::size_t>(g::kCelebrateFirst[frame + 1] - g::kCelebrateFirst[frame]);
+}
+
+Placement celebrate_item(std::size_t frame, std::size_t i) {
+  const std::uint8_t* item = g::kCelebrateItems[g::kCelebrateFirst[frame] + i];
+  const Glyph* const pictures[] = {&kHand, &kSparkle, &kSpark, &kShake};
+  return Placement{pictures[item[0] < 4 ? item[0] : 0], item[1], item[2], item[3] != 0};
+}
+
+std::size_t celebrate_steps() { return count_of(g::kCelebrateStepFrame); }
 
 }  // namespace xbike::font

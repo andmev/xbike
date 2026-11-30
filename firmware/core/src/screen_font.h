@@ -45,4 +45,21 @@ extern const Glyph kBluetooth;  // the Bluetooth rune, the connection mark
 extern const Glyph kBolt;       // charging
 extern const Glyph kCheck;      // the "connected" confirmation
 
+// The celebration (FW3.14): two raised hands and the marks around them, composed per frame by the generator.
+extern const Glyph kHand;     // a raised open hand, the one on the viewer's left (mirrored for the right)
+extern const Glyph kSparkle;  // a twinkle
+extern const Glyph kSpark;    // a small spark
+extern const Glyph kShake;    // shake marks beside a hand
+
+// One picture of a celebration frame, in design coordinates; `mirrored`: drawn right to left.
+struct Placement {
+  const Glyph* glyph;
+  int x, y;
+  bool mirrored;
+};
+std::size_t celebrate_steps();                             // the number of steps (kCelebrateSteps)
+std::size_t celebrate_frame_of_step(std::size_t step);     // the frame shown at a step (the last one beyond)
+std::size_t celebrate_item_count(std::size_t frame);       // pictures in a frame (0 beyond the last frame)
+Placement celebrate_item(std::size_t frame, std::size_t i);  // i < celebrate_item_count(frame)
+
 }  // namespace xbike::font

@@ -85,7 +85,7 @@ destroys the board instantly, and a shorted one is a fire hazard.
 | FW0 | Toolchain in a container, test harness, CI, bootloader protection, golden data, Apple Home experiment | done |
 | FW1 | Core logic, test-first: debounce, crank counters, cadence, Bluetooth codecs, power model, battery, level trust, coast-down check, app core | done |
 | FW2 | Board adapters and the Bluetooth product; cadence on an Apple Watch from the bench build | done |
-| FW3 | Display and two buttons, tested on the desk from USB (level from buttons, screens, power on the Watch) | implemented and simulator-tested (51 golden screens); the desk run on a board is next ([bench checklist](docs/bench-checklist.md)) |
+| FW3 | Display and two buttons, tested on the desk from USB (level from buttons, screens, power on the Watch) | implemented and simulator-tested (57 golden screens); the desk run on a board is next ([bench checklist](docs/bench-checklist.md)) |
 | FW4 | On the bike: Y adapter, real reed switch, comparison with the console, real rides, enclosure | planned |
 | FW5 | Battery soldered last, sleep current, first release | planned |
 | Optional | The level also settable from Apple Home and Siri (Matter over Thread) | parked; not on the way to the first release |

@@ -5,8 +5,9 @@ The numerals and the wordmark are one rounded face, drawn here as pen strokes (l
 pen) and rasterised at each size, so the large and the medium numerals share their shapes. The captions are a
 small hand-drawn bitmap face. Everything is this project's own drawing: no font file is read or embedded.
 
-Usage: gen_screen_glyphs.py [--check] [--out F] [--preview]
---check exits 1 if the header on disk differs from what would be generated; --preview prints every glyph.
+Usage: gen_screen_glyphs.py [--check] [--out F] [--preview] [--preview-celebration]
+--check exits 1 if the header on disk differs from what would be generated; --preview prints every glyph;
+--preview-celebration prints the frames of the celebration (two raised hands) as the screen shows them.
 """
 import argparse
 import math
@@ -212,6 +213,120 @@ ICONS = {
     "kCheck": ["......#", ".....#.", "#...#..", ".#.#...", "..#...."],
 }
 
+# ---- Celebration: two raised hands (FW3.14) --------------------------------------------------------------------------
+# Our own drawing: open palms raised high, fingers apart. One hand is drawn (the one on the viewer's left, its thumb
+# towards the centre); the renderer mirrors it for the other. Shapes, in pixels on the hand's box: ellipses and
+# capsules (a segment with a round end of radius r), filled; a cut is a band cleared again (the sleeve's cuff). Solid
+# silhouettes: no counters that could fill in at one bit.
+
+HAND_SIZE = dict(width=34, height=61)
+HAND_PARTS = [
+    ("ell", 15.5, 31.0, 9.0, 10.5),          # palm
+    ("cap", 15.0, 36.0, 14.5, 45.0, 6.5),    # wrist
+    ("cap", 10.0, 32.0, 2.5, 14.0, 2.7),     # little finger
+    ("cap", 12.0, 25.0, 8.5, 6.0, 2.9),      # ring finger
+    ("cap", 16.5, 24.0, 17.0, 3.0, 3.0),     # middle finger
+    ("cap", 21.0, 26.0, 25.5, 7.0, 2.9),     # index finger
+    ("cap", 21.5, 35.0, 31.0, 23.0, 3.0),    # thumb, towards the centre
+    ("rect", 5.0, 47.0, 26.0, 61.0),         # the sleeve
+]
+HAND_CUTS = [("rect", 0.0, 46.0, 34.0, 47.0)]  # a dark line between the wrist and the cuff of the sleeve
+
+
+def _inside(px, py, part):
+    kind = part[0]
+    if kind == "ell":
+        _, cx, cy, rx, ry = part
+        return ((px - cx) / rx) ** 2 + ((py - cy) / ry) ** 2 <= 1.0
+    if kind == "rect":
+        _, x0, y0, x1, y1 = part
+        return x0 <= px < x1 and y0 <= py < y1
+    _, ax, ay, bx, by, r = part
+    dx, dy = bx - ax, by - ay
+    ll = dx * dx + dy * dy
+    t = 0.0 if ll == 0 else max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / ll))
+    qx, qy = ax + t * dx - px, ay + t * dy - py
+    return qx * qx + qy * qy <= r * r
+
+
+def fill_holes(bits):
+    """Lights every dark pixel that the dark around the picture cannot reach (4-neighbour): the end of a gap between
+    two fingers that the raster closed off, which would read as a speck of noise."""
+    h, w = len(bits), len(bits[0])
+    outside = set()
+    stack = [(x, y) for y in range(h) for x in range(w) if (x in (0, w - 1) or y in (0, h - 1)) and not bits[y][x]]
+    outside.update(stack)
+    while stack:
+        x, y = stack.pop()
+        for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+            if 0 <= nx < w and 0 <= ny < h and not bits[ny][nx] and (nx, ny) not in outside:
+                outside.add((nx, ny))
+                stack.append((nx, ny))
+    return [[1 if bits[y][x] or (x, y) not in outside else 0 for x in range(w)] for y in range(h)]
+
+
+def hand():
+    w, h = HAND_SIZE["width"], HAND_SIZE["height"]
+    return fill_holes([[1 if any(_inside(i + 0.5, j + 0.5, p) for p in HAND_PARTS)
+                        and not any(_inside(i + 0.5, j + 0.5, c) for c in HAND_CUTS) else 0
+                        for i in range(w)] for j in range(h)])
+
+
+# The marks around the hands, hand-drawn. Shake marks are drawn for the left side and mirrored on the right.
+CELEBRATE_MARKS = {
+    # A twinkle, 7 x 7.
+    "kSparkle": ["...#...", "...#...", "..###..", "#######", "..###..", "...#...", "...#..."],
+    # A small spark, 5 x 5.
+    "kSpark": ["..#..", "..#..", "#####", "..#..", "..#.."],
+    # Shake marks beside a hand: two arcs, 6 x 9.
+    "kShake": ["..#..#", ".#..#.", "#..#..", "#..#..", "#..#..", "#..#..", "#..#..", ".#..#.", "..#..#"],
+}
+
+# The pictures, in the design area (127 x 63, before the burn-in offset). Items: (picture, x, y, mirrored); the
+# hand is mirrored on the right; a mark is mirrored on the right side of the screen. Pictures: 0 the hand,
+# 1 the twinkle, 2 the small spark, 3 the shake marks.
+HAND_L, HAND_R = 25, 127 - 25 - HAND_SIZE["width"]
+HAND_UP = 2  # top of the fingers, hands up
+HAND_RISE = 18  # lower, rising into place (cut by the panel's bottom edge)
+HAND_BOUNCE = 1  # a little higher: the hands shake with joy
+
+
+def _hands(y):
+    return [(0, HAND_L, y, 0), (0, HAND_R, y, 1)]
+
+
+CELEBRATE_FRAMES = [
+    ("rise", _hands(HAND_RISE)),
+    ("up", _hands(HAND_UP)),
+    ("joy_a", _hands(HAND_UP) + [(3, HAND_L - 9, 12, 0), (3, HAND_R + HAND_SIZE["width"] + 3, 12, 1),
+                                 (1, 6, 4, 0), (1, 114, 26, 0), (2, 61, 6, 0), (2, 10, 34, 0), (2, 112, 8, 0)]),
+    ("joy_b", _hands(HAND_UP - HAND_BOUNCE) + [(3, HAND_L - 9, 20, 0), (3, HAND_R + HAND_SIZE["width"] + 3, 20, 1),
+                                               (1, 114, 2, 0), (1, 6, 26, 0), (2, 61, 2, 0), (2, 112, 36, 0),
+                                               (2, 10, 10, 0)]),
+]
+# The order the frames are shown in, one step each (UiConfig::celebrate_step_ticks apart): rise, up, then joy
+# alternating.
+CELEBRATE_STEPS = [0, 1, 2, 3, 2, 3, 2, 3]
+
+
+def celebration():
+    """(hand bits, {mark name: bits})."""
+    return hand(), {name: parse(rows) for name, rows in CELEBRATE_MARKS.items()}
+
+
+def compose_frame(frame, width=127, height=63):
+    hand_bits, marks = celebration()
+    pictures = [hand_bits] + [marks[n] for n in CELEBRATE_MARKS]
+    out = [[0] * width for _ in range(height)]
+    for pic, x, y, mirrored in CELEBRATE_FRAMES[frame][1]:
+        bits = pictures[pic]
+        for j, row in enumerate(bits):
+            for i, v in enumerate(row[::-1] if mirrored else row):
+                if v and 0 <= x + i < width and 0 <= y + j < height:
+                    out[y + j][x + i] = 1
+    return out
+
+
 # ---- Sizes ------------------------------------------------------------------------------------------------------------
 
 LARGE = dict(width=22, height=39, pen=5.6)
@@ -276,6 +391,37 @@ def build():
     return large, medium, word, caption
 
 
+def emit_celebration():
+    """The hand, the marks and the frame tables of the celebration."""
+    hand_bits, marks = celebration()
+    out, total = [], 0
+    lines, size = emit_bitmap("kHand", hand_bits, "Celebration: a raised open hand (the left one; mirrored for the right).")
+    out += lines + [""]
+    total += size
+    for name, bits in marks.items():
+        lines, size = emit_bitmap(name, bits, f"Celebration mark: {name[1:].lower()}.")
+        out += lines + [""]
+        total += size
+    first, items = [0], []
+    for _, frame in CELEBRATE_FRAMES:
+        items += frame
+        first.append(len(items))
+    out += ["// Celebration frames: frame f draws kCelebrateItems[kCelebrateFirst[f] .. kCelebrateFirst[f + 1]), each",
+            "// {picture, x, y, mirrored} in design coordinates; pictures: 0 kHand, "
+            + ", ".join(f"{i + 1} {n}" for i, n in enumerate(CELEBRATE_MARKS)) + ".",
+            "// Frames: " + ", ".join(f"{i} {n}" for i, (n, _) in enumerate(CELEBRATE_FRAMES)) + ".",
+            f"inline constexpr std::uint8_t kCelebrateFrameCount = {len(CELEBRATE_FRAMES)};",
+            f"inline constexpr std::uint8_t kCelebrateFirst[] = {{{', '.join(map(str, first))}}};",
+            "inline constexpr std::uint8_t kCelebrateItems[][4] = {"]
+    for i in range(0, len(items), 6):
+        out.append("    " + " ".join("{%d, %d, %d, %d}," % it for it in items[i:i + 6]))
+    out += ["};",
+            "// The frame shown at each step of the celebration.",
+            f"inline constexpr std::uint8_t kCelebrateStepFrame[] = {{{', '.join(map(str, CELEBRATE_STEPS))}}};"]
+    total += len(first) + 4 * len(items) + len(CELEBRATE_STEPS) + 1
+    return out, total
+
+
 def generate():
     large, medium, word, caption = build()
     out = [
@@ -306,6 +452,9 @@ def generate():
         lines, size = emit_bitmap(name, parse(rows), name[1:] + " icon.")
         out += lines + [""]
         total += size
+    lines, size = emit_celebration()
+    out += lines + [""]
+    total += size
     out += [f"// Table bytes in all: {total}.", "", "}  // namespace xbike::font::gen", ""]
     return "\n".join(out)
 
@@ -322,14 +471,26 @@ def preview():
         print("".join("#" if b else "." for b in row))
 
 
+def preview_celebration():
+    for f, (name, _) in enumerate(CELEBRATE_FRAMES):
+        print(f"celebration frame {f} ({name}), shown at steps "
+              + ", ".join(str(i) for i, k in enumerate(CELEBRATE_STEPS) if k == f))
+        for row in compose_frame(f):
+            print("".join("#" if b else "." for b in row))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--preview", action="store_true")
+    ap.add_argument("--preview-celebration", action="store_true", help="print the celebration's frames as composed")
     ap.add_argument("--out", default=str(OUT))
     o = ap.parse_args()
-    if o.preview:
-        preview()
+    if o.preview or o.preview_celebration:
+        if o.preview:
+            preview()
+        if o.preview_celebration:
+            preview_celebration()
         return 0
     text = generate()
     out = Path(o.out)

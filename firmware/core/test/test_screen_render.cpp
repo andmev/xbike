@@ -174,6 +174,14 @@ std::vector<Named> golden_views() {
       named("check_level_0", ride(), [](UiView& v) { v.screen = UiScreen::CheckLevel; v.level = 0; v.power_valid = false; }),
       named("low_battery_0", ride(), [](UiView& v) { v.screen = UiScreen::LowBattery; v.battery_percent = 0; }),
       named("low_battery_100", ride(), [](UiView& v) { v.screen = UiScreen::LowBattery; v.battery_percent = 100; }),
+      // FW3.18: the open 4 in both numeral sizes (level large; cadence and power medium).
+      named("ride_fours", ride(), [](UiView& v) { v.level = 4; v.cadence_rpm = 44; v.power_w = 144; }),
+      named("prompt_level_4", ride(), [](UiView& v) { v.screen = UiScreen::LevelPrompt; v.level = 4; }),
+      // FW3.14: the celebration, one image per picture (steps 0 to 3: rise, up, then the two that alternate).
+      named("celebrate_0", ride(), [](UiView& v) { v.screen = UiScreen::Celebrate; }),
+      named("celebrate_1", ride(), [](UiView& v) { v.screen = UiScreen::Celebrate; v.celebrate_step = 1; }),
+      named("celebrate_2", ride(), [](UiView& v) { v.screen = UiScreen::Celebrate; v.celebrate_step = 2; }),
+      named("celebrate_3", ride(), [](UiView& v) { v.screen = UiScreen::Celebrate; v.celebrate_step = 3; }),
   };
 }
 
@@ -403,7 +411,8 @@ TEST_CASE("screen_render: thousands of garbage views stay inside the buffer and 
   std::uint32_t worst = 0;
   for (int i = 0; i < 5000; ++i) {
     UiView v;
-    v.screen = static_cast<UiScreen>(rng.next() % 8);  // includes values outside the enum
+    v.screen = static_cast<UiScreen>(rng.next() % 9);  // includes values outside the enum
+    v.celebrate_step = rng.any<std::uint8_t>() % 12;    // and steps beyond the last
     v.level = rng.any<std::uint8_t>();
     v.cadence_rpm = rng.any<std::uint16_t>();
     v.power_w = rng.any<std::uint16_t>();
@@ -614,6 +623,41 @@ TEST_CASE("screen_render: the boot mark wipes in and a step beyond the last is d
   beyond.boot_step = 200;
   CHECK(draw(beyond).fb == draw(v).fb);
   CHECK(lit_box(draw(v).fb).x0 > 2);  // centred, not at the margin
+}
+
+TEST_CASE("screen_render: the celebration: two mirrored hands, rising, then up with marks that alternate") {
+  UiView v = ride();
+  v.screen = UiScreen::Celebrate;
+  std::vector<Framebuffer> steps;
+  for (std::uint8_t step = 0; step < kCelebrateSteps; ++step) {
+    v.celebrate_step = step;
+    steps.push_back(draw(v).fb);
+    CHECK(draw(v).writes <= kMaxPixelWrites);
+  }
+  // Rise, up, joy A, joy B, then A and B in turn: every step differs from the one before it.
+  for (std::size_t i = 1; i < steps.size(); ++i) CHECK(steps[i] != steps[i - 1]);
+  for (std::size_t i = 4; i < steps.size(); ++i) CHECK(steps[i] == steps[i - 2]);
+  CHECK(steps[0] != steps[2]);
+  CHECK(steps[1] != steps[3]);
+  // Rising: the hands are lower.
+  CHECK(lit_box(steps[0]).y0 > lit_box(steps[1]).y0);
+  // Up, without marks: the right hand is the left one mirrored about the design area's centre.
+  bool mirrored = true;
+  for (int y = 0; y < kDesignArea.h; ++y) {
+    for (int x = 0; x < kDesignArea.w; ++x) {
+      mirrored = mirrored && lit(steps[1], x, y) == lit(steps[1], kDesignArea.w - 1 - x, y);
+    }
+  }
+  CHECK(mirrored);
+  // A step beyond the last shows the last picture; the ride screen's numbers are not drawn.
+  UiView beyond = v;
+  beyond.celebrate_step = 200;
+  CHECK(draw(beyond).fb == steps.back());
+  UiView other = v;
+  other.level = 4;
+  other.cadence_rpm = 199;
+  other.power_valid = false;
+  CHECK(draw(other).fb == steps.back());
 }
 
 TEST_CASE("screen_render: the connection mark: solid when connected, lighter when not, gone during the confirmation") {

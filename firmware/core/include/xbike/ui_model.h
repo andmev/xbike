@@ -32,6 +32,14 @@
 //   while the display is off shows nothing (the connection mark says it at the next wake); the confirmation
 //   ends early when the Watch unsubscribes or the display goes off, and is drawn on the screens with the status
 //   marks only (ride, LEVEL?, CHECK LEVEL).
+// - the celebration (FW3.14): on_celebrate() (hands on the grips, at most once per 10 minutes: grip_touch.h)
+//   replaces the ride screen for `celebrate_ticks` with two raised hands, in kCelebrateSteps frames
+//   `celebrate_step_ticks` apart. DECISION: it is shown only while the display is on and the ride screen is on top;
+//   with a message on top or the display off it is skipped, not queued. It neither wakes the display nor keeps it
+//   on. A button event ends it at once and then acts as usual (a press steps the level, as on the ride screen); a
+//   message raised meanwhile, or the display going off, ends it too. Between its steps nothing redraws it (a new
+//   cadence, the burn-in offset or the brightness wait for the next step), so it costs one frame per step and one
+//   to return.
 // All deadlines saturate at the end of time (add_sat): what would fall due after it never does.
 #include <array>
 #include <cstddef>
@@ -68,6 +76,8 @@ struct UiConfig {
   std::uint64_t boot_step_ticks = kTicksPerSecond * 2 / 25;  // 80 ms
   std::uint64_t connected_ticks = 2ULL * kTicksPerSecond;
   std::uint64_t connected_step_ticks = kTicksPerSecond * 3 / 25;  // 120 ms
+  std::uint64_t celebrate_ticks = 2ULL * kTicksPerSecond;   // the celebration: kCelebrateSteps frames
+  std::uint64_t celebrate_step_ticks = kTicksPerSecond / 4;  // 250 ms
 };
 
 // Everything the app knows that the screen shows or the rules depend on.
@@ -114,6 +124,7 @@ class UiModel {
   UiResult on_activity(ActivityEvent event, std::uint64_t ticks);
   UiResult on_pulse(std::uint64_t ticks);  // an accepted reed pulse
   UiResult on_boot(std::uint64_t ticks);   // power-on: the boot mark, unless the display is already on
+  UiResult on_celebrate(std::uint64_t ticks);  // a celebration is due: shown on the ride screen, else dropped
   UiResult set_status(const UiStatus& raw, std::uint64_t ticks);
   UiResult poll(std::uint64_t now_ticks);
 
@@ -154,6 +165,7 @@ class UiModel {
   std::uint64_t countdown_due(std::uint64_t at) const;
   bool booting(std::uint64_t at) const { return !on_ && at < boot_until_; }
   bool confirming(std::uint64_t at) const { return on_ && at < connected_until_; }
+  bool celebrating(std::uint64_t at) const { return on_ && at < celebrate_until_; }
   std::uint64_t motion_due(std::uint64_t at) const;
 
   UiConfig cfg_;
@@ -182,6 +194,9 @@ class UiModel {
   std::uint64_t boot_until_ = 0;
   std::uint64_t connected_at_ = 0;
   std::uint64_t connected_until_ = 0;
+  // The celebration: from celebrate_at_ until celebrate_until_, while the display is on and no message is on top.
+  std::uint64_t celebrate_at_ = 0;
+  std::uint64_t celebrate_until_ = 0;
 };
 
 }  // namespace xbike

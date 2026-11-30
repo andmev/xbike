@@ -83,3 +83,76 @@ def test_medium_four_is_open_between_its_stems_above_the_crossbar():
             first_gap = next((x for x in range(w) if not row[x]), None)
             assert first_gap is not None and any(row[first_gap:]), y
     assert two_stem_rows > 0
+
+
+# ---- The celebration (FW3.14) ----------------------------------------------------------------------------------------
+
+
+def _components(bits, value):
+    """Connected regions (4-neighbour) of pixels equal to `value`: lists of (x, y)."""
+    h, w = len(bits), len(bits[0])
+    seen, out = set(), []
+    for y in range(h):
+        for x in range(w):
+            if bits[y][x] != value or (x, y) in seen:
+                continue
+            stack, comp = [(x, y)], []
+            seen.add((x, y))
+            while stack:
+                cx, cy = stack.pop()
+                comp.append((cx, cy))
+                for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
+                    if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in seen and bits[ny][nx] == value:
+                        seen.add((nx, ny))
+                        stack.append((nx, ny))
+            out.append(comp)
+    return out
+
+
+def test_hand_is_a_clean_silhouette_without_counters_or_specks():
+    hand, _ = g.celebration()
+    h, w = len(hand), len(hand[0])
+    assert (w, h) == (g.HAND_SIZE["width"], g.HAND_SIZE["height"])
+    # No dark hole inside the hand (it would fill in at one bit), and no lit speck apart from it.
+    for comp in _components(hand, 0):
+        assert any(x in (0, w - 1) or y in (0, h - 1) for x, y in comp), "a closed counter"
+    assert all(len(c) > 20 for c in _components(hand, 1)), "a lit speck"
+    # No lone pixel: every lit pixel has a lit neighbour across and a lit neighbour up or down.
+    for y in range(h):
+        for x in range(w):
+            if hand[y][x]:
+                across = (x > 0 and hand[y][x - 1]) or (x < w - 1 and hand[y][x + 1])
+                along = (y > 0 and hand[y - 1][x]) or (y < h - 1 and hand[y + 1][x])
+                assert across and along, (x, y)
+
+
+def test_hand_fingers_are_apart():
+    hand, _ = g.celebration()
+    # Five runs of lit pixels across a row near the fingertips: four fingers and a gap between each (the thumb is
+    # lower).
+    runs = lambda row: sum(1 for i, v in enumerate(row) if v and (i == 0 or not row[i - 1]))  # noqa: E731
+    assert max(runs(hand[y]) for y in range(0, 20)) == 4
+    assert max(runs(hand[y]) for y in range(18, 30)) == 2  # the thumb apart from the hand
+
+
+def test_celebration_frames_fit_and_alternate():
+    assert g.CELEBRATE_STEPS[:2] == [0, 1]
+    assert all(0 <= f < len(g.CELEBRATE_FRAMES) for f in g.CELEBRATE_STEPS)
+    assert all(a != b for a, b in zip(g.CELEBRATE_STEPS, g.CELEBRATE_STEPS[1:]))  # every step a new picture
+    hand, marks = g.celebration()
+    widths = [len(hand[0])] + [len(m[0]) for m in marks.values()]
+    for _, items in g.CELEBRATE_FRAMES:
+        for pic, x, y, mirrored in items:
+            assert 0 <= x and x + widths[pic] <= 127 and 0 <= y < 63 and mirrored in (0, 1)
+    frames = [g.compose_frame(f) for f in range(len(g.CELEBRATE_FRAMES))]
+    assert len({str(f) for f in frames}) == len(frames)  # four different pictures
+    # Up without marks is symmetric: the right hand is the left one mirrored.
+    up = frames[1]
+    assert all(row == row[::-1] for row in up)
+
+
+def test_preview_celebration_prints_every_frame():
+    r = subprocess.run([sys.executable, str(SCRIPT), "--preview-celebration"], capture_output=True, text=True,
+                       check=True)
+    assert r.stdout.count("celebration frame") == len(g.CELEBRATE_FRAMES)
+    assert r.stdout.count("\n") == len(g.CELEBRATE_FRAMES) * 64
