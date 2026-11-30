@@ -138,3 +138,31 @@ TEST_CASE("screen_font: the medium '4' has an unlit gap between its stems in eve
   }
   CHECK(two_stem_rows > 0);
 }
+
+// Typeface A: every word the screens draw is in the caption face (none falls back to '?'), and the kerning table
+// pulls in only its pairs, lower case as upper case.
+TEST_CASE("screen_font: every caption, unit and Info word is drawable with no unknown glyph") {
+  const std::string chars(font::kCaption.chars);
+  for (const char* word : {"LEVEL", "LEVEL?", "CHECK LEVEL", "LOW BATTERY", "INFO", "UPDATE IN", "CONNECTED", "RPM",
+                           "W", "SAFE", "%", "FW", "BAT", "RST", "ADDR", " MV", "0123456789ABCDEF", "0.3.0-DEV",
+                           "abcdefghijklmnopqrstuvwxyz"}) {
+    CAPTURE(word);
+    for (const char* p = word; *p != '\0'; ++p) {
+      const char upper = (*p >= 'a' && *p <= 'z') ? static_cast<char>(*p - 'a' + 'A') : *p;
+      CHECK(chars.find(upper) != std::string::npos);
+    }
+  }
+}
+
+TEST_CASE("screen_font: kerning pulls in its pairs by one pixel and leaves every other pair alone") {
+  CHECK(font::kerning('L', 'T') == -1);
+  CHECK(font::kerning('l', 'v') == -1);
+  CHECK(font::kerning('T', '.') == -1);
+  CHECK(font::kerning('F', '.') == -1);
+  CHECK(font::kerning('T', 'L') == 0);
+  CHECK(font::kerning('L', 'E') == 0);
+  CHECK(font::kerning('.', 'T') == 0);
+  CHECK(font::kerning('\0', '\0') == 0);
+  CHECK(font::kCaptionTracking == 2);
+  CHECK(font::kValueTracking == 1);
+}

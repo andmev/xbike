@@ -6,6 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import gen_screen_glyphs as g  # noqa: E402
+import type_preview as tp  # noqa: E402
 
 SCRIPT = Path(__file__).resolve().parents[1] / "gen_screen_glyphs.py"
 
@@ -26,8 +27,17 @@ def test_numerals_are_tabular_and_sized():
 
 def test_caption_face_rows_are_rectangular():
     for ch, rows in g.CAPTION.items():
-        assert len(rows) == 5, ch
+        assert len(rows) == g.CAPTION_HEIGHT, ch
         assert len({len(r) for r in rows}) == 1, ch
+        assert 1 <= len(rows[0]) <= 5, ch  # proportional, at most 5 columns (screen_font.cpp checks it too)
+
+
+def test_header_carries_the_caption_spacing():
+    text = g.generate()
+    assert f"kCaptionTracking = {g.TRACKING};" in text
+    assert f"kValueTracking = {g.VALUE_TRACKING};" in text
+    assert 'kKernPairs[] = "' + "".join(g.KERN) + '";' in text
+    assert all(len(pair) == 2 and all(ch in g.CAPTION for ch in pair) for pair in g.KERN)
 
 
 def test_check_fails_on_a_stale_header(tmp_path):
@@ -46,25 +56,53 @@ def _has_solid_block(bits, n):
                for y in range(h - n + 1) for x in range(w - n + 1))
 
 
-# Digits other than "4" that already carry a solid block (stroke joins and the foot of "1" are thick). Out of scope
-# for FW3.18; kept as known failures so a fix shows up as XPASS.
-_KNOWN_SOLID = {("medium", "1"), ("medium", "2"), ("medium", "6"), ("medium", "9"),
-                ("large", "1"), ("large", "2"), ("large", "5")}
+# The widest stroke of each size: the diagonals of 2 and 7, about 1.4 times the stem so that measured across they are
+# as heavy as a stem (docs/typography.md, rule 5). A solid block one pixel wider than that is a blob at a joint.
+_WIDEST_STROKE = {"large": 7, "medium": 4}
 
 
 def _numeral_cases():
     large, medium, _, _ = g.build()
-    for name, face, n in (("medium", medium, 4), ("large", large, 7)):
+    for name, face in (("medium", medium), ("large", large)):
         for ch in sorted(face):
-            marks = []
-            if (name, ch) in _KNOWN_SOLID:
-                marks.append(pytest.mark.xfail(reason=f"{name} '{ch}' has a solid block wider than the pen (not FW3.18)"))
-            yield pytest.param(face[ch], n, id=f"{name}-{ch}", marks=marks)
+            yield pytest.param(face[ch], _WIDEST_STROKE[name] + 1, id=f"{name}-{ch}")
 
 
 @pytest.mark.parametrize("bits,n", list(_numeral_cases()))
-def test_numeral_has_no_solid_block_larger_than_its_pen(bits, n):
+def test_numeral_has_no_solid_block_wider_than_its_widest_stroke(bits, n):
     assert not _has_solid_block(bits, n)
+
+
+# ---- The self-review of tools/fw/type_preview.py --check, on the firmware's faces ------------------------------------
+
+
+def _rows(bits):
+    return ["".join("#" if b else "." for b in row) for row in bits]
+
+
+@pytest.mark.parametrize("size", ["large", "medium"])
+def test_numerals_pass_the_review(size):
+    # No spurs, one connected part per digit, no dark gap under 2 px inside a digit (it fills in at Dim), every
+    # vertical edge stem of the face's stem width, one width for every digit.
+    large, medium, _, _ = g.build()
+    face = tp.Face({ch: _rows(bits) for ch, bits in {"large": large, "medium": medium}[size].items()})
+    assert tp.review_numerals(face, g.STEMS[size], size) == []
+
+
+def test_caption_passes_the_review():
+    # Digits tabular, every glyph a rectangle of the cap height, and no kerned or used pair touching (diagonals too).
+    face = tp.Face(g.CAPTION, g.TRACKING, g.KERN)
+    assert tp.review_caption(face, tp.WORDS) == []
+
+
+def test_review_finds_a_spur_two_parts_and_a_narrow_gap():
+    # The review itself: a stray pixel, a second part and a 1-px notch in a made-up digit are found.
+    bad = {ch: list(rows) for ch, rows in g.MEDIUM_ROWS.items()}
+    bad["0"] = ["#" * 11] * 3 + ["#.#" + "#" * 8] + ["#" * 11] + ["." * 11] * 12 + ["..........#"]
+    problems = tp.review_numerals(tp.Face(bad), g.STEMS["medium"], "medium")
+    assert any("spurs" in p for p in problems), problems
+    assert any("parts" in p for p in problems), problems
+    assert any("gaps under 2 px" in p for p in problems), problems
 
 
 def test_medium_four_is_open_between_its_stems_above_the_crossbar():

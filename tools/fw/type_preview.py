@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Compose the screens in each typeface proposal (tools/fw/type_options.py) and render them as PNGs that look like the
-panel: 4x, each pixel a 3 x 3 dot on a 1-px grey grid. A design aid (docs/typography.md); the firmware is not
-touched. Standard library only.
+panel: 4x, each pixel a 3 x 3 dot on a 1-px grey grid. A design aid (docs/typography.md). Option A is the firmware's
+face (its glyphs come from tools/fw/gen_screen_glyphs.py) and its composition here is the design reference of
+firmware/core/src/screen_render.cpp: tools/fw/tests/test_type_preview.py checks the golden images against it pixel
+for pixel. Standard library only.
 
     python3 tools/fw/type_preview.py            # writes docs/typography/*.png
     python3 tools/fw/type_preview.py --check    # the self-review: spurs, stems, counters, kerning; table bytes
 
-Sheets: option_<x>.png (every screen in that option), ride_compare.png (the ride screen: current, A, B, C),
+Sheets: option_<x>.png (every screen in that option), ride_compare.png (the ride screen: A, B, C),
 glyphs_<x>.png (every glyph of each face).
 """
 import argparse
@@ -87,11 +89,11 @@ class Canvas:
         self.fill(x + w, y + (h - nub[1]) // 2, nub[0], nub[1])
 
 
-# ---- Status marks, shared by the options: drawn on the caption's cap height (7 rows) ---------------------------------
+# ---- Status marks, shared by the options: drawn on the caption's cap height (7 rows); the firmware's icons ----------
 
-RUNE = bits_of(["..##.", "#.#.#", ".###.", "..#..", ".###.", "#.#.#", "..##."])
-BOLT = bits_of(["..##", ".##.", "##..", "####", "..##", ".##.", "##.."])
-CHECK = bits_of(["......#", ".....#.", "#...#..", ".#.#...", "..#...."])
+RUNE = bits_of(gen.ICONS["kBluetooth"])
+BOLT = bits_of(gen.ICONS["kBolt"])
+CHECK = bits_of(gen.ICONS["kCheck"])
 BATTERY_W = 12  # body; the nub is one more column
 
 
@@ -133,13 +135,16 @@ class Layout:
     def status(self, c, battery=76, connected=True, charging=False, confirm=None, caption=""):
         bx = self.RIGHT - 1 - BATTERY_W
         if confirm:
+            # confirm: the step of the "connected" confirmation (1 the check, 2 the check and the word).
             word_x = self.RIGHT - self.cap.text_width("CONNECTED")
             check_x = word_x - 3 - len(CHECK[0])
-            # DECISION (proposal): the word only when it clears the caption by a word space; else the check alone.
+            # DECISION (as screen_render.cpp): the word only when it clears the caption by a word space; else the check
+            # alone at the right margin. Where the word fits, the check stands at its place from step 1 on.
             fits = self.LEFT + self.cap.text_width(caption) + 6 <= check_x
-            if confirm == 2 and fits:
-                c.text(self.cap, word_x, self.CAP_TOP, "CONNECTED")
+            if fits:
                 c.blit(check_x, self.CAP_TOP + 2, CHECK)
+                if confirm >= 2:
+                    c.text(self.cap, word_x, self.CAP_TOP, "CONNECTED")
             else:
                 c.blit(self.RIGHT - len(CHECK[0]), self.CAP_TOP + 2, CHECK)
             return
@@ -205,41 +210,6 @@ class Layout:
         c.text(self.cap, self.LEFT, self.CAP_TOP, "UPDATE IN")
         self.number(c, self.large, self.large_adv, self.LEFT, self.level_top, seconds, 1, left=True)
         return c
-
-
-# ---- The current screens (tools/fw/gen_screen_glyphs.py and firmware/core/src/screen_render.cpp), for comparison -----
-
-
-def current_ride(level, cadence, power):
-    large, medium, _, caption = gen.build()
-    c = Canvas()
-    x = 2
-    for ch in "LEVEL":
-        c.blit(x, 2, caption[ch])
-        x += len(caption[ch][0]) + 1
-    c.blit(105, 0, gen.parse(gen.ICONS["kBluetooth"]))
-    c.fill(113, 1, 10, 1)
-    c.fill(113, 6, 10, 1)
-    c.fill(112, 2, 1, 4)
-    c.fill(123, 2, 1, 4)
-    c.fill(124, 3, 1, 2)
-    c.fill(114, 3, (8 * 76 + 50) // 100, 2)
-
-    def num(face, x0, top, value, cells, adv, left):
-        s = str(value)
-        first = 0 if left else cells - len(s)
-        for i, ch in enumerate(s):
-            c.blit(x0 + (first + i) * adv, top, face[ch])
-
-    num(large, 2, 16, level, 2, 25, True)
-    num(medium, 73, 16, cadence, 3, 12, False)
-    num(medium, 73, 40, power, 3, 12, False)
-    for top, unit in ((16, "RPM"), (40, "W")):
-        x = 110
-        for ch in unit:
-            c.blit(x, top + 10, caption[ch])
-            x += len(caption[ch][0]) + 1
-    return c
 
 
 # ---- Rendering -------------------------------------------------------------------------------------------------------
@@ -311,14 +281,12 @@ def render_all(out_dir):
     rides = [(8, 85, 152), (16, 100, 999), (4, 44, 144)]
     compare = []
     for r in rides:
-        compare.append((f"current {r[0]} {r[1]} {r[2]}", current_ride(*r).b, LIT))
         for key, o in opts.OPTIONS.items():
             compare.append((f"{key} {o['name']}", Layout(o).ride(*r).b, LIT))
-    compare.append(("current dim", current_ride(8, 85, 152).b, LIT_DIM))
     for key, o in opts.OPTIONS.items():
         compare.append((f"{key} dim", Layout(o).ride(8, 85, 152).b, LIT_DIM))
     path = out_dir / "ride_compare.png"
-    png.write_png(path, sheet(compare, 4, "ride - current - a - b - c"))
+    png.write_png(path, sheet(compare, 3, "ride - a - b - c"))
     written.append(path)
     for key, o in opts.OPTIONS.items():
         lay = Layout(o)
@@ -474,28 +442,23 @@ WORDS = ["LEVEL", "LEVEL?", "CHECK LEVEL", "LOW BATTERY", "INFO", "UPDATE IN", "
          "BAT", "RST", "ADDR", "0.3.0-DEV", "3912 MV", "3C7A", "100%"]
 
 
+def review_option(o):
+    """The findings of the self-review for one option (an empty list: it passes)."""
+    lay = Layout(o)
+    stems = o.get("stems", {})
+    return (review_numerals(lay.large, stems.get("large", 0), "large")
+            + review_numerals(lay.medium, stems.get("medium", 0), "medium")
+            + review_caption(lay.cap, WORDS))
+
+
 def review():
     report, ok = [], True
-    large, medium, _, caption = gen.build()
-    current = table_bytes([large, medium, {k: gen.parse(v) for k, v in gen.CAPTION.items()}])
-    def as_face(glyphs):
-        return Face({k: ["".join("#" if b else "." for b in r) for r in v] for k, v in glyphs.items()})
-
-    findings = (review_numerals(as_face(large), gen.LARGE["pen"], "large")
-                + review_numerals(as_face(medium), gen.MEDIUM["pen"], "medium"))
-    report.append(f"current: large {len(large['0'][0])}x{len(large['0'])}, medium {len(medium['0'][0])}x"
-                  f"{len(medium['0'])}, caption 3x5: {current} bytes of glyph tables; {len(findings)} findings by the "
-                  "same review (for comparison, not a failure)")
-    report += [f"  current: {p}" for p in findings]
     for key, o in opts.OPTIONS.items():
         lay = Layout(o)
-        stems = o.get("stems", {})
-        problems = (review_numerals(lay.large, stems.get("large", 0), "large")
-                    + review_numerals(lay.medium, stems.get("medium", 0), "medium")
-                    + review_caption(lay.cap, WORDS))
+        problems = review_option(o)
         size = table_bytes([lay.large.g, lay.medium.g, lay.cap.g])
         report.append(f"{key} {o['name']}: large {lay.lw}x{lay.lh}, medium {lay.mw}x{lay.mh}, caption "
-                      f"{lay.cap.height} rows: {size} bytes ({size - current:+d})")
+                      f"{lay.cap.height} rows: {size} bytes of glyph tables")
         report += [f"  {key}: {p}" for p in problems]
         ok = ok and not problems
     return ok, report

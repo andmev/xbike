@@ -23,8 +23,8 @@ using namespace xbike;
 namespace {
 
 // Pixel writes of the most expensive frame: golden "prompt_worst_case" (the lit level block, then the most
-// pixels every number can light): 3 735 since R5 (6 129 before). The bound leaves a little room for layout tweaks.
-constexpr std::uint32_t kMaxPixelWrites = 4000;
+// pixels every number can light): 4 248 with typeface A (3 735 from R5, 6 129 before). The bound leaves a little room.
+constexpr std::uint32_t kMaxPixelWrites = 4500;
 
 struct Frame {
   Framebuffer fb{};
@@ -493,9 +493,16 @@ int changed_rect_bytes(const Framebuffer& a, const Framebuffer& b) {
 constexpr Part kParts[] = {Part::Caption, Part::Status, Part::Level, Part::Cadence,
                            Part::CadenceUnit, Part::Power, Part::PowerUnit};
 
+Box lit_box_in(const Framebuffer& fb, const Rect& region);
+
 }  // namespace
 
 TEST_CASE("screen_render: the ride screen's parts lie in the design area, two columns in, and never overlap") {
+  // The caption and the status marks share the caption band: a long caption ("CHECK LEVEL") reaches into the room
+  // the confirmation's word takes after a short one; the next test shows they never meet on one screen.
+  const auto shares_band = [](Part a, Part b) {
+    return (a == Part::Caption && b == Part::Status) || (a == Part::Status && b == Part::Caption);
+  };
   for (Part a : kParts) {
     const Rect r = part_rect(a);
     CAPTURE(static_cast<int>(a));
@@ -504,9 +511,49 @@ TEST_CASE("screen_render: the ride screen's parts lie in the design area, two co
     CHECK(r.x + r.w <= kDesignArea.w - 2);  // the same margin at the right as at the left
     CHECK(r.y + r.h <= kDesignArea.h);
     for (Part b : kParts) {
-      if (a != b) CHECK_FALSE(overlap(r, part_rect(b)));
+      if (a != b && !shares_band(a, b)) CHECK_FALSE(overlap(r, part_rect(b)));
     }
   }
+}
+
+TEST_CASE("screen_render: the status marks and the confirmation keep a word space clear of every caption") {
+  // DECISION (screen_render.cpp): "CONNECTED" only where it clears the caption by a word space; after "CHECK LEVEL"
+  // the check alone at the right margin. On every screen with the caption band and at every step of the
+  // confirmation, the caption's pixels are untouched and the first status pixel is at least 6 columns after it.
+  for (UiScreen screen : {UiScreen::Ride, UiScreen::LevelPrompt, UiScreen::CheckLevel}) {
+    UiView quiet = ride();
+    quiet.screen = screen;
+    const Framebuffer alone = draw(quiet).fb;
+    const Box caption = lit_box_in(alone, {0, 0, 90, 8});
+    REQUIRE_FALSE(caption.empty());
+    for (bool charging : {false, true}) {
+      for (std::uint8_t step = 0; step <= kConnectedSteps; ++step) {
+        UiView v = quiet;
+        v.charging = charging;
+        v.connected_step = step;
+        const Framebuffer fb = draw(v).fb;
+        CAPTURE(static_cast<int>(screen));
+        CAPTURE(static_cast<int>(step));
+        bool caption_kept = true;
+        for (int y = 0; y < 9; ++y)
+          for (int x = 0; x <= caption.x1; ++x) caption_kept = caption_kept && lit(fb, x, y) == lit(alone, x, y);
+        CHECK(caption_kept);
+        const Box status = lit_box_in(fb, {caption.x1 + 1, 0, kDisplayWidth - caption.x1 - 1, 9});
+        REQUIRE_FALSE(status.empty());
+        CHECK(status.x0 - caption.x1 - 1 >= 6);
+        CHECK(inside(status, part_rect(Part::Status)));
+      }
+    }
+  }
+  // The word appears where it fits: after "LEVEL" and "LEVEL?", not after "CHECK LEVEL" (the check alone, which
+  // covers fewer pixels).
+  UiView prompt = ride();
+  prompt.screen = UiScreen::LevelPrompt;
+  prompt.connected_step = kConnectedSteps;
+  UiView check = prompt;
+  check.screen = UiScreen::CheckLevel;
+  CHECK(lit_box_in(draw(prompt).fb, {45, 0, 82, 9}).x1 - lit_box_in(draw(prompt).fb, {45, 0, 82, 9}).x0 > 60);
+  CHECK(lit_box_in(draw(check).fb, {80, 0, 47, 9}).x1 - lit_box_in(draw(check).fb, {80, 0, 47, 9}).x0 < 7);
 }
 
 TEST_CASE("screen_render: every level 1..16, cadence and power 0..999 fits its part, nothing clipped") {
@@ -560,10 +607,12 @@ TEST_CASE("screen_render: numerals are tabular: one advance per face, a digit's 
 }
 
 TEST_CASE("screen_render: a change of one step rewrites a small, bounded region of the panel") {
-  // Bounds in bytes of the controller's layout (one rectangle of pages x columns): cadence and power stay in two
-  // pages of their 34 columns at either vertical offset; the level in five pages of its 47.
-  constexpr int kMetricBound = 2 * 34;
-  constexpr int kLevelBound = 5 * 47;
+  // Bounds in bytes of the controller's layout (one rectangle of pages x columns): cadence (rows 19..36) and power
+  // (rows 43..60) in three pages of their 37 columns at either vertical offset; the level (rows 19..60) in six pages
+  // of its 47. Typeface A puts the medium numbers on the level's top and baseline, not on page boundaries (two pages
+  // of 34 columns each before).
+  constexpr int kMetricBound = 3 * 37;
+  constexpr int kLevelBound = 6 * 47;
   int worst_cadence = 0, worst_power = 0, worst_level = 0;
   for (int shift = 0; shift <= 1; ++shift) {
     UiView base = ride();
@@ -592,14 +641,15 @@ TEST_CASE("screen_render: a change of one step rewrites a small, bounded region 
   CHECK(worst_cadence <= kMetricBound);
   CHECK(worst_power <= kMetricBound);
   CHECK(worst_level <= kLevelBound);
-  // The confirmation and the boot mark's steps are small too: the status band (one page) and a quarter of the
-  // wordmark (its three pages).
+  // The confirmation and the boot mark's steps are small too: the status part (one page, 71 columns: the check and
+  // the word) and a quarter of the wordmark (its three pages).
+  const int status_columns = part_rect(Part::Status).w;
   UiView a = ride(), b = ride();
   b.connected_step = 1;
-  CHECK(changed_rect_bytes(draw(a).fb, draw(b).fb) <= 1 * 48);
+  CHECK(changed_rect_bytes(draw(a).fb, draw(b).fb) <= 1 * status_columns);
   a = b;
   b.connected_step = 2;
-  CHECK(changed_rect_bytes(draw(a).fb, draw(b).fb) <= 1 * 48);
+  CHECK(changed_rect_bytes(draw(a).fb, draw(b).fb) <= 1 * status_columns);
   for (std::uint8_t step = 1; step < kBootSteps; ++step) {
     UiView p = ride(), q = ride();
     p.screen = q.screen = UiScreen::Boot;
@@ -743,8 +793,8 @@ Box merged(const Box& a, const Box& b) {
 }  // namespace
 
 TEST_CASE("screen_render: the battery fill is the percentage rounded to the nearest of its eight columns") {
-  // The strip battery's inside: x 114..121, y 3..4 (two rows). Only the fill lights it.
-  const Rect inside_battery{114, 3, 8, 2};
+  // The strip battery's inside: x 114..121, y 3..5 (three rows). Only the fill lights it.
+  const Rect inside_battery{114, 3, 8, 3};
   for (int p = 0; p <= 100; ++p) {
     CAPTURE(p);
     UiView v = ride();
@@ -753,7 +803,7 @@ TEST_CASE("screen_render: the battery fill is the percentage rounded to the near
     int n = 0;
     for (int y = inside_battery.y; y < inside_battery.y + inside_battery.h; ++y)
       for (int x = inside_battery.x; x < inside_battery.x + inside_battery.w; ++x) n += lit(fb, x, y) ? 1 : 0;
-    CHECK(n == 2 * ((8 * p + 50) / 100));
+    CHECK(n == 3 * ((8 * p + 50) / 100));
   }
 }
 
@@ -777,7 +827,7 @@ TEST_CASE("screen_render: the status and unit parts are exactly the room their m
         v.ble_connected = connected;
         v.charging = charging;
         v.connected_step = static_cast<std::uint8_t>(step);
-        status = merged(status, lit_box_in(draw(v).fb, {60, 0, kDisplayWidth - 60, 8}));
+        status = merged(status, lit_box_in(draw(v).fb, {45, 0, kDisplayWidth - 45, 9}));
       }
   const Rect sr = part_rect(Part::Status);
   CAPTURE(status.x0);
@@ -788,15 +838,15 @@ TEST_CASE("screen_render: the status and unit parts are exactly the room their m
   CHECK(status.x1 == sr.x + sr.w - 1);
   CHECK(status.y0 == sr.y);
   CHECK(status.y1 == sr.y + sr.h - 1);
-  // Units: the words after the numbers sit at the bottom of their number's rows.
+  // Units: the words after the numbers stand on their number's baseline.
   for (bool safe : {false, true}) {
     UiView v = ride();
     v.safe_mode = safe;
     const Framebuffer fb = draw(v).fb;
     const Rect cu = part_rect(Part::CadenceUnit);
     const Rect pu = part_rect(Part::PowerUnit);
-    const Box c = lit_box_in(fb, {cu.x, 8, cu.w, 28});
-    const Box p = lit_box_in(fb, {pu.x, 36, pu.w, 28});
+    const Box c = lit_box_in(fb, {cu.x, 9, cu.w, 31});
+    const Box p = lit_box_in(fb, {pu.x, 40, pu.w, 24});
     CAPTURE(safe);
     CHECK(c.y0 == cu.y);
     CHECK(c.y1 == cu.y + cu.h - 1);
@@ -813,11 +863,11 @@ TEST_CASE("screen_render: the caption part is as wide as the widest caption") {
                      UiScreen::Info}) {
     UiView v = info();
     v.screen = s;
-    caption = merged(caption, lit_box_in(draw(v).fb, {0, 0, 60, 8}));
+    caption = merged(caption, lit_box_in(draw(v).fb, {0, 0, 90, 9}));
   }
   UiView countdown = info();
   countdown.bootloader_countdown_s = 3;
-  caption = merged(caption, lit_box_in(draw(countdown).fb, {0, 0, 60, 8}));
+  caption = merged(caption, lit_box_in(draw(countdown).fb, {0, 0, 90, 9}));
   const Rect r = part_rect(Part::Caption);
   CAPTURE(caption.x0);
   CAPTURE(caption.x1);
@@ -832,4 +882,31 @@ TEST_CASE("screen_render: the design area is the panel less the burn-in offset a
   CHECK(kDesignArea.y == 0);
   CHECK(kDesignArea.x + kDesignArea.w + kMaxShift == kDisplayWidth);
   CHECK(kDesignArea.y + kDesignArea.h + kMaxShift == kDisplayHeight);
+}
+
+TEST_CASE("screen_render: every screen leaves the burn-in column and row dark, so no pixel leaves the panel at 1/1") {
+  const auto edge_dark = [](const Framebuffer& fb) {
+    for (int y = 0; y < kDisplayHeight; ++y)
+      if (lit(fb, kDisplayWidth - 1, y)) return false;
+    for (int x = 0; x < kDisplayWidth; ++x)
+      if (lit(fb, x, kDisplayHeight - 1)) return false;
+    return true;
+  };
+  for (const Named& n : golden_views()) {
+    CAPTURE(n.name);
+    UiView v = n.view;
+    v.shift_x = 0;
+    v.shift_y = 0;
+    CHECK(edge_dark(draw(v).fb));
+  }
+  // The widest possible values: an unterminated version of the widest glyph, the largest numbers.
+  UiView wide = info();
+  wide.fw_version.fill('W');
+  wide.battery_mv = 65535;
+  wide.reset_reason = 255;
+  wide.address_tail = 0xFFFF;
+  CHECK(edge_dark(draw(wide).fb));
+  UiView fifteen = wide;
+  fifteen.fw_version.back() = '\0';
+  CHECK(draw(fifteen).fb == draw(wide).fb);  // the 16th character of an unterminated version is not drawn
 }

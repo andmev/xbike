@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <string_view>
-#include <tuple>
 
 #include "screen_draw.h"
 #include "screen_font.h"
@@ -79,25 +78,30 @@ void outline_battery(Canvas& c, const Rect& b, int nub_w, int nub_h) {
   c.fill({b.x + b.w, b.y + (b.h - nub_h) / 2, nub_w, nub_h}, true);
 }
 
-// ---- Text (the caption face, one column between letters) -------------------------------------------------------
+// ---- Text (the caption face: a tracking between characters and a few kerned pairs) ------------------------------
 
-constexpr int kTracking = 1;
-
-int text_width(std::string_view s) {
-  int w = 0;
-  for (char ch : s) w += font::glyph(font::kCaption, ch).width + kTracking;
-  return s.empty() ? 0 : w - kTracking;
+// From the left edge of `a` to the left edge of the character after it, `b`.
+int advance(char a, char b, int tracking) {
+  return font::glyph(font::kCaption, a).width + tracking + font::kerning(a, b);
 }
 
-void draw_text(Canvas& c, int x, int y, std::string_view s, bool lit = true) {
-  for (char ch : s) {
-    const font::Glyph g = font::glyph(font::kCaption, ch);
-    blit(c, x, y, g, lit);
-    x += g.width + kTracking;
+int text_width(std::string_view s, int tracking = font::kCaptionTracking) {
+  if (s.empty()) return 0;
+  int w = 0;
+  for (std::size_t i = 0; i + 1 < s.size(); ++i) w += advance(s[i], s[i + 1], tracking);
+  return w + font::glyph(font::kCaption, s.back()).width;
+}
+
+// Labels and words take the caption tracking; values (digits, a version) the tighter value tracking, so they read
+// as one word.
+void draw_text(Canvas& c, int x, int y, std::string_view s, int tracking = font::kCaptionTracking) {
+  for (std::size_t i = 0; i < s.size(); ++i) {
+    blit(c, x, y, font::glyph(font::kCaption, s[i]));
+    if (i + 1 < s.size()) x += advance(s[i], s[i + 1], tracking);
   }
 }
 
-// A one-line text buffer for numbers mixed with words; cut at its capacity (the Info lines fit, see below).
+// A one-line text buffer for numbers mixed with words; cut at its capacity (every Info value fits).
 class Line {
  public:
   Line& add(std::string_view s) {
@@ -120,7 +124,7 @@ class Line {
   }
   std::string_view view() const { return {buf_, len_}; }
 
-  static constexpr std::size_t kCapacity = 24;
+  static constexpr std::size_t kCapacity = 12;
 
  private:
   void push(char ch) {
@@ -130,10 +134,10 @@ class Line {
   std::size_t len_ = 0;
 };
 
-// The longest Info line is "FW " and a version that fills the whole field.
-static_assert(Line::kCapacity >= 3 + std::tuple_size<decltype(UiView::fw_version)>::value);
+// The longest Info value built in a Line: "65535 MV".
+static_assert(Line::kCapacity >= 8);
 
-// ---- Numbers (the rounded numerals, tabular) ---------------------------------------------------------------------
+// ---- Numbers (typeface A's numerals, tabular) --------------------------------------------------------------------
 
 constexpr int kNoValue = -1;
 
@@ -183,47 +187,64 @@ int draw_number(Canvas& c, const NumberField& f, int value, bool lit = true) {
 
 // ---- Layout (pixels; one free column and row are left for the burn-in offset) ----------------------------------
 //
-// A grid of two bands. The caption band (rows 2..6, page 0 at either offset) holds the caption at the left
-// margin and the status marks at the right. The body (rows 16..54) holds the values: the level, large, at the
-// left margin, under its caption; cadence over power at the right, medium, their units after them on the same
-// baseline. The medium numbers sit inside two pages each at either vertical offset (rows 16..31, 40..55), so a
-// change of cadence or power rewrites at most two pages of the panel.
+// Typeface A's grid (docs/typography.md). tools/fw/type_preview.py composes the same screens from the same glyph
+// tables, and its option A is checked against the golden images pixel for pixel (tools/fw/tests/test_type_preview.py).
+//
+// Margins 2 px: content from column 2 to before column 125. The caption band, rows 1..7, holds the caption at the
+// left margin and the status marks on the same cap height at the right. The body stands on one baseline, row 61
+// (exclusive), two rows above the design area's edge so the prompt's block fits under it: the level, large, at the
+// left margin; cadence over power, medium, at the right, sharing the level's top and its baseline; their units in
+// one column, each on its number's baseline.
 
-constexpr int kLeft = 2;    // left margin
+// The glyph sizes this grid is drawn for (screen_font.cpp checks the generated tables against them).
+constexpr int kLargeWidth = 22, kLargeHeight = 42;
+constexpr int kMediumWidth = 11, kMediumHeight = 18;
+constexpr int kCapHeight = 7;
+
+constexpr int kLeft = 2;     // left margin
 constexpr int kRight = 125;  // right margin: content ends before this column (two free columns, as at the left)
-constexpr int kCaptionY = 2;
-constexpr int kBodyTop = 16;
-constexpr int kBaseline = 55;  // the body's bottom edge (exclusive)
+constexpr int kCaptionY = 1;
+constexpr int kBaseline = 61;  // the body's bottom edge (exclusive)
 
-constexpr int kLargeAdvance = 25;  // 22 + 3
-constexpr int kMediumAdvance = 12;  // 10 + 2
-constexpr int kUnitGap = 3;
+constexpr int kLargeAdvance = kLargeWidth + 3;    // digit gap about half the stem
+constexpr int kMediumAdvance = kMediumWidth + 2;
+constexpr int kUnitGap = 3;                       // a number's right edge to its unit
+constexpr int kLevelTop = kBaseline - kLargeHeight;  // 19
+constexpr int kPowerTop = kBaseline - kMediumHeight;  // 43
 
-const NumberField kLevelField{kLeft, kBodyTop, 2, kLargeAdvance, &font::kLarge, true};
-constexpr int kMetricRight = 107;  // right edge (exclusive) of cadence and power
-const NumberField kCadenceField{kMetricRight - 2 * kMediumAdvance - 10, kBodyTop, 3, kMediumAdvance, &font::kMedium,
-                                false};
-const NumberField kPowerField{kMetricRight - 2 * kMediumAdvance - 10, kBaseline - 15, 3, kMediumAdvance,
-                              &font::kMedium, false};
-constexpr int kUnitX = kMetricRight + kUnitGap;
+// The unit column: wide enough for the widest unit, "SAFE" (26 px), ending at the right margin; the numbers are
+// right-aligned to kUnitGap before it.
+constexpr int kUnitX = 99;
+constexpr int kMetricRight = kUnitX - kUnitGap;
+constexpr int kMetricX = kMetricRight - (2 * kMediumAdvance + kMediumWidth);  // 59
 
-// Status marks, right-aligned in the caption band: [rune] [bolt] [battery].
-constexpr Rect kStripBattery{112, 1, 12, 6};  // the nub is column 124
-constexpr int kBoltX = 106;
-constexpr int kRuneX = 105, kRuneChargingX = 99;
+const NumberField kLevelField{kLeft, kLevelTop, 2, kLargeAdvance, &font::kLarge, true};
+const NumberField kCadenceField{kMetricX, kLevelTop, 3, kMediumAdvance, &font::kMedium, false};
+const NumberField kPowerField{kMetricX, kPowerTop, 3, kMediumAdvance, &font::kMedium, false};
+
+// Status marks, right-aligned in the caption band on the cap height: [rune] [bolt] [battery].
+constexpr Rect kStripBattery{kRight - 1 - 12, kCaptionY, 12, kCapHeight};  // 112..123; the nub is column 124
+constexpr int kMarkGap = 3;  // battery to the mark left of it
+constexpr int kBoltGap = 2;  // bolt to the rune
 constexpr std::string_view kConnected = "CONNECTED";
 constexpr int kCheckGap = 3;
+constexpr int kCheckY = kCaptionY + kCapHeight - 5;  // the check (5 rows) on the caption's baseline
+// The confirmation's word is drawn only when it clears the caption by at least this many columns (a word space).
+constexpr int kConfirmClearance = 6;
 
-// LEVEL? and CHECK LEVEL: the level, dark, on a lit rounded block around it.
-constexpr int kBlockPadX = 2, kBlockTop = kBodyTop - 3, kBlockBottom = kBaseline + 3;
+// LEVEL? and CHECK LEVEL: the level, dark, on a lit rounded block around it, rows 16..62.
+constexpr int kBlockPadX = 2, kBlockTop = kLevelTop - 3, kBlockBottom = kBaseline + 2;
 
-// LOW BATTERY: the percent in the large numerals at the level's place, an empty battery at the right.
-const NumberField kPercentField{kLeft, kBodyTop, 3, kLargeAdvance, &font::kLarge, true};
-constexpr Rect kEmptyBattery{93, 28, 28, 14};
+// LOW BATTERY: the percent in the large numerals at the level's place, "%" on the baseline after it, an empty
+// battery right-aligned and centred on the numerals.
+const NumberField kPercentField{kLeft, kLevelTop, 3, kLargeAdvance, &font::kLarge, true};
+constexpr Rect kEmptyBattery{kRight - 2 - 28, kLevelTop + (kLargeHeight - 14) / 2, 28, 14};
 
-// INFO: four lines of captions on the body's grid; the countdown in the large numerals, alone. "UPDATE IN" has
-// one digit: a countdown above 9 (not planned: it counts down from 5) is drawn as 9.
-constexpr int kInfoLineY[4] = {kBodyTop, kBodyTop + 10, kBodyTop + 20, kBodyTop + 30};
+// INFO: four lines of a label and a value on a 12-row pitch ending on the baseline; the values in one column a
+// word space after the widest label. The countdown in the large numerals, alone. "UPDATE IN" has one digit: a
+// countdown above 9 (not planned: it counts down from 5) is drawn as 9.
+constexpr int kInfoPitch = 12;
+constexpr int kInfoValueGap = 5;
 constexpr unsigned kMaxCountdownShown = 9;
 
 
@@ -236,8 +257,12 @@ int level_value(const UiView& v) { return (v.level >= 1 && v.level <= kMaxLevel)
 
 int battery_percent(const UiView& v) { return std::min<int>(v.battery_percent, kMaxPercent); }
 
+// DECISION: at most 15 characters, the field's length when NUL-terminated. Fifteen of the widest caption glyphs
+// (5 px, 1 px apart) end at column 121, inside the right margin; the 16th character of an unterminated field is not
+// drawn (it would reach the column kept free for the burn-in offset).
 std::string_view fw_version(const UiView& v) {
-  const auto end = std::find(v.fw_version.begin(), v.fw_version.end(), '\0');
+  const auto last = v.fw_version.end() - 1;
+  const auto end = std::find(v.fw_version.begin(), last, '\0');
   return {v.fw_version.data(), static_cast<std::size_t>(end - v.fw_version.begin())};
 }
 
@@ -251,26 +276,39 @@ void draw_unit(Canvas& c, const NumberField& f, std::string_view unit) {
 void draw_caption(Canvas& c, std::string_view caption) { draw_text(c, kLeft, kCaptionY, caption); }
 
 // The status marks, or for a moment after a Watch subscribed the "connected" confirmation in their place: first
-// the check alone, then the check and the word.
-void draw_status(Canvas& c, const UiView& v) {
+// the check, then the check and the word.
+void draw_status(Canvas& c, const UiView& v, std::string_view caption) {
   if (v.connected_step > 0) {
     const int word_x = kRight - text_width(kConnected);
-    blit(c, word_x - kCheckGap - font::kCheck.width, kCaptionY, font::kCheck);
-    if (v.connected_step >= kConnectedSteps) draw_text(c, word_x, kCaptionY, kConnected);
+    const int check_x = word_x - kCheckGap - font::kCheck.width;
+    // DECISION: the word only where it clears the caption by a word space ("LEVEL", "LEVEL?"); after a longer
+    // caption ("CHECK LEVEL") the check alone, at the right margin. Where the word fits, the check stands at its
+    // place from the first step, so it does not move when the word appears.
+    if (kLeft + text_width(caption) + kConfirmClearance <= check_x) {
+      blit(c, check_x, kCheckY, font::kCheck);
+      if (v.connected_step >= kConnectedSteps) draw_text(c, word_x, kCaptionY, kConnected);
+    } else {
+      blit(c, kRight - font::kCheck.width, kCheckY, font::kCheck);
+    }
     return;
   }
-  const int rune_x = v.charging ? kRuneChargingX : kRuneX;
-  // Connected: the rune; not connected: the same rune, lighter.
-  if (v.ble_connected) {
-    blit(c, rune_x, 0, font::kBluetooth);
-  } else {
-    blit_light(c, rune_x, 0, font::kBluetooth);
-  }
-  if (v.charging) blit(c, kBoltX, 0, font::kBolt);
-  outline_battery(c, kStripBattery, 1, 2);
+  outline_battery(c, kStripBattery, 1, 3);
   const int inner = kStripBattery.w - 4;
   c.fill({kStripBattery.x + 2, kStripBattery.y + 2, (inner * battery_percent(v) + 50) / 100, kStripBattery.h - 4},
          true);
+  int x = kStripBattery.x - kMarkGap;
+  if (v.charging) {
+    x -= font::kBolt.width;
+    blit(c, x, kCaptionY, font::kBolt);
+    x -= kBoltGap;
+  }
+  x -= font::kBluetooth.width;
+  // Connected: the rune; not connected: the same rune, lighter.
+  if (v.ble_connected) {
+    blit(c, x, kCaptionY, font::kBluetooth);
+  } else {
+    blit_light(c, x, kCaptionY, font::kBluetooth);
+  }
 }
 
 void draw_metrics(Canvas& c, const UiView& v) {
@@ -285,7 +323,7 @@ void draw_metrics(Canvas& c, const UiView& v) {
 // changes, and on a prompt the level is dark on a lit block.
 void draw_ride(Canvas& c, const UiView& v, std::string_view caption, bool ask) {
   draw_caption(c, caption);
-  draw_status(c, v);
+  draw_status(c, v, caption);
   const int level = level_value(v);
   if (ask) {
     const int digits = digits_of(level, kLevelField.cells).count;
@@ -312,10 +350,21 @@ void draw_info(Canvas& c, const UiView& v) {
     return;
   }
   draw_caption(c, "INFO");
-  draw_text(c, kLeft, kInfoLineY[0], Line().add("FW ").add(fw_version(v)).view());
-  draw_text(c, kLeft, kInfoLineY[1], Line().add("BAT ").add_decimal(v.battery_mv).add(" MV").view());
-  draw_text(c, kLeft, kInfoLineY[2], Line().add("RST ").add_decimal(v.reset_reason).view());
-  draw_text(c, kLeft, kInfoLineY[3], Line().add("ADDR ").add_hex4(v.address_tail).view());
+  constexpr std::string_view kLabels[] = {"FW", "BAT", "RST", "ADDR"};
+  constexpr int kLines = 4;
+  Line battery, reset, address;
+  battery.add_decimal(v.battery_mv).add(" MV");
+  reset.add_decimal(v.reset_reason);
+  address.add_hex4(v.address_tail);
+  const std::string_view values[kLines] = {fw_version(v), battery.view(), reset.view(), address.view()};
+  int value_x = 0;
+  for (std::string_view label : kLabels) value_x = std::max(value_x, text_width(label));
+  value_x += kLeft + kInfoValueGap;
+  for (int k = 0; k < kLines; ++k) {
+    const int top = kBaseline - kCapHeight - kInfoPitch * (kLines - 1 - k);
+    draw_text(c, kLeft, top, kLabels[k]);
+    draw_text(c, value_x, top, values[k], font::kValueTracking);
+  }
 }
 
 // The boot mark: the wordmark centred, wiped in from the left over kBootSteps frames. Vertically its x-height band
@@ -353,18 +402,21 @@ int clamped_shift(std::uint8_t shift) { return std::min<int>(shift, kMaxShift); 
 
 Rect part_rect(Part p) {
   switch (p) {
-    case Part::Caption: return {kLeft, kCaptionY, 45, font::kCaption.height};  // "LOW BATTERY" is the widest
+    // "LOW BATTERY" and "CHECK LEVEL" are the widest captions.
+    case Part::Caption: return {kLeft, kCaptionY, text_width("LOW BATTERY"), kCapHeight};
     case Part::Status: {
+      // The marks, or the confirmation: its check and word reach furthest left (after "LEVEL" and "LEVEL?").
       const int left = kRight - text_width(kConnected) - kCheckGap - font::kCheck.width;
-      return {left, 0, kRight - left, 8};
+      return {left, kCaptionY, kRight - left, kCapHeight};
     }
     case Part::Level: return kLevelField.rect();
     case Part::Cadence: return kCadenceField.rect();
-    case Part::CadenceUnit: return {kUnitX, kCadenceField.top + 10, kRight - kUnitX, font::kCaption.height};
+    case Part::CadenceUnit:
+      return {kUnitX, kCadenceField.top + kMediumHeight - kCapHeight, kRight - kUnitX, kCapHeight};
     case Part::Power: return kPowerField.rect();
     case Part::PowerUnit:
     case Part::kCount:
-    default: return {kUnitX, kPowerField.top + 10, kRight - kUnitX, font::kCaption.height};
+    default: return {kUnitX, kPowerField.top + kMediumHeight - kCapHeight, kRight - kUnitX, kCapHeight};
   }
 }
 

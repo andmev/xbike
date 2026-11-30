@@ -10,8 +10,8 @@ namespace g = gen;
 
 namespace {
 
-template <std::size_t N>
-constexpr std::size_t count_of(const std::uint8_t (&)[N]) {
+template <typename T, std::size_t N>
+constexpr std::size_t count_of(const T (&)[N]) {
   return N;
 }
 
@@ -41,20 +41,33 @@ constexpr bool bitmap_ok(const std::uint8_t (&)[B], std::uint8_t width, std::uin
 }
 
 static_assert(face_ok(g::kLargeWidths, g::kLargeOffsets, g::kLargeChars, g::kLargeBits, g::kLargeHeight, 22) &&
-                  g::kLargeHeight == 39,
-              "large numerals: 22 x 39 cells");
-static_assert(face_ok(g::kMediumWidths, g::kMediumOffsets, g::kMediumChars, g::kMediumBits, g::kMediumHeight, 10) &&
-                  g::kMediumHeight == 15,
-              "medium numerals: 10 x 15 cells");
+                  g::kLargeHeight == 42,
+              "large numerals: 22 x 42 cells");
+static_assert(face_ok(g::kMediumWidths, g::kMediumOffsets, g::kMediumChars, g::kMediumBits, g::kMediumHeight, 11) &&
+                  g::kMediumHeight == 18,
+              "medium numerals: 11 x 18 cells");
 static_assert(face_ok(g::kCaptionWidths, g::kCaptionOffsets, g::kCaptionChars, g::kCaptionBits, g::kCaptionHeight,
                       0) &&
-                  g::kCaptionHeight == 5,
-              "captions: 5 rows, at most 5 columns");
+                  g::kCaptionHeight == 7,
+              "captions: 7 rows, at most 5 columns");
+
+// The kerning table: two characters per pair, one adjustment per pair, each pulling in by at most one pixel (the
+// tracking stays positive).
+constexpr bool kerning_ok() {
+  constexpr std::size_t kPairs = sizeof(g::kKern) / sizeof(g::kKern[0]);
+  if (sizeof(g::kKernPairs) != 2 * kPairs + 1) return false;
+  for (std::int8_t k : g::kKern) {
+    if (k < -1 || k > 0) return false;
+  }
+  return g::kCaptionTracking >= 1 && g::kValueTracking >= 1;
+}
+static_assert(kerning_ok(), "caption kerning");
 static_assert(bitmap_ok(g::kWordmarkBits, g::kWordmarkWidth, g::kWordmarkHeight) && g::kWordmarkWidth <= 125 &&
                   g::kWordmarkHeight <= 24,
               "wordmark");
-static_assert(bitmap_ok(g::kBluetoothBits, g::kBluetoothWidth, g::kBluetoothHeight) && g::kBluetoothHeight <= 8,
-              "Bluetooth rune: inside the caption band");
+static_assert(bitmap_ok(g::kBluetoothBits, g::kBluetoothWidth, g::kBluetoothHeight) &&
+                  g::kBluetoothHeight == g::kCaptionHeight,
+              "Bluetooth rune: the caption's cap height");
 static_assert(bitmap_ok(g::kBoltBits, g::kBoltWidth, g::kBoltHeight) && g::kBoltHeight <= 8, "bolt");
 static_assert(bitmap_ok(g::kHandBits, g::kHandWidth, g::kHandHeight) &&
                   bitmap_ok(g::kSparkleBits, g::kSparkleWidth, g::kSparkleHeight) &&
@@ -84,6 +97,8 @@ constexpr bool celebration_ok() {
 static_assert(celebration_ok(), "celebration frames");
 static_assert(bitmap_ok(g::kCheckBits, g::kCheckWidth, g::kCheckHeight) && g::kCheckHeight <= 8, "check");
 
+constexpr char upper(char c) { return (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c; }
+
 bool find(const Face& face, char c, Glyph& out) {
   for (std::size_t i = 0; i < face.count; ++i) {
     if (face.chars[i] == c) {
@@ -97,10 +112,21 @@ bool find(const Face& face, char c, Glyph& out) {
 }  // namespace
 
 Glyph glyph(const Face& face, char c) {
-  const char upper = (c >= 'a' && c <= 'z') ? static_cast<char>(c - 'a' + 'A') : c;
   Glyph found;
-  if (find(face, upper, found) || find(face, '?', found)) return found;
+  if (find(face, upper(c), found) || find(face, '?', found)) return found;
   return Glyph{0, face.height, nullptr};
+}
+
+const int kCaptionTracking = g::kCaptionTracking;
+const int kValueTracking = g::kValueTracking;
+
+int kerning(char a, char b) {
+  const char ua = upper(a);
+  const char ub = upper(b);
+  for (std::size_t i = 0; i < count_of(g::kKern); ++i) {
+    if (g::kKernPairs[2 * i] == ua && g::kKernPairs[2 * i + 1] == ub) return g::kKern[i];
+  }
+  return 0;
 }
 
 const Face kLarge{g::kLargeChars, count_of(g::kLargeWidths), g::kLargeWidths, g::kLargeOffsets, g::kLargeBits,
