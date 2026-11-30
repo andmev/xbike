@@ -42,7 +42,8 @@ struct ControlConfig {
 	std::uint16_t promote_permille = 0;
 	// The most data bytes one device write may carry (on the board: i2c1's zephyr,concat-buf-size
 	// minus the control byte). Larger rectangles, the whole panel included, go out as several
-	// writes of whole pages (frame_regions.h split_rows). At least kDisplayWidth.
+	// writes of whole pages (frame_regions.h split_rows). Clamped to kDisplayWidth (one page
+	// row: a band is never narrower than a page) .. kFramebufferBytes.
 	std::uint16_t max_write_bytes = kFramebufferBytes;
 };
 
@@ -83,7 +84,7 @@ class PanelControl {
 	// Full, Failed, or Skipped when the content is known (nothing to repair).
 	Shown repair(std::int64_t now_ms);
 	// Forget what the panel shows: the next show() writes the whole panel, and repair() is
-	// wanted. The engine calls it after a bus recovery; this class after every failed call.
+	// wanted. This class calls it after every failed call (a bus recovery only follows one).
 	void invalidate() { content_known_ = false; }
 	// The panel RAM is believed to hold shadow(): the last write of the whole panel, and every
 	// write since, succeeded, and no device call failed since.

@@ -469,26 +469,32 @@ TEST_CASE("panel: with a write size cap no write is larger, and the oracle still
     d.max_write_bytes = cap;  // a larger write fails as on the board (-ENOSPC)
     ControlConfig cfg = kConfig;
     cfg.max_write_bytes = cap;
+    // Whole-panel writes also while the content is known (refresh, promotion): a failure in one of
+    // their later bands must make it unknown too.
+    cfg.full_refresh_ms = 20000;
+    cfg.promote_permille = 750;
     PanelControl c(d, cfg);
     c.bring_up();
     REQUIRE(c.content_known());
     CHECK(c.traffic().writes == 1024u / cap);  // the clear, in bands
     REQUIRE(c.apply_power(UiBrightness::Dim));
+    d.fail_permille = 15;  // any call, any band
+    d.fail_seed = cap;
     Framebuffer f{};
     bool must_be_full = true;
-    int partials = 0;
+    int partials = 0, late_failures = 0;
     for (int step = 0; step < 4000; ++step) {
-      d.fail_next = rnd() % 20 == 0 ? 1 : 0;
       if (rnd() % 10 < 8) {
         for (std::uint32_t k = rnd() % 6; k > 0; --k) flip(f, static_cast<int>(rnd() % 128), static_cast<int>(rnd() % 64));
       } else {
         for (auto& b : f) b = static_cast<std::uint8_t>(rnd());
       }
       const std::size_t n = d.calls.size();
-      const Shown s = show(c, f);
+      const Shown s = show(c, f, step * 1000);
       if (s == Shown::Failed) {
         must_be_full = true;
         REQUIRE(d.calls.back().rc != 0);  // it stopped at the failing write
+        late_failures += d.calls.size() - n >= 2;
         continue;
       }
       REQUIRE(d.shows(pages_of(f)));
@@ -506,7 +512,109 @@ TEST_CASE("panel: with a write size cap no write is larger, and the oracle still
       }
     }
     CHECK(partials > 1000);
+    if (cap < 512) CHECK(late_failures >= 5);  // band 2 or later of a multi-band write failed
     CHECK(d.oversize_writes == 0);
     CHECK(d.invalid_writes == 0);
+  }
+}
+
+// The review's gap: a failure in band 2, 3 or 4 of a whole-panel write (here one the content was
+// known for: the refresh, or a promoted rectangle) and in band 2 of a large rectangle. Each must
+// make the content unknown, so the next frame rewrites the whole panel, which then equals it.
+TEST_CASE("panel: a failure in a later band of a multi-band write forces a whole rewrite") {
+  const auto rig = [](RecordingPanel& d, PanelControl& c) {
+    c.bring_up();
+    REQUIRE(c.apply_power(UiBrightness::Dim));
+    REQUIRE(show(c, pattern(1), 0) == Shown::Full);  // after the wake
+    REQUIRE(c.content_known());
+    REQUIRE(d.shows(pages_of(pattern(1))));
+  };
+  ControlConfig cfg = kConfig;
+  cfg.max_write_bytes = 256;  // the board: a whole panel is 4 bands of 2 pages
+  cfg.full_refresh_ms = 60000;
+  cfg.promote_permille = 750;
+  for (int band = 2; band <= 4; ++band) {
+    for (const bool by_refresh : {true, false}) {
+      RecordingPanel d;
+      d.max_write_bytes = 256;
+      PanelControl c(d, cfg);
+      rig(d, c);
+      Framebuffer f = pattern(1);
+      std::int64_t at = 1000;
+      if (by_refresh) {
+        flip(f, 3, 3);  // a one-pixel change, but the refresh is due
+        at = 60000;
+      } else {
+        f = pattern(2);  // changes everywhere: promoted to the whole panel
+      }
+      d.fail_at = band;
+      const std::size_t n = d.calls.size();
+      CHECK(show(c, f, at) == Shown::Failed);
+      REQUIRE(d.calls.size() == n + static_cast<std::size_t>(band));  // stopped at the failing band
+      CHECK(d.calls.back().region == Region{static_cast<std::uint8_t>(2 * (band - 1)), 2, 0, 128});
+      CHECK_FALSE(c.content_known());
+      // The next frame differs by one pixel only: still the whole panel, in 4 bands.
+      flip(f, 100, 60);
+      const std::size_t m = d.calls.size();
+      CHECK(show(c, f, at + 1000) == Shown::Full);
+      CHECK(d.calls.size() == m + 4);
+      CHECK(d.shows(pages_of(f)));
+      CHECK(c.content_known());
+    }
+  }
+  // Band 2 of a large rectangle: 6 pages x 100 columns (600 B < 75 %), 3 bands of 2 pages.
+  RecordingPanel d;
+  d.max_write_bytes = 256;
+  PanelControl c(d, cfg);
+  rig(d, c);
+  Framebuffer f = pattern(1);
+  flip(f, 10, 8);    // page 1, column 10
+  flip(f, 109, 55);  // page 6, column 109
+  d.fail_at = 2;
+  const std::size_t n = d.calls.size();
+  CHECK(show(c, f, 1000) == Shown::Failed);
+  REQUIRE(d.calls.size() == n + 2);
+  CHECK(d.calls[n].region == Region{1, 2, 10, 100});
+  CHECK(d.calls[n + 1].region == Region{3, 2, 10, 100});
+  CHECK_FALSE(c.content_known());
+  flip(f, 50, 30);
+  const std::size_t m = d.calls.size();
+  CHECK(show(c, f, 2000) == Shown::Full);
+  CHECK(d.calls.size() == m + 4);
+  CHECK(d.shows(pages_of(f)));
+}
+
+// The cap is clamped to one page row (a band is at least one page of the rectangle's width) and
+// to a frame: no write ever exceeds the clamped cap, at the boundary values.
+TEST_CASE("panel: the write size cap is clamped to 128 .. 1024 bytes") {
+  struct Case {
+    std::uint16_t asked;
+    std::size_t effective;
+  };
+  for (const Case k : {Case{0, 128}, Case{1, 128}, Case{127, 128}, Case{128, 128}, Case{129, 128},
+                       Case{255, 255}, Case{256, 256}, Case{1023, 1023}, Case{1024, 1024}, Case{1025, 1024},
+                       Case{65535, 1024}}) {
+    RecordingPanel d;
+    d.max_write_bytes = k.effective;  // a write above the clamped cap would fail and be counted
+    ControlConfig cfg = kConfig;
+    cfg.max_write_bytes = k.asked;
+    PanelControl c(d, cfg);
+    c.bring_up();
+    REQUIRE(c.content_known());
+    const std::size_t per = k.effective / 128;
+    CHECK(c.traffic().writes == (8 + per - 1) / per);  // the clear in bands of whole pages
+    REQUIRE(c.apply_power(UiBrightness::Dim));
+    for (std::uint32_t i = 1; i <= 30; ++i) {
+      Framebuffer f = pattern(i);
+      if (i % 2 == 0) {
+        f = pattern(i - 1);
+        flip(f, static_cast<int>(i * 3), static_cast<int>(i * 2));
+      }
+      REQUIRE(show(c, f) != Shown::Failed);
+      REQUIRE(d.shows(pages_of(f)));
+    }
+    CHECK(d.oversize_writes == 0);
+    for (const auto& call : d.calls)
+      if (call.op == RecordingPanel::Op::Write) CHECK(call.region.bytes() <= k.effective);
   }
 }

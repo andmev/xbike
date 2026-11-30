@@ -187,7 +187,9 @@ void DisplayEngine::pass()
 	target_ = want_;
 	k_mutex_unlock(&lock_);
 
-	(void)apply_power(target_);
+	const PanelControl::Power before = panel_.power();
+	const bool woke = apply_power(target_) && target_ != UiBrightness::Off &&
+			  (before == PanelControl::Power::Off || before == PanelControl::Power::Unknown);
 	if (have_frame) {
 		if (target_ == UiBrightness::Off) {
 			atomic_inc(&dropped_);  // never written to a panel that is to be blank
@@ -209,9 +211,11 @@ void DisplayEngine::pass()
 			}
 		}
 	} else if (repair_wanted() && panel_.power() != PanelControl::Power::Unknown &&
-		   k_uptime_get() >= retry_at_) {
-		// Lit, and a failed call or a recovery left the panel unknown, and no frame came:
-		// rewrite the whole panel with what it should show.
+		   (woke || k_uptime_get() >= retry_at_)) {
+		// Lit, and a failed call left the panel unknown, and no frame came: rewrite the whole
+		// panel with what it should show. After backoff_ms; at once, one attempt, when this
+		// pass just woke the panel (the rider is looking: no stale picture for the rest of
+		// the back-off). Bounded: a later failure sets retry_at_ again.
 		const perf::Stamp write_start = perf::begin();
 		const bool ok = panel_.repair(k_uptime_get()) == Shown::Full;
 		perf::display_write(write_start, ok, true, panel_.traffic().bus_bytes, panel_.traffic().writes);
@@ -235,8 +239,7 @@ void DisplayEngine::pass()
 			LOG_WRN("display: %u errors in a row, pausing %u ms each time until a call succeeds",
 				in_a_row, config_.backoff_ms);
 		}
-		device_.recover();
-		panel_.invalidate();  // a recovered bus: the panel may show anything
+		device_.recover();  // the failure that led here already made the content unknown
 		backoff_until_ = k_uptime_get() + config_.backoff_ms;
 	}
 }

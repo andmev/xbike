@@ -89,8 +89,9 @@ inline bool bounding_region(const PageSpans &spans, Region &out)
 }
 
 // The writes that carry `r` when one write may hold at most `max_bytes` data bytes (the I2C
-// concatenation buffer minus the control byte; max_bytes >= kDisplayWidth): bands of whole pages,
-// as many pages per write as fit, top to bottom.
+// concatenation buffer minus the control byte): bands of whole pages, as many pages per write as
+// fit, top to bottom. A band is at least one page row of r.cols bytes, so every part is within
+// max_bytes only when max_bytes >= r.cols; PanelControl clamps its cap to kDisplayWidth.
 struct RegionWrites {
 	int count = 0;
 	Region parts[kPages];

@@ -26,9 +26,10 @@ class RecordingPanel final : public DisplayDevice {
   };
 
   int start() override { return record(Op::Start, {}, 0, 0); }
-  // A successful write lands in ram; a failed one fills its region with garbage (a transfer cut
-  // anywhere: the panel may then show anything there). A write outside the panel is a bug of the
-  // caller: -EINVAL, and it is counted.
+  // A successful write lands in ram. An injected failure of any call scribbles over the WHOLE
+  // panel RAM (a glitch on the bus may have landed anywhere, a command byte taken as data may have
+  // moved the address window): the logic must not trust any of it afterwards. A write outside the
+  // panel or above the cap is a bug of the caller: -EINVAL / -ENOSPC, counted, RAM untouched.
   int write(const Region& r, const std::uint8_t* data) override {
     if (!r.valid() || data == nullptr) {
       ++invalid_writes;
@@ -39,13 +40,13 @@ class RecordingPanel final : public DisplayDevice {
       return record(Op::Write, r, 0, -28);
     }
     const int rc = record(Op::Write, r, 0, next_rc());
-    for (int p = 0; p < r.pages; ++p) {
-      for (int c = 0; c < r.cols; ++c) {
-        const std::size_t at = static_cast<std::size_t>((r.page0 + p) * kDisplayWidth + r.col0 + c);
-        ram.bytes[at] = rc == 0 ? data[p * r.cols + c] : static_cast<std::uint8_t>(0xA5 ^ (p * 31 + c));
-      }
-    }
     if (rc == 0) {
+      for (int p = 0; p < r.pages; ++p) {
+        for (int c = 0; c < r.cols; ++c) {
+          const std::size_t at = static_cast<std::size_t>((r.page0 + p) * kDisplayWidth + r.col0 + c);
+          ram.bytes[at] = data[p * r.cols + c];
+        }
+      }
       ++writes_ok;
       data_bytes += r.bytes();
       bus_bytes += app::display::write_bus_bytes(r.bytes());
@@ -69,9 +70,15 @@ class RecordingPanel final : public DisplayDevice {
 
   // The board's limit: i2c1's zephyr,concat-buf-size minus the control byte (-ENOSPC above it).
   std::size_t max_write_bytes = kFramebufferBytes;
-  // Failure injection: the next `fail_next` calls fail; or every call while fail_all.
+  // Failure injection: the next `fail_next` calls fail; the `fail_at`-th call from now (1 = the
+  // next one) fails; each call fails with probability fail_permille / 1000 (deterministic
+  // generator, seed `fail_seed`); every call fails while fail_all.
   int fail_next = 0;
+  int fail_at = 0;
+  std::uint32_t fail_permille = 0;
+  std::uint32_t fail_seed = 1;
   bool fail_all = false;
+  std::uint64_t injected = 0;
 
   std::vector<Call> calls;
   PageFrame ram{};
@@ -83,12 +90,21 @@ class RecordingPanel final : public DisplayDevice {
 
  private:
   int next_rc() {
-    if (fail_all) return -5;
+    bool fail = fail_all;
     if (fail_next > 0) {
       --fail_next;
-      return -5;
+      fail = true;
     }
-    return 0;
+    if (fail_at > 0 && --fail_at == 0) fail = true;
+    if (fail_permille != 0) {
+      fail_seed = fail_seed * 1664525u + 1013904223u;
+      if ((fail_seed >> 8) % 1000 < fail_permille) fail = true;
+    }
+    if (!fail) return 0;
+    ++injected;
+    for (std::size_t i = 0; i < sizeof(ram.bytes); ++i)
+      ram.bytes[i] = static_cast<std::uint8_t>(0xA5 ^ (i * 31) ^ injected);
+    return -5;
   }
   int record(Op op, const Region& r, std::uint8_t arg, int rc) {
     calls.push_back(Call{op, r, arg, rc});

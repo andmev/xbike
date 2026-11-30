@@ -475,7 +475,8 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   67 bytes per frame instead of 1036, **6.7 to 8.7 s of bus-active time per hour** instead of 73.5 to 75.4 (over 0
   to 300 µs of driver time per transaction) [derived from the driver and the replay; the per-transaction time is
   measured on the board with `parse_perf.py`, FW3.8]. One whole-panel write is 4 writes of 2 pages: 1072 bytes,
-  8 transactions, ≈ 24.2 ms of wire time; worst case 8 × 100 ms at the timeout.
+  8 transactions, ≈ 24.2 ms of wire time; a failing write stops at the first failed transaction, so a frame
+  costs at most about 100 ms more than its wire time (one transaction at the timeout).
 - Contrast: two levels, **full** (the panel maximum, `0xFF`) and **dim** (the lowest value that stays readable in the
   room; `0x10` until then), Kconfig `XBIKE_DISPLAY_CONTRAST_FULL` / `_DIM`, chosen on the bench in FW3.8 / X8 and
   measured for current in FW5.3. A wake sets the contrast before it unblanks.
@@ -489,7 +490,8 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   normally, as the whole panel (see partial updates). After 3 failures in a row the adapter recovers the bus
   (`i2c_recover_bus`) and leaves it alone for 5 s (`XBIKE_DISPLAY_BACKOFF_MS`), then one attempt per pause until a
   call succeeds; a power state that failed, or a lit panel whose content is unknown, is retried with the next request
-  or after 5 s. The panel is not re-initialised (the driver cannot): the whole-panel writes above and the contrast
+  or after 5 s; a wake that finds the panel content unknown rewrites it at once, one attempt, without waiting for
+  those 5 s (no stale picture at the moment the rider looks). The panel is not re-initialised (the driver cannot): the whole-panel writes above and the contrast
   sent at every wake repair a corrupted picture or brightness, but a panel that lost its configuration
   (a reset by a loose wire, D11, D19) stays wrong until the device restarts. An absent display disables the adapter;
   the device works without it (D1). Counters (frames written, skipped, dropped, whole-panel writes, errors, pauses,

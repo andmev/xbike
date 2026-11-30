@@ -7,6 +7,12 @@ namespace xbike::app::display {
 PanelControl::PanelControl(DisplayDevice &device, const ControlConfig &config)
     : device_(device), config_(config)
 {
+	// split_rows() keeps a write within the cap only if the cap holds one page row.
+	if (config_.max_write_bytes < kDisplayWidth) {
+		config_.max_write_bytes = kDisplayWidth;
+	} else if (config_.max_write_bytes > kFramebufferBytes) {
+		config_.max_write_bytes = kFramebufferBytes;
+	}
 }
 
 void PanelControl::bring_up()
