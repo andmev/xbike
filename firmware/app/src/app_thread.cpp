@@ -127,6 +127,9 @@ void AppThread::execute(const Command &c)
 	case CommandType::SetBatteryLevel:
 		adapters_.ble->set_battery_level(c.battery_level.percent);
 		break;
+	case CommandType::SetBatteryStatus:  // ble adapter (R7): Battery Level Status
+		adapters_.ble->set_battery_status(c.battery_status);
+		break;
 	case CommandType::AdvStart:
 		adapters_.ble->adv_start(c.adv_start.interval_units);
 		break;

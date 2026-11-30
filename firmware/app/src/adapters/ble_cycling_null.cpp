@@ -20,6 +20,11 @@ class NullBleCycling final : public BleCycling {
 	void notify_csc(const NotifyCsc &) override { LOG_DBG("NotifyCsc"); }
 	void notify_cps(const NotifyCps &c) override { LOG_DBG("NotifyCps len %u", c.len); }
 	void set_battery_level(std::uint8_t percent) override { LOG_DBG("SetBatteryLevel %u", percent); }
+	void set_battery_status(const SetBatteryStatus &s) override
+	{
+		LOG_DBG("SetBatteryStatus usb %u charging %u state %u", s.external_power, s.charging,
+			static_cast<unsigned>(s.state));
+	}
 	void adv_start(std::uint16_t interval_units) override { LOG_DBG("AdvStart %u", interval_units); }
 	void adv_stop() override { LOG_DBG("AdvStop"); }
 	void disconnect_all() override { LOG_DBG("DisconnectAll"); }

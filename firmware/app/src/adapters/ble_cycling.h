@@ -6,12 +6,15 @@
 //   BleConnected{conn}, BleDisconnected{conn}, BleSubscribed{conn, Csc|Cps|Battery, enabled}
 // Executes (always called on the app thread, never concurrently):
 //   NotifyCsc -> notify_csc, NotifyCps -> notify_cps, SetBatteryLevel -> set_battery_level,
-//   AdvStart -> adv_start, AdvStop -> adv_stop, DisconnectAll -> disconnect_all
+//   SetBatteryStatus -> set_battery_status, AdvStart -> adv_start, AdvStop -> adv_stop,
+//   DisconnectAll -> disconnect_all
 // Threading: command methods run on the app thread and must not block for long (bt_gatt_notify
 //   may wait for a buffer; that is acceptable). Callbacks only build an Event and post it; they
 //   never call AppCore and never take locks shared with the app thread.
-// Order: set_battery_level() may arrive BEFORE init() (the Boot event is handled before the radio
-//   starts, 5.6): keep the value and publish it once the services exist.
+// Order: set_battery_level() and set_battery_status() may arrive BEFORE init() (the Boot event is
+//   handled before the radio starts, 5.6): keep the values and publish them once the services exist.
+// Battery (Apple ADG ch. 33): a level change is notified on Battery Level only, a power-state
+//   change (set_battery_status) on Battery Level Status only.
 #include <cstdint>
 
 #include <xbike/app_events.h>
@@ -28,6 +31,7 @@ class BleCycling {
 	virtual void notify_csc(const NotifyCsc &c) = 0;
 	virtual void notify_cps(const NotifyCps &c) = 0;
 	virtual void set_battery_level(std::uint8_t percent) = 0;
+	virtual void set_battery_status(const SetBatteryStatus &s) = 0;
 	virtual void adv_start(std::uint16_t interval_units) = 0;  // 0.625 ms units
 	virtual void adv_stop() = 0;
 	virtual void disconnect_all() = 0;

@@ -28,6 +28,7 @@ enum xbike_ble_value {
 	XBIKE_BLE_FIRMWARE_VERSION, /* DIS 0x2A26 and the Diagnostics firmware characteristic */
 	XBIKE_BLE_DIAG_STATUS,
 	XBIKE_BLE_DIAG_JOURNAL,
+	XBIKE_BLE_SERIAL_NUMBER, /* DIS 0x2A25 (serial_number.h) */
 };
 
 /* Writes the value into `out` (at most `max` bytes) and returns its length. Bluetooth RX thread. */
