@@ -1315,3 +1315,85 @@ TEST_CASE("ui_model: U36 a message that appears mid-hold consumes the rest of it
   CHECK(steps == 0);  // also after the message has gone (5 s)
   CHECK(r.m.view().brightness == UiBrightness::Full);
 }
+
+// ---- Mutation campaign (after the screens redesign): boot mark and confirmation edges ------------------------------
+
+TEST_CASE("ui: the confirmation shows on LEVEL? and CHECK LEVEL as on the ride screen") {
+  {
+    Rig r;
+    r.pulse(kT0 + 10);
+    r.activity(ActivityEvent::BecameActive, kT0 + 20);
+    CHECK(r.screen() == UiScreen::LevelPrompt);
+    r.set(subscribed(r.status), kT0 + sec(1));
+    CHECK(r.screen() == UiScreen::LevelPrompt);
+    CHECK(r.m.view().connected_step == 1);
+  }
+  {
+    Rig r;
+    r.pulse(kT0 + 10);
+    UiStatus s = r.status;
+    s.trust = TrustState::CONFLICT;
+    r.set(s, kT0 + 20);
+    CHECK(r.screen() == UiScreen::CheckLevel);
+    r.set(subscribed(s), kT0 + sec(1));
+    CHECK(r.screen() == UiScreen::CheckLevel);
+    CHECK(r.m.view().connected_step == 1);
+  }
+}
+
+TEST_CASE("ui: nothing is confirmed at tick 0 without a subscription (a wake or an unsubscribe at the first tick)") {
+  UiModel m{UiConfig()};
+  m.on_pulse(0);
+  CHECK(m.view().screen == UiScreen::Ride);
+  CHECK(m.view().connected_step == 0);
+  UiStatus s;
+  s.ble_connected = true;
+  m.set_status(s, 0);
+  CHECK(m.view().connected_step == 0);
+  s.ble_subscribed = true;
+  m.set_status(s, 0);
+  CHECK(m.view().connected_step == 1);  // a real subscription at tick 0 is shown
+}
+
+TEST_CASE("ui: a wake ends the boot mark for good, even when the display goes dark before the mark would have") {
+  UiConfig cfg;
+  cfg.full_ticks = ms(100);
+  cfg.off_ticks = ms(200);  // shorter than the 1.5 s boot mark
+  Rig r(cfg);
+  r.take(r.m.on_boot(kT0));
+  CHECK(r.screen() == UiScreen::Boot);
+  r.button(press(kUp, kT0 + ms(50)));  // wake
+  CHECK(r.screen() == UiScreen::Ride);
+  r.run_until(kT0 + ms(50) + cfg.off_ticks);
+  CHECK(r.screen() == UiScreen::Off);
+  r.run_until(kT0 + ms(600));  // still inside the old boot mark
+  CHECK(r.screen() == UiScreen::Off);
+  CHECK(r.m.ticks_until_deadline(r.now) == kNoDeadline);
+}
+
+TEST_CASE("ui: a confirmation step of zero ticks is one tick, never a division by zero") {
+  UiConfig cfg;
+  cfg.connected_ticks = sec(1);
+  cfg.connected_step_ticks = 0;
+  Rig r(cfg);
+  r.pulse(kT0 + 10);
+  const std::uint64_t t = kT0 + 100;
+  r.set(subscribed(r.status), t);
+  CHECK(r.m.view().connected_step == 1);
+  CHECK(r.m.ticks_until_deadline(t) == 1);
+  r.run_until(t + 1);
+  CHECK(r.m.view().connected_step == 2);
+  r.run_until(t + sec(1));
+  CHECK(r.m.view().connected_step == 0);
+}
+
+TEST_CASE("ui: the last frame boundary of a boot mark with steps of half the end of time is kept") {
+  UiConfig big;
+  big.boot_ticks = kNoDeadline;
+  big.boot_step_ticks = kNoDeadline / 2;
+  UiModel m(big);
+  m.on_boot(0);
+  m.poll(kNoDeadline / 2);  // the second frame: the third starts 2 * (kNoDeadline / 2) = kNoDeadline - 1 later
+  CHECK(m.view().boot_step == 1);
+  CHECK(m.ticks_until_deadline(kNoDeadline / 2) == kNoDeadline - 1 - kNoDeadline / 2);
+}

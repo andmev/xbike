@@ -666,3 +666,119 @@ TEST_CASE("screen_render: INFO numbers keep all their digits; a percent above 10
   render(low_over, f101);
   CHECK(f100 == f101);
 }
+
+// ---- Mutation campaign (after the screens redesign): what a rider sees, stated as properties ---------------------
+
+namespace {
+
+// The lit box inside `region` only.
+Box lit_box_in(const Framebuffer& fb, const Rect& region) {
+  Box b;
+  for (int y = region.y; y < region.y + region.h; ++y)
+    for (int x = region.x; x < region.x + region.w; ++x)
+      if (lit(fb, x, y)) {
+        b.x0 = std::min(b.x0, x);
+        b.y0 = std::min(b.y0, y);
+        b.x1 = std::max(b.x1, x);
+        b.y1 = std::max(b.y1, y);
+      }
+  return b;
+}
+
+// The smallest box holding both.
+Box merged(const Box& a, const Box& b) {
+  if (a.empty()) return b;
+  if (b.empty()) return a;
+  Box m;
+  m.x0 = std::min(a.x0, b.x0);
+  m.y0 = std::min(a.y0, b.y0);
+  m.x1 = std::max(a.x1, b.x1);
+  m.y1 = std::max(a.y1, b.y1);
+  return m;
+}
+}  // namespace
+
+TEST_CASE("screen_render: the battery fill is the percentage rounded to the nearest of its eight columns") {
+  // The strip battery's inside: x 114..121, y 3..4 (two rows). Only the fill lights it.
+  const Rect inside_battery{114, 3, 8, 2};
+  for (int p = 0; p <= 100; ++p) {
+    CAPTURE(p);
+    UiView v = ride();
+    v.battery_percent = static_cast<std::uint8_t>(p);
+    const Framebuffer fb = draw(v).fb;
+    int n = 0;
+    for (int y = inside_battery.y; y < inside_battery.y + inside_battery.h; ++y)
+      for (int x = inside_battery.x; x < inside_battery.x + inside_battery.w; ++x) n += lit(fb, x, y) ? 1 : 0;
+    CHECK(n == 2 * ((8 * p + 50) / 100));
+  }
+}
+
+TEST_CASE("screen_render: a level outside 1..16 is drawn as -- and 1 and 16 are drawn as themselves") {
+  const Framebuffer none = value_alone(Part::Level, -1);
+  CHECK(value_alone(Part::Level, 0) == none);
+  CHECK(value_alone(Part::Level, 17) == none);
+  CHECK(value_alone(Part::Level, 1000) == none);
+  CHECK(value_alone(Part::Level, 1) != none);
+  CHECK(value_alone(Part::Level, 16) != none);
+  CHECK(value_alone(Part::Level, 1) != value_alone(Part::Level, 16));
+}
+
+TEST_CASE("screen_render: the status and unit parts are exactly the room their marks need") {
+  // Status: the marks (rune, bolt, battery) and the confirmation, all in the caption band at the right.
+  Box status;
+  for (bool connected : {false, true})
+    for (bool charging : {false, true})
+      for (int step : {0, 1, 2}) {
+        UiView v = ride();
+        v.ble_connected = connected;
+        v.charging = charging;
+        v.connected_step = static_cast<std::uint8_t>(step);
+        status = merged(status, lit_box_in(draw(v).fb, {60, 0, kDisplayWidth - 60, 8}));
+      }
+  const Rect sr = part_rect(Part::Status);
+  CAPTURE(status.x0);
+  CAPTURE(status.x1);
+  CAPTURE(status.y0);
+  CAPTURE(status.y1);
+  CHECK(status.x0 == sr.x);
+  CHECK(status.x1 == sr.x + sr.w - 1);
+  CHECK(status.y0 == sr.y);
+  CHECK(status.y1 == sr.y + sr.h - 1);
+  // Units: the words after the numbers sit at the bottom of their number's rows.
+  for (bool safe : {false, true}) {
+    UiView v = ride();
+    v.safe_mode = safe;
+    const Framebuffer fb = draw(v).fb;
+    const Rect cu = part_rect(Part::CadenceUnit);
+    const Rect pu = part_rect(Part::PowerUnit);
+    const Box c = lit_box_in(fb, {cu.x, 8, cu.w, 28});
+    const Box p = lit_box_in(fb, {pu.x, 36, pu.w, 28});
+    CAPTURE(safe);
+    CHECK(c.y0 == cu.y);
+    CHECK(c.y1 == cu.y + cu.h - 1);
+    CHECK(p.y0 == pu.y);
+    CHECK(p.y1 == pu.y + pu.h - 1);
+    CHECK(c.x0 == cu.x);
+    CHECK(p.x0 == pu.x);
+  }
+}
+
+TEST_CASE("screen_render: the caption part is as wide as the widest caption") {
+  Box caption;
+  for (UiScreen s : {UiScreen::Ride, UiScreen::LevelPrompt, UiScreen::CheckLevel, UiScreen::LowBattery,
+                     UiScreen::Info}) {
+    UiView v = info();
+    v.screen = s;
+    caption = merged(caption, lit_box_in(draw(v).fb, {0, 0, 60, 8}));
+  }
+  UiView countdown = info();
+  countdown.bootloader_countdown_s = 3;
+  caption = merged(caption, lit_box_in(draw(countdown).fb, {0, 0, 60, 8}));
+  const Rect r = part_rect(Part::Caption);
+  CAPTURE(caption.x0);
+  CAPTURE(caption.x1);
+  CHECK(caption.x0 == r.x);
+  CHECK(caption.x1 == r.x + r.w - 1);
+  CHECK(caption.y0 == r.y);
+  CHECK(caption.y1 == r.y + r.h - 1);
+}
