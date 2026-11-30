@@ -28,6 +28,8 @@ add_executable(xbike_app_host_tests
   test_frame_convert.cpp
   test_reed_pullup_policy.cpp
   test_perf_replay.cpp
+  test_pulse_probe_edges.cpp
+  test_adapter_edges.cpp
   perf/replay.cpp
   perf/sessions.cpp
   ${APP_SRC}/adapters/ble/ble_logic.cpp

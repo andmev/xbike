@@ -48,8 +48,12 @@ DEFAULT_OUT = FW / "core" / "build" / "mutation"
 
 # Suites in priority order: a file compiled into several suites is mutated against the first one.
 SUITES = {
-    "core": {"source": FW / "core", "cmake": ["-DXBIKE_CORE_HOST_TESTS=ON"], "binary": "xbike_core_tests"},
-    "app": {"source": FW / "app" / "tests" / "host", "cmake": [], "binary": "xbike_app_host_tests"},
+    # "targets": the CMake targets whose translation units make up the test binary (a project may have
+    # other executables, e.g. the app's perf harness, which must not be linked in).
+    "core": {"source": FW / "core", "cmake": ["-DXBIKE_CORE_HOST_TESTS=ON"], "binary": "xbike_core_tests",
+             "targets": ("xbike_core", "xbike_core_tests"), "root": FW / "core" / "src"},
+    "app": {"source": FW / "app" / "tests" / "host", "cmake": [], "binary": "xbike_app_host_tests",
+            "targets": ("xbike_app_host_tests",), "root": FW / "app" / "src"},
 }
 # Files that may be mutated: the code under test, never the tests or third-party code.
 CANDIDATE_ROOTS = (FW / "core" / "src", FW / "app" / "src")
@@ -487,6 +491,8 @@ class Suite:
         objdir = self.dir / "obj"
         objdir.mkdir(parents=True, exist_ok=True)
         for e in cc:
+            if not any(f"CMakeFiles/{t}.dir/" in e.get("output", "") for t in self.cfg["targets"]):
+                continue
             args = e["arguments"] if "arguments" in e else shlex.split(e["command"])
             src = str(Path(e["directory"], e["file"]).resolve())
             h = hashlib.sha1(src.encode()).hexdigest()[:8]
@@ -546,14 +552,15 @@ def parse_depfile(text: str, base: Path = Path(".")) -> set[str]:
 
 
 def candidate_files(suites: list[Suite]) -> dict[str, Suite]:
-    """Every file under the candidate roots that some suite compiles, mapped to the first such suite."""
+    """Every file under the candidate roots that some suite compiles, mapped to the suite that owns its
+    directory (the app tests also compile the core; core files are mutated against the core tests only)."""
     owner: dict[str, Suite] = {}
     for s in suites:
         for f in sorted(s.files()):
             p = Path(f)
             if p.suffix not in (".cpp", ".h"):
                 continue
-            if not any(p.is_relative_to(root) for root in CANDIDATE_ROOTS):
+            if not p.is_relative_to(s.cfg["root"]):
                 continue
             owner.setdefault(f, s)
     return owner
