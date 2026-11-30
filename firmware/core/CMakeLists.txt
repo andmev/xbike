@@ -33,7 +33,9 @@ if(XBIKE_CORE_HOST_TESTS)
   target_compile_definitions(xbike_core_tests PRIVATE XBIKE_TEST_DATA_DIR="${CMAKE_CURRENT_LIST_DIR}/test/data")
   target_compile_options(xbike_core_tests PRIVATE -Wall -Wextra -Werror -Wconversion ${XBIKE_HOST_FLAGS})
   add_test(NAME unit COMMAND xbike_core_tests)
-  set_tests_properties(unit PROPERTIES ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/xbike-%p.profraw")
+  # A hang fails in minutes, not at ctest's 1500 s default (the suite takes about 11 s).
+  set_tests_properties(unit PROPERTIES ENVIRONMENT "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/xbike-%p.profraw"
+                       TIMEOUT 300)
 
   add_test(NAME no_zephyr_includes
     COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/test/check_no_zephyr.sh ${CMAKE_CURRENT_LIST_DIR})
