@@ -34,9 +34,10 @@ separate, optional track (section 11) and is not on the way to the first release
 - The device wakes on the first pedal turn or a button press and sleeps by itself. At least a month per charge.
 - The bike is not damaged and can be restored: the console is unplugged, no bike cable is cut, the console
   boards are kept.
-- The hand-grip heart-rate sensor keeps working: its pulse is shown on the display. **Parked 2026-11-29**: the
-  pulse board is wired and switched on by the device, but its signal is not decoded yet (`docs/findings.md`); the
-  Watch records heart rate in Health meanwhile.
+- The hand-grip plates are not dead parts: a **rough** grip pulse is shown on the display now and then (decided
+  2026-11-30). It is never sent anywhere (no Heart Rate service, no heart-rate field in any frame, not in Health or the
+  journal); the Watch's own sensor is the real heart rate. Reverse engineering showed the stock console never measured
+  the pulse either (`docs/findings.md`).
 - Works with two watches used in turn.
 
 **Not doing (deliberately)**
@@ -50,7 +51,7 @@ separate, optional track (section 11) and is not on the way to the first release
 - Cadence in Health differs noticeably from the real one, or power is sent for a level the rider did not set.
 - The display or buttons are awkward enough that the rider stops setting the level.
 - A damaged bike cable, or a console that cannot be put back.
-- The grip heart rate shows numbers while nobody holds the grips (the stock console showed 158–160 bpm at rest).
+- The grip pulse shows numbers while nobody holds the grips, or reaches the Watch or Health in any form.
 
 ## 2. What has already been verified (the facts the plan stands on)
 
@@ -111,7 +112,7 @@ View of the XIAO from above, USB-C at the top.
 | D3 | P0.29 | reserved for a third button (MODE) | not fitted in the first build |
 | D4 | P0.04 | display **SDA** | I2C bus `i2c1`, 400 kHz |
 | D5 | P0.05 | display **SCL** | |
-| D6 | P1.11 | pulse board pin **O** (output; one pulse per heartbeat; polarity and width to be measured) | input, interrupt on both edges, only while the pulse board is on |
+| D6 | P1.11 | pulse board pin **O** (open-collector; a 125 ms slot stream while hands are on, low with hands off; findings 2026-11-30) | input, interrupt on both edges, only while the pulse board is on |
 | D7 | P1.12 | pulse board pin **E** if it is an enable input; otherwise pin **+** (power) | decided by FW3.10: drive E to switch the board on during a ride, or power the board from this pin if it draws little enough (about 2 mA), else a transistor switch |
 | 3V3 | — | display **VCC** | the display has its own regulator; it is put to sleep by command, not by cutting power |
 | GND | — | display GND, both buttons, reed GND, pulse board GND | one common ground |
@@ -202,7 +203,7 @@ RESET button. On the real board: boots, advertises as "Xbike", an Apple Watch sh
 |---|---|---|
 | Reed pull-up | the console held the line at about 3 V | the device's internal pull-up; while the magnet rests on the reed the pull-up is switched off and the line is checked once per second, so no current flows (first revolution after such a stop is seen up to 1 s late) |
 | Connection to the reed | Y adapter in the plug | the reed half of the plug goes straight to the device |
-| Heart rate from the grips | shown by the console, sent by its Bluetooth module | pulse board powered and read by the device, shown on the display |
+| Heart rate from the grips | shown by the console, sent by its Bluetooth module (both a ramp to ~160, not a measurement) | pulse board powered and read by the device; a rough value shown on the display only, never sent |
 | Bike's own Bluetooth ("FS-..." FTMS) | present | gone; the device is the bike's only Bluetooth sensor |
 
 **User interface (the specification the firmware is built to):**
@@ -216,10 +217,9 @@ RESET button. On the real board: boots, advertises as "Xbike", an Apple Watch sh
 - **No stored level** (first start, or after the settings were reset): the screen shows "LEVEL –"; the first press
   selects level 1 and further presses change it. No power is sent until then.
 - **Ride screen.** The level in large digits; cadence (rpm) and power (W) in smaller digits; a battery symbol and a
-  Bluetooth symbol (connected or not). **The grip heart rate shares the bottom-right field with power:** while the
-  grips give a believable value, the field alternates every 3 s between power ("152 W") and heart rate (a heart
-  symbol and "72"); while they do not, the field shows power only (no stale or invented value). Decided
-  2026-11-29.
+  Bluetooth symbol (connected or not). **The rough grip pulse shares the bottom-right field with power:** while the
+  grips give a value, the field alternates every 3 s between power ("152 W") and the pulse (a heart symbol and "~85",
+  rounded to 5); otherwise power only (no stale value). Decided 2026-11-29, rough and display-only since 2026-11-30.
 - **Start of a ride.** When pedalling starts, the level is shown inverted with the word "LEVEL?" for 15 s or until a
   button is pressed. Power is sent from the first second with the remembered level (state "assumed").
   After a firmware reset with no stored level, no power is sent until the rider presses a button.
@@ -285,7 +285,7 @@ battery life (FW5).
 | R10. The multimeter cannot measure microamps | Low | a series resistor and voltage readings; a voltage log over two weeks |
 | R11. The charger's safety timer ends before the cell is full | Low | documented; a second charge cycle by replugging USB, or 100 mA charge current (decision in FW5) |
 | R12. Wrong power because the rider set a wrong level | Medium | the display always shows the level; the start-of-ride prompt; coast-down check and plausibility cap |
-| R13. The pulse board gives a heartbeat-like signal with no hands on the grips (the console showed 158–160 bpm at rest) | Medium: false heart rate on the display | a value is shown only after several consistent beats in a plausible range and is cleared within seconds of an implausible or missing beat; measured on the bench against the Watch (FW3.14) |
+| R13. The grip pulse is rough (about 20 bpm high at rest in the 2026-11-30 recordings), and the slot stream may need the FitShow module that is being removed | Medium: a misleading number, or no signal at all | shown only on the display, marked "~", rounded to 5, never sent; FW3.12 checks the board alone before any code; FW3.17 writes down how rough it is |
 | R14. The pulse board draws milliamps continuously | Medium: battery life | its current is measured before desoldering (FW3.10); the device powers it only during a ride (D7, or a transistor switch) |
 | R15. Desoldering damages the pulse board or the grip wires | Medium | only the three `CN1` wires to the console are cut, at the console end; the grip wires on `CN2` are not touched; photos before any cut |
 | R16. Without the console's pull-up, noise on the long reed wire gives false pulses | Low | the device's own pull-up, the existing debounce, a test on the bike against counted revolutions (FW4.3) |
@@ -352,12 +352,10 @@ Decisions needed from the owner. Each has a default that is used if nothing else
   Decide before stage FW4.
 - Q14. Charge current: keep 50 mA or switch to 100 mA (finding E8: neither fills 1500 mAh within the charger's
   safety timer in one go)? Default: **100 mA**, decided in FW5.
-- Q15. Grip heart rate over Bluetooth to the Watch: no, or yes as a Heart Rate service? Sending it makes the Watch
-  use the grips instead of its own wrist sensor, and the grips only work while both hands hold them. Default:
-  **no; the grip pulse is shown on the display and logged**.
+
 - Q4 (still open). A current meter for microamps (about 100 EUR)? Default: **no**.
 
-Closed: Q1 hosting (public GitHub repository), Q3 debug probe (no), Q5 spare board as pulse generator (yes),
+Closed: Q15 grip pulse over Bluetooth (never; display only, not logged — owner 2026-11-30), Q1 hosting (public GitHub repository), Q3 debug probe (no), Q5 spare board as pulse generator (yes),
 Q6 where tests run (locally in the container and in CI), Q7 and Q8 (Apple Home questions, moved to the optional
 track), keep or remove the stock console (removed, kept in a bag; 2026-11-29).
 

@@ -345,44 +345,58 @@ pulse board. The grip wires on `CN2` stay soldered. Tape a flag on each `CN1` wi
 - [ ] All console parts are kept in a bag (main board, Bluetooth module, button strip, display glass, battery box).
 **Dependencies:** FW3.10 · **Size:** S
 
-> **Reverse engineering in progress:** `tasks/pulse-re.md` (started 2026-11-29, owner's request).
->
-> **Parked 2026-11-29 (owner's decision):** FW3.12–FW3.14 wait until the pulse board's signal is decoded. Findings so
-> far: `docs/findings.md`, sections "Grip pulse board on the bench" and "Pulse board driven by the stock console".
-> The way forward: put the console's LCD glass back and record `O` while the console shows its pulse reading.
-> D6/D7 stay reserved for the pulse board; `uart0` stays disabled.
+> **Grip pulse, display only (owner's decision 2026-11-30).** Reverse engineering (`tasks/pulse-re.md`,
+> `docs/findings.md` "Pulse board on the FitShow module, against the Watch") showed that neither the stock display nor
+> the FitShow module measures the pulse; the board's `O` line carries an 8 slot/s stream whose zero-slot groups give a
+> rough number (A = groups per minute, C = 480 / mean group interval in slots). The owner wants that rough number on
+> our display, shown only now and then, and **never sent anywhere**: no Heart Rate service, no heart-rate field in any
+> BLE frame, nothing for Health or the Watch, not in the journal. D6/D7 stay reserved for the pulse board.
 
-#### FW3.12 🤖 Core: `heart_rate`
-**What:** turns pulse-board output edges into a heart rate that is only shown when it is believable. Pure, test-first.
+#### FW3.12 🧑🤖 Pulse board alone on the device: is the slot stream still there?
+**What:** fail-fast check before any code. The 125.000 ms slot grid was recorded only with the FitShow module
+connected; it may come from the module (its own clock and pull-up), not from the board. Record `O` with the board
+powered and enabled by our device alone (FitShow and console unplugged), with the internal pull-up and then with an
+external 4.7 kΩ to the board's `+`, hands off / on at rest / after 30 squats, Watch running.
 **Acceptance:**
-- [ ] Beats at a steady 50, 72, 120, 180 bpm give the right value within ±2 bpm after a few beats; a value appears only
-      after N consistent beats (configurable) and disappears within a few seconds when beats stop or become
-      implausible (outside 35–220 bpm, or intervals jumping by more than a set fraction).
-- [ ] A recorded "no hands" noise pattern and a fast steady 158–160 bpm with no hands (R13) are handled as the bench
-      data shows; tests built from the bench recordings of FW3.14.
-- [ ] Equal or backward timestamps, a stuck output and a flood of edges never crash or emit; coverage ≥ 95 % lines.
-**Dependencies:** FW3.10 (output polarity and width) · **Size:** S
+- [ ] Recordings committed under `tools/hil/data/` with a note of the wiring; `pulse_analyze.py` (extended with the
+      slot decoder) prints the slot period, A and C per 10 s window next to the Watch curve.
+- [ ] Decision written in `tasks/pulse-re.md`: the stream exists without FitShow (go on with FW3.13), or our device
+      must imitate the module's polling (what was learned is written down, a new task is added), or there is no usable
+      signal (FW3.13, FW3.14, FW3.17 dropped, owner informed).
+**Dependencies:** none · **Size:** S · **Risk:** R13
 
-#### FW3.13 🤖 Pulse board in the firmware
-**What:** adapter for D6 (output) and D7 (power, or a transistor switch if FW3.10 shows more than about 2 mA), the
-board powered only while a ride is active; `UiView` and the ride screen gain the heart rate (heart symbol in the top
-field shares the bottom-right corner with power and alternates every 3 s while a believable value exists, power only
-otherwise; plan §5); the heart rate goes to the journal. No Heart Rate service to the Watch
-(default of Q15).
+#### FW3.13 🤖 Core: `grip_pulse` (slot decoder and rough estimate)
+**What:** pure, test-first. Turns `O` edges (timestamps, levels) into slots on the 125 ms grid (a ~23 ms sync low,
+then the slot's level), finds zero-slot groups, and computes A (groups per minute) and C (480 / mean interval, in slots)
+over the last 10 s. The shown value is the mean of A and C, rounded to 5 bpm. A value exists only while the
+stream is alive (an edge within the last 1.5 s, no run of 16 zero slots) and at least 10 s of slots are collected.
 **Acceptance:**
-- [ ] Simulator test: emulated pulses on D6 produce the right heart rate on the screen model; the power pin is HIGH
-      only while ACTIVE; with the board unpowered no edge is processed.
-- [ ] Golden images for the ride screen with and without a heart rate; the owner agrees with the look.
-**Dependencies:** FW3.12, FW3.4 · **Size:** M
+- [ ] Tests from the committed recordings (FW3.12 and the 2026-11-30 `re2`/`re3`/`re4` logs): the core gives the same
+      A and C as `pulse_analyze.py` on the same windows (±1).
+- [ ] Hands off (line low, no edges), a single lost edge, a slot-period drift of ±2 %, equal or backward timestamps, a
+      flood of edges: no crash, no value or a correctly cleared value; coverage ≥ 95 % lines.
+- [ ] The value is `std::optional`; nothing in the core knows about Bluetooth.
+**Dependencies:** FW3.12 · **Size:** S
 
-#### FW3.14 🧑🤖 Pulse board on the bench, compared with the Watch
-**What:** the pulse board connected to the device (USB power), the grips held while the Watch records heart rate.
+#### FW3.14 🤖 Grip pulse on the ride screen, and nowhere else
+**What:** adapter for D6 (both edges, the pull-up chosen in FW3.12) and D7 (enable, HIGH only while a ride is active);
+`UiView` gets an optional rough pulse; the ride screen shows it **occasionally**: the bottom-right field alternates
+every 3 s between power and a heart symbol with "~85" only while a value exists, power only otherwise (plan §5).
 **Acceptance:**
-- [ ] A recording of raw pulse edges with hands off, hands on at rest, and after 2 minutes of effort; the device's value
-      agrees with the Watch within ±5 bpm while both hands are on the grips.
-- [ ] With hands off for 1 minute the display shows no heart rate.
-- [ ] The recordings are committed as test data for FW3.12.
-**Dependencies:** FW3.11, FW3.13 · **Size:** S · **Risk:** R13
+- [ ] Simulator test: emulated slot stream on D6 gives the expected number on the screen model; D7 is HIGH only while
+      ACTIVE; with the board off no edge is processed.
+- [ ] A test proves the pulse never leaves the device: the GATT table has no Heart Rate service (`0x180D`), the
+      Cycling Power and CSC frames are byte-identical with and without a pulse value, and the journal has no pulse field.
+- [ ] Golden images for the ride screen with and without the pulse; the owner agrees with the look.
+**Dependencies:** FW3.13, FW3.4 · **Size:** M
+
+#### FW3.17 🧑🤖 Pulse on the bench, against the Watch
+**What:** the whole chain on the device with the grips; the owner holds still, then after squats.
+**Acceptance:**
+- [ ] Hands off for 1 minute: no pulse on the screen. Hands on: a number appears within about 15 s.
+- [ ] The number and the Watch are written side by side for both holds in `docs/findings.md`. No accuracy target: the
+      owner accepted a rough value; the finding only records how rough.
+**Dependencies:** FW3.14 · **Size:** S · **Risk:** R13
 
 #### FW3.15 🤖 Reed input without the console
 **Status:** done 2026-11-29 (host and simulator tests; the board check is in FW5.3).
@@ -408,8 +422,8 @@ per second until it opens. Core logic for the switching decision, adapter for th
 
 #### ✅ Checkpoint FW3 = the whole interaction works on the desk
 - [ ] Level from buttons, screens, cadence and power on the Watch, all from USB power without the bike.
-- [ ] The grip heart rate shows on the display while both hands are on the grips, and nothing otherwise.
-      Parked 2026-11-29 (see FW3.12): not required for this checkpoint until the pulse board is decoded.
+- [ ] The rough grip pulse shows on the display now and then while both hands are on the grips, nothing otherwise,
+      and it never appears in any Bluetooth frame (FW3.14, FW3.17).
 - [ ] The owner has used it for a simulated ride and agrees with the behaviour (brightness, timeouts, prompt).
 
 ### Stage FW4. On the bike (USB power first)

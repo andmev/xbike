@@ -1,8 +1,8 @@
 # Reverse engineering the grip pulse board (SH601-M1)
 
 Goal: a heart rate from the bike's grips that is roughly right (within about ±5 bpm of the Watch while the rider holds
-still), so the grip plates are not dead parts. Started 2026-11-29 at the owner's request; until it succeeds, FW3.12–FW3.14
-stay parked. Background: `docs/findings.md` (sections "Grip pulse board on the bench", "Pulse board driven by the stock
+still), so the grip plates are not dead parts. Started 2026-11-29 at the owner's request; the display-only follow-up is FW3.12–FW3.14 and
+FW3.17 in `tasks/todo.md`. Background: `docs/findings.md` (sections "Grip pulse board on the bench", "Pulse board driven by the stock
 console", "What the pulse board looks like").
 
 ## What is known
@@ -81,8 +81,8 @@ Goal: find out whether the console's display is right at all (H0), and record `O
 
 ## When the encoding is found
 
-- Unpark FW3.12 (core `heart_rate`: decoder plus plausibility filter, tests from the recordings), FW3.13 (adapter),
-  FW3.14 (bench check against the Watch).
+- Done in the new form (2026-11-30): FW3.12 (board alone on the device), FW3.13 (core `grip_pulse`), FW3.14 (screen
+  only, never sent), FW3.17 (bench) in `tasks/todo.md`.
 - Filter defaults from the research: one value per beat, accept intervals 300–2000 ms, drop an interval more than 15%
   off the running median, show a value after 4–8 consistent beats, hands off after a few seconds without one. These
   numbers are our choice, not from a source.
