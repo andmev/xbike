@@ -27,45 +27,59 @@ container: `firmware/scripts/dev.sh --no-ncs python3 tools/fw/mutate.py [--files
   files are byte-identical to the originals are **equivalent (TCE)**: the compiler proved they change nothing.
 - **Run.** The doctest binary with `--abort-after=1`, timeout 10 x the baseline run (at least 5 s). A
   hang counts as killed and is recorded as a timeout. A mutant that does not compile is excluded.
-- **Sanitizer re-check.** Every survivor is built and run again with ASan, UBSan and `_GLIBCXX_ASSERTIONS`
-  (the test build's sanitizers plus bounds-checked `std::array`). Mutants that only read past an array or
-  shift by a negative amount survive an unsanitized run by luck; 16 were killed only by this pass.
+- **Sanitizer re-check.** Every survivor, and every mutant `-O1` proved byte-identical, is built and run
+  again with ASan, UBSan and `_GLIBCXX_ASSERTIONS` at `-O0` (`--recheck-opt`): mutants that only read past an
+  array or shift by a negative amount survive an unsanitized run by luck, and `-O1` may delete what is
+  undefined (a side-effect-free endless loop, `coast.cpp:82`, hangs at `-O0` and is killed there). A
+  "byte-identical" equivalent therefore counts only if it also survives this pass.
+- **Which binary, which owner.** Only the translation units of the test binary's CMake targets are linked
+  (the app project also builds the perf harness). The app tests compile the whole core, so a file is
+  mutated against the suite that owns its directory: core files against the core tests.
 - **Score** = killed / (killed + survived). Determinism: candidates are listed in source order and sampled per
   file with `random.Random("<seed>:<file>")`, so the same seed and `--max-per-file` give the same mutants.
 - **Optimisation level.** `-O1`, measured on coast, button and journal (557 mutants, 3 jobs): `-O1` took 109 s, `-O0` 231 s (one test run 0.32 s against 1.05 s). Scores 91.2 % and 90.3 %: `-O1` proves 4 mutants equivalent by identical objects, and the one kill `-O0` adds is a hang of a side-effect-free endless loop that `-O1` deletes (`coast.cpp:82`, listed below).
 
 ## Results
 
-Full campaign, seed 1, all mutants (503 s with 3 jobs on 3 CPUs of the container, sanitizer re-check included).
+Full campaign after the merges of develop, seed 1, all 3410 mutants (1272 s with 4 jobs on 4 CPUs of the
+container, the -O0 sanitizer re-check of 245 survivors and equivalents included).
 "Before" is the same campaign on `develop` at the start of R3, "after" is the branch with the tests below.
 The "before" run predates the sanitizer re-check (with it, its 16 memory-error mutants would have counted as
-killed: about 0.6 points); the "after" run has 4 more mutants because the static-analysis fixes added explicit
-`!= 0u` bit tests.
+killed: about 0.6 points); files that came with the merges have no "before" (the column repeats "after").
 
 | Module | Mutants | Killed | Survived | No compile | Equivalent (TCE) | Timeouts | Score before | Score after |
 |---|---|---|---|---|---|---|---|---|
-| `app/src/adapters/ble/ble_address.h` | 65 | 49 | 3 | 13 | 0 | 0 | 94.2 % | 94.2 % |
-| `app/src/adapters/ble/ble_logic.cpp` | 107 | 89 | 9 | 9 | 0 | 0 | 89.8 % | 90.8 % |
-| `app/src/adapters/ble/ble_logic.h` | 21 | 12 | 9 | 0 | 0 | 0 | 57.1 % | 57.1 % |
-| `app/src/adapters/ble/diagnostics.cpp` | 42 | 38 | 4 | 0 | 0 | 0 | 90.5 % | 90.5 % |
-| `app/src/adapters/ble/diagnostics.h` | 11 | 11 | 0 | 0 | 0 | 0 | 100.0 % | 100.0 % |
-| `app/src/adapters/display/frame_convert.h` | 24 | 23 | 0 | 1 | 0 | 0 | 91.3 % | 100.0 % |
-| `app/src/adapters/pulse_probe_math.h` | 105 | 76 | 25 | 4 | 0 | 0 | 73.3 % | 75.2 % |
-| `app/src/adapters/pulse_probe_replay.h` | 27 | 24 | 2 | 1 | 0 | 0 | 92.3 % | 92.3 % |
-| `app/src/adapters/reed/pullup_policy.cpp` | 42 | 32 | 5 | 3 | 2 | 0 | 86.5 % | 86.5 % |
+| `app/src/adapters/ble/adv_data.h` | 128 | 79 | 4 | 44 | 1 | 0 | 95.2 % | 95.2 % |
+| `app/src/adapters/ble/battery_status.h` | 85 | 75 | 2 | 7 | 1 | 1 | 97.4 % | 97.4 % |
+| `app/src/adapters/ble/ble_address.h` | 65 | 50 | 2 | 13 | 0 | 0 | 94.2 % | 96.2 % |
+| `app/src/adapters/ble/ble_logic.cpp` | 107 | 93 | 5 | 9 | 0 | 0 | 89.8 % | 94.9 % |
+| `app/src/adapters/ble/ble_logic.h` | 21 | 16 | 5 | 0 | 0 | 0 | 57.1 % | 76.2 % |
+| `app/src/adapters/ble/conn_params.h` | 127 | 121 | 1 | 4 | 1 | 0 | 99.2 % | 99.2 % |
+| `app/src/adapters/ble/diagnostics.cpp` | 42 | 42 | 0 | 0 | 0 | 0 | 90.5 % | 100.0 % |
+| `app/src/adapters/ble/diagnostics.h` | 11 | 10 | 1 | 0 | 0 | 0 | 100.0 % | 90.9 % |
+| `app/src/adapters/ble/serial_number.h` | 243 | 231 | 8 | 3 | 1 | 0 | 96.7 % | 96.7 % |
+| `app/src/adapters/display/display_device.h` | 31 | 13 | 11 | 7 | 0 | 0 | 54.2 % | 54.2 % |
+| `app/src/adapters/display/frame_convert.h` | 30 | 29 | 0 | 1 | 0 | 0 | 91.3 % | 100.0 % |
+| `app/src/adapters/display/frame_regions.h` | 77 | 62 | 6 | 5 | 4 | 0 | 91.2 % | 91.2 % |
+| `app/src/adapters/display/panel_control.cpp` | 88 | 73 | 8 | 7 | 0 | 0 | 90.1 % | 90.1 % |
+| `app/src/adapters/display/panel_control.h` | 21 | 11 | 8 | 2 | 0 | 0 | 57.9 % | 57.9 % |
+| `app/src/adapters/pulse_probe_math.h` | 105 | 91 | 10 | 4 | 0 | 0 | 73.3 % | 90.1 % |
+| `app/src/adapters/pulse_probe_replay.h` | 27 | 25 | 1 | 1 | 0 | 0 | 92.3 % | 96.2 % |
+| `app/src/adapters/reed/pullup_policy.cpp` | 42 | 34 | 3 | 3 | 2 | 0 | 86.5 % | 91.9 % |
 | `app/src/adapters/reed/pullup_policy.h` | 6 | 4 | 1 | 1 | 0 | 0 | 80.0 % | 80.0 % |
 | `app/src/adapters/usb/touch_logic.h` | 14 | 13 | 0 | 1 | 0 | 0 | 100.0 % | 100.0 % |
-| `app/src/adapters/watchdog/reset_logic.h` | 97 | 82 | 9 | 5 | 1 | 0 | 90.1 % | 90.1 % |
+| `app/src/adapters/watchdog/reset_logic.h` | 97 | 87 | 4 | 5 | 1 | 0 | 90.1 % | 95.6 % |
+| `app/src/event_pack.h` | 13 | 5 | 0 | 5 | 3 | 0 | 100.0 % | 100.0 % |
 | `core/src/activity.cpp` | 37 | 27 | 5 | 4 | 1 | 0 | 75.0 % | 84.4 % |
 | `core/src/adv_policy.cpp` | 67 | 57 | 1 | 8 | 1 | 0 | 82.8 % | 98.3 % |
-| `core/src/app_core.cpp` | 290 | 269 | 11 | 5 | 5 | 4 | 79.6 % | 96.1 % |
+| `core/src/app_core.cpp` | 305 | 284 | 11 | 5 | 5 | 5 | 79.6 % | 96.3 % |
 | `core/src/app_core_home.cpp` | 25 | 25 | 0 | 0 | 0 | 0 | 96.0 % | 100.0 % |
 | `core/src/app_core_ui.cpp` | 74 | 65 | 5 | 4 | 0 | 1 | 68.6 % | 92.9 % |
 | `core/src/battery.cpp` | 94 | 82 | 7 | 4 | 1 | 4 | 91.0 % | 92.1 % |
 | `core/src/button.cpp` | 103 | 90 | 5 | 7 | 1 | 24 | 91.6 % | 94.7 % |
 | `core/src/cadence.cpp` | 29 | 24 | 3 | 1 | 1 | 0 | 85.2 % | 88.9 % |
 | `core/src/canvas.h` | 28 | 28 | 0 | 0 | 0 | 0 | 85.7 % | 100.0 % |
-| `core/src/coast.cpp` | 209 | 173 | 29 | 7 | 0 | 3 | 80.2 % | 85.6 % |
+| `core/src/coast.cpp` | 209 | 174 | 28 | 7 | 0 | 3 | 80.2 % | 86.1 % |
 | `core/src/cps_codec.cpp` | 21 | 11 | 3 | 1 | 6 | 0 | 78.6 % | 78.6 % |
 | `core/src/crank.cpp` | 15 | 14 | 0 | 1 | 0 | 0 | 100.0 % | 100.0 % |
 | `core/src/csc_codec.cpp` | 6 | 5 | 0 | 0 | 1 | 0 | 100.0 % | 100.0 % |
@@ -76,18 +90,21 @@ killed: about 0.6 points); the "after" run has 4 more mutants because the static
 | `core/src/level_trust.cpp` | 98 | 91 | 2 | 5 | 0 | 0 | 95.7 % | 97.8 % |
 | `core/src/power_model.cpp` | 16 | 12 | 2 | 2 | 0 | 0 | 85.7 % | 85.7 % |
 | `core/src/screen_draw.h` | 1 | 1 | 0 | 0 | 0 | 0 | 100.0 % | 100.0 % |
-| `core/src/screen_font.cpp` | 119 | 117 | 1 | 1 | 0 | 0 | 48.3 % | 99.2 % |
+| `core/src/screen_font.cpp` | 119 | 115 | 3 | 1 | 0 | 0 | 48.3 % | 97.5 % |
 | `core/src/screen_font.h` | 4 | 3 | 1 | 0 | 0 | 0 | 75.0 % | 75.0 % |
 | `core/src/screen_render.cpp` | 271 | 250 | 13 | 6 | 2 | 7 | 93.8 % | 95.1 % |
 | `core/src/ticks.cpp` | 6 | 3 | 0 | 2 | 1 | 0 | 100.0 % | 100.0 % |
-| `core/src/ui_model.cpp` | 212 | 185 | 5 | 21 | 1 | 27 | 90.5 % | 97.4 % |
-| **total** | 2576 | 2247 | 169 | 132 | 28 | 72 | **84.8 %** | **93.0 %** |
+| `core/src/ui_model.cpp` | 212 | 185 | 5 | 21 | 1 | 25 | 90.5 % | 97.4 % |
+| **total** | 3410 | 2972 | 183 | 216 | 39 | 72 | **86.8 %** | **94.2 %** |
 
-**Core: 84.5 % before (294 survivors), 94.6 % after (102 survivors: 77 equivalent, 25 accepted, below).**
+**Core: 84.5 % before (294 survivors), 94.6 % after (103 survivors: 79 equivalent, 24 accepted, below).**
 
-App adapter logic: 86.2 % before (72 survivors), 87.1 % after (67 survivors, not addressed here, below).
+**App adapter logic, the 12 files of the first campaign: 86.2 % before (72 survivors), 93.9 % after (32
+survivors in this run; 29 after the last ble_logic tests, checked with a targeted run: ble_logic.cpp 98.0 %).**
+The 9 files that came with the merges (R7 Bluetooth helpers, R4 display regions and panel control,
+event_pack.h) score 93.3 % on their own tests; they belong to those packages and are listed in the report.
 
-Killed only by the sanitizer re-check: 16. Timeouts (hangs) count as killed: 72.
+Killed only by the sanitizer re-check: 23. Timeouts (hangs) count as killed: 72.
 
 ## Tests added
 
@@ -124,7 +141,7 @@ for are killed in the final campaign). Corner-case IDs from
 | `adv_policy.cpp:59` | `force` true | Fast to Slow is a change anyway; `force` only matters for a Fast restart |
 | `app_core.cpp:114` (2) | `== 0 ? 1` constants | Crank and CoastDetector map 0 pulses per revolution to 1 themselves; the guard is redundant |
 | `app_core.cpp:167` | delete `level_to_persist_ = restored` | read only while `level_pending_`, which is always set together with it |
-| `app_core.cpp:206, 207` | delete `ride_rpm_ = 0`, `ride_watts_ = 0` in `became_idle` | idle comes 10 min after the last pulse; the last Tick before it already set both to 0 (cadence stops after 3 s) |
+| `app_core.cpp:206, 207` | delete `ride_rpm_ = 0`, `ride_watts_ = 0` in `became_idle` | equivalent under the adapter contract: the adapter delivers the 1 Hz Tick for as long as ArmTick is on (3.2, `scenario.h`); idle comes 10 min after the last pulse, so the Ticks of those minutes already set both to 0 (cadence is 0 after 3 s, power with it). With lost Ticks they would stay stale; the Tick contract is what makes them redundant |
 | `app_core.cpp:241` (2) | delete or `1` for `ride_watts_ = 0` | read only while watts are allowed (`power_valid`); otherwise the screen draws "--" |
 | `app_core.cpp:361` | delete `return` after `shut_down` | `service_flash` then finds flash writes forbidden: it only appends to the RAM journal, which System OFF discards |
 | `app_core.cpp:466` | keep `armed_deadline_` when there is no deadline | the adapter's one-shot timer is only replaced by a new ArmTimer; the stale value only skips re-arming for a later deadline, and the armed Tick then re-arms |
@@ -139,7 +156,7 @@ for are killed in the final campaign). Corner-case IDs from
 | `cadence.cpp:15, 17` | first-revolution `return`, `<` to `<=` | the fall-through reaches `dt < kMinInterval` and returns the same way |
 | `cadence.cpp:47` | `>` to `>=` at 250 rpm | returns 250 either way |
 | `coast.cpp:124` (2), `132` | ring start 0 or 1; first-pulse `return` | any start index is a valid ring; the fall-through returns at `ticks <= last_` |
-| `coast.cpp:168` (3) | the second steadiness condition (`ref` longer than `prev`) | unreachable for a heavy-only result: a longer reference is part of the lengthening run unless trimmed, and trimming needs growth only a slow cadence gives, where no level is heavy |
+| `coast.cpp:168` (3) | the second steadiness condition (`ref` longer than `prev`) | cannot be constructed: a reference longer than the interval before it is part of the lengthening run unless the trim moves past it, which needs growth below `1 + 0.35 x decel(level 1) x step / w^2` (1.125 at 50 rpm, 1.04 at 100 rpm); a 12 % longer untrimmed reference therefore needs <= 50 rpm, where no heavy-only result exists. A search over 30..130 rpm, growth 11..25 % and 0..2 coast pulses found no heavy-only result whose reference was the longer interval (the reviewer's suggested test cannot be built) |
 | `cps_codec.cpp:6` (2), `9` | `0`/`<=`/`>=` at the clamp limits | the limit value itself is returned either way |
 | `debounce.cpp:14` | `<` to `<=` | an equal timestamp is rejected by the dead time too (dead time > 0) |
 | `display_link.cpp:13` | delete `return` for an Off view | the next line returns, `redraw_` was just cleared |
@@ -150,13 +167,14 @@ for are killed in the final campaign). Corner-case IDs from
 | `level_trust.cpp:59` | delete `return Neutral` | falls into the LightOnly case, which returns Neutral for the same levels |
 | `power_model.cpp:17, 18` | `> 0` to `>= 0`; `>` to `>=` at 130 rpm | 0 rpm gives 0 W through the formula; the clamp keeps 130 |
 | `screen_font.cpp:60`, `screen_font.h:13` | array sizes + 1 | unused extra element |
+| `screen_font.cpp:53`, `75` | width of ':' 2 to 3; height of the cross 7 to 8 | ':' is drawn by no screen (only an unusual firmware version string could hold one); an eighth row of the cross is zero. The font test now pins the documented contract (5 x 7, narrower signs), not every width |
 | `screen_render.cpp:53, 68, 72` | text buffer sizes and the overflow branch | the longest line fits (static_assert); the branch is never taken |
 | `screen_render.cpp:90, 99` (3) | eight segment bars | bit 7 of a segment pattern is never set, so the eighth bar is never read |
 | `screen_render.cpp:147` | `+` to `-` for the battery nub | the nub's x offset is 0 in both icons |
 | `screen_render.cpp:150, 262` | rounding `+51`, percent 1 for the empty battery | `12 x percent` is even (never ends in 49); the empty battery always draws 0 % |
 | `screen_render.cpp:171, 181, 183` | one more digit cell | only raises the limit for "--"; level (1..16) and percent (0..100) are bounded before |
 | `screen_render.cpp:211` | centre with `/ 3` | every centred string is as wide as the picture, so the margin rounds to the same column |
-| `ui_model.cpp:79, 80` (3) | chord and INFO state at BothHeld10s | the next thing is the restart into the bootloader |
+| `ui_model.cpp:79, 80` (3) | chord and INFO state at BothHeld10s | equivalent under the adapter contract: `EnterBootloader` resets the chip (D14) and AppCore retries it at once until it fits the queue (`next_deadline()` returns now while it is pending); no later input reaches this model |
 | `ui_model.cpp:230` | keep `visible_` in `pause()` | every `pause()` is followed by `resume()`, which overwrites it |
 | `ui_model.cpp:320` | `>=` to `>` at the restart time | 0 seconds left round to 0 either way |
 
@@ -164,35 +182,44 @@ for are killed in the final campaign). Corner-case IDs from
 
 | Where | Mutant | Why it stays |
 |---|---|---|
-| `coast.cpp` 13, 14, 49, 64, 67 (2), 68, 71 (2), 73, 82, 85, 86, 99 (2), 100, 114, 190, 194, 206, 211, 213, 224 (23) | integration steps (256 to 257), golden-section iterations, the midpoint `w - h/2` to `w + h/2`, the interpolation window, ties in float comparisons, `min` to `max` of two converged costs, the trim reference level, the "model stopped" penalty (82; at `-O0` this mutant hangs and is killed) | the coast fit is specified by its outcome (level, bracket, kind, reason) on the exact-model and recorded coasts, within the tolerances of `test_coast.cpp`; these mutants move the fitted cost slightly but not the outcome. Killing them would mean pinning implementation-internal floating-point values, which the architecture does not specify. Exact float ties (`<` against `<=`) have probability 0 |
+| `coast.cpp` 13, 14, 49, 64, 67 (2), 68, 71 (2), 73, 85, 86, 99 (2), 100, 114, 190, 194, 206, 211, 213, 224 (22) | integration steps (256 to 257), golden-section iterations, the midpoint `w - h/2` to `w + h/2`, the interpolation window, ties in float comparisons, `min` to `max` of two converged costs, the trim reference level (82, the "model stopped" penalty, hangs at `-O0` and is now killed by the re-check) | the coast fit is specified by its outcome (level, bracket, kind, reason) on the exact-model and recorded coasts, within the tolerances of `test_coast.cpp`; these mutants move the fitted cost slightly but not the outcome. Killing them would mean pinning implementation-internal floating-point values, which the architecture does not specify. Exact float ties (`<` against `<=`) have probability 0 |
 | `app_core.cpp:463` | `>=` to `>` for a deadline exactly 1 s away while ACTIVE | an extra ArmTimer for the instant the 1 Hz Tick comes anyway: one redundant wake-up, no behaviour change; constructing the exact tie needs a UI deadline aligned to the Tick phase |
 | `app_core.cpp:469` | `ArmTimer{1}` instead of `{0}` for a deadline already due | the retry comes one tick (30 us) later |
 
-### App adapter logic: reported, not addressed
+### App adapter logic: what survives
 
-The app host tests (`firmware/app/tests/host`) are outside this package's files. Their survivors are listed in
-the generated report; the main groups:
+New host tests: `firmware/app/tests/host/test_pulse_probe_edges.cpp` (empty and reset state, median of five,
+bpm rounding, the 128-sample cap) and `test_adapter_edges.cpp` (three BLE slots and index 3 refused
+everywhere, the 1 s retry (B4), the running interval, stale starts, stop bookkeeping, the diagnostics
+reserved bytes, the retained magic "XBWD" and a checksum over every byte, no fingerprint without a fault,
+stale pull-up timers (R15), the local name rule (ADG 57.4), the AD structure walk, Battery Level Status
+equality and set order, connection-parameter limits, the static random address (B7), the probe replay's
+final hold). The remaining survivors of the 12 files:
 
-67 survivors in 12 files (score 87.1 %, 86.2 % before; the 6 the sanitizer re-check killed are counted as killed):
-
-- `pulse_probe_math.h` (25): default member values of the statistics and counters, `reset()`, the
-  `n == 0` early return, the 60000 ms rounding: the bench probe's arithmetic, tested on recorded logs only.
-- `ble_logic.h` / `ble_logic.cpp` (9 + 9): default member values (`csc`, `cps`, `interval_units`, `epoch`),
-  `running_interval_ = 0` after a disconnect or a failed start, `++epoch_`, `kRetryMs` (B4): no test reads a
-  fresh `LinkTable` slot or the retry delay.
-- `reset_logic.h` (9): the `RESET_*` cause bits and the retained-RAM magic must equal Zephyr's `hwinfo` values;
-  only a Zephyr build can check that (a `static_assert` in the adapter), the host tests use the same constants.
-- `pullup_policy.{h,cpp}` (6): clearing stale timers and `line_closed_` on paths the replay tests do not reach.
-- `diagnostics.cpp` (4): the reserved bytes 2 and 3 of the diagnostics record are not checked to be 0.
-- `ble_address.h` (3), `pulse_probe_replay.h` (2): the array size, the loop direction of the address check,
-  and the end-of-replay marker.
-
-Estimate to close them: about half a day of host tests in `firmware/app/tests/host` (a follow-up package).
+| Where | Mutant | Why it stays |
+|---|---|---|
+| `reset_logic.h:17, 18, 22` (4) | the `RESET_*` cause bits | killed by the firmware build: `watchdog_nrf.cpp` static_asserts them against Zephyr's hwinfo values; the host cannot see them |
+| `ble_logic.h:20`, `ble_address.h:22` | `kMaxLinks`, the address size | killed by the firmware build (static_asserts against `CONFIG_BT_MAX_CONN` and `bt_addr_t`) |
+| `ble_logic.h:43, 44, 62, 92, 95`; `pulse_probe_math.h:59, 60, 65, 66, 76 (2), 137, 138`; `pullup_policy.h:92` | default values | never read before they are assigned (a slot is read only when used; `epoch` is an opaque token compared for equality; `last_rise_` only with `have_rise_`; the summary assigns every field) |
+| `ble_logic.cpp:54` | `<=` in `targets()` | `wants(3)` checks `connected(3)` first, which is false without reading a slot |
+| `ble_logic.cpp:88` | `--epoch_` | only equality with the captured epoch matters |
+| `pulse_probe_math.h:28, 31` | sort start and tie order | the first iteration is a no-op; equal values keep any order |
+| `pulse_probe_replay.h:31` | `>=` to `>` at the event count | event `count` is the final hold either way (the formula gives the same values) |
+| `pullup_policy.cpp:9, 43, 58` | timer resets | `start()` ends in `on_edge`, which sets the timer; the decision for a stale timer is returned before it is read again; the early-timer deadline is the one already armed |
+| `adv_data.h:105, 114, 124` (4) | walk bounds | for every payload `encode_adv_payload` builds: the walk past the end returns `len` either way, and the fixed Flags structure `{2, 0x01, 0x06}` makes a walk started at byte 1 land on byte 3 |
+| `diagnostics.h:22` | record size 33 | the buffer is larger, the 32 encoded bytes the same |
 
 ## Defects and findings
 
-No defect in product code was found: every mutant that showed a real gap was a missing test, and the
-fuzz targets found nothing in the core.
+One defect in product code, found in review of a test this campaign had pinned as a decision:
+
+0. **E10: a device that booted already in WARNING never signalled it.** The battery LED reacted to state
+   changes only and the boot measurement was the baseline, so a start below 3.50 V gave no red blinks.
+   Test first (`app_core edges: E10 booting straight into WARNING signals it once`: one BatteryWarning, no
+   BootFlash, LOW BATTERY at the first wake, no BatteryState record, no repeat per sample), then `on_boot`
+   treats the boot as a transition from OK for the signal: the red blinks replace the green boot flash
+   (`// DECISION:` in `app_core.cpp`; no BatteryState record, the Boot record holds the voltage). The
+   architecture's 5.6 and E10 rows now say so. The fuzz targets found nothing in the core.
 
 Found and fixed (test infrastructure):
 
@@ -202,15 +229,13 @@ Found and fixed (test infrastructure):
 2. **The scenario Sim (`test/scenario.h`) miscounted a pulse around a restart into the bootloader.** Found by
    `fuzz_app_core` twice: `crash-9e63f04c` (a pulse counted although the device was already off: accepted 23,
    sent 24) and, after the first fix, `crash-d5661e4a` (the event that delivered the closing edge itself ended
-   in the restart: accepted 2, sent 1). Both inputs are committed in `test/data/fuzz/app_core/` and replayed by
+   in the restart: accepted 2, sent 1). Both inputs are committed in `test/data/fuzz/app_core_v1/` and replayed (with the decoding they were found
+   with, `run_app_core_v1`) by
    `test_fuzz_regressions.cpp`; they failed before the fix and pass now. The cadence checker could otherwise
    report false failures (or hide a real loss) in any scenario that ends in the bootloader.
 
 Observations for the owner (behaviour kept, pinned by tests, not changed here):
 
-- Booting straight into WARNING (3.40 to 3.50 V) never blinks the battery LED: the LED reacts to state changes
-  and the boot measurement is the baseline (`app_core edges: the battery state measured at boot is the
-  baseline`). The display still shows LOW BATTERY at every wake.
 - A boot below 3.30 V journals Boot and LowBatteryShutdown in RAM only (flash writes are forbidden there, E6);
   System OFF follows at once, so those two records never reach flash.
 - `Battery::percent()`'s charging clamp to 99 % is dead code with today's table (at most 96 % below 4.15 V).
@@ -219,5 +244,6 @@ Observations for the owner (behaviour kept, pinned by tests, not changed here):
 ## CI
 
 The `mutation` job in `.github/workflows/firmware.yml` runs a deterministic sample (`--max-per-file 12
---seed 1`, 406 mutants) and fails below 89.5 % (this sample scored 91.1 % here, minus a margin
-of 1.5 points for timing-dependent timeouts). Raise the gate when the score rises.
+--seed 1`; after the merges 514 mutants in 46 files, 277 s locally on 4 CPUs with the -O0 re-check) and fails
+below 89.5 % (this sample scores 91.1 %, minus a margin of 1.6 points for timing-dependent timeouts). What to
+do when it moves: CONTRIBUTING.md, "When a quality gate fails". Fuzzing: `docs/fuzzing.md`.
