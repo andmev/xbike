@@ -103,6 +103,7 @@ what it posts and executes.
 | `BatterySample` | power adapter work item, the reply to `SampleBattery` | mV, USB present, charging | implemented |
 | `Boot` | `main()`, before any radio | reset reason, previous uptime, boot battery, restored level, crash history, journal bytes, settings flags, crash fingerprint, pulses per revolution, `matter_enabled` (false in the product; the flag of the optional track); since FW3.4 also the buttons held at boot (`up_held`, `down_held`: such a button stays silent until released, U15, U16), the firmware version and the Bluetooth address tail (INFO screen) | implemented |
 | `ButtonEdge` | button GPIO ISR | `button` (Up, Down; a Mode button is not modelled), `pressed`, time (the event's `ticks`); raw edges, the core debounces | implemented (core, FW3.4); adapter `buttons_gpio.cpp` (FW3.5) |
+| `GripEdge` | grip GPIO ISR (`grip_gpio.cpp`, O on D6), only while the board is powered | `low` (the level of O as read), time | implemented (FW3.14); the core feeds it to `grip_touch` only while ACTIVE (5.4, "Grips") |
 | `HomeSetpointWritten`, `HomeModeWritten`, `ThreadState`, `MatterState` | CHIP thread | — | in the core, never posted by the product build: optional track, appendix A.1 |
 
 | Command | To | Status |
@@ -116,6 +117,7 @@ what it posts and executes.
 | `DisplayFrame` | `display` | implemented (core, FW3.4; adapter `display_ssd1306.cpp`, FW3.6). The 1024-byte frame is **not** copied into the command: the command says that `AppCore::framebuffer()` changed, valid until the next `handle()`, and the adapter copies it into its back buffer before returning (a by-value frame would make every `Command` ≥ 1 kB and the 32-slot `CommandQueue` ≥ 32 kB of RAM). At most one per handled event, never while the display was last told Off |
 | `DisplayPower{Off \| Dim \| Full}` | `display` | implemented (core, FW3.4); adapter FW3.6. Sent when the brightness of the view changes, and `Off` before `EnterLowBattery` and `EnterBootloader` (D14). A display command that does not fit the command queue is sent with the next event (`DisplayLink`) |
 | `EnterBootloader` | `bootloader` (`bootloader.cpp`: the same `GPREGRET = 0x57` write and reset as the USB touch, in every build) | implemented (FW3.4); after `DisplayPower{Off}` and a `BootloaderRequested` journal record; checked on hardware in FW3.8 |
+| `GripPower{on}` | `grip` (E on D7) | implemented (FW3.14): on exactly while ACTIVE, off before System OFF; one that does not fit the command queue is sent with the next event |
 | `StartMatter`, `ReportHomeSetpoint`, `ReportHomeMode`, `ReportHomeLocalTemperature` | `home` | optional track, appendix A.1 |
 
 Display errors do not come back to the core as events. The display adapter counts them and exposes them through
@@ -260,12 +262,13 @@ specification (plan section 5) unless marked "proposed".
 | Several messages due at once | shown one after another: LOW BATTERY, CHECK LEVEL, LEVEL? | proposed |
 | Level memory | stored 10 s after the last change, only at ≥ 3.40 V; restored at boot | plan, implemented in the core |
 | Safe mode (5.7) | the RIDE screen with a "SAFE" mark instead of power; the buttons wake the display and the information screen and bootloader gestures work, but level steps and confirmations are ignored (decision FW3.4) | implemented (FW3.4); whether the display runs in safe mode at all is open (section 10, K21) |
+| Celebration (FW3.14) | hands on the grips while the RIDE screen is on top and the display on: two raised hands in place of RIDE for 2 s, at most once per 10 minutes counted from the last one shown; skipped (not queued) under a message or with the display off; a press ends it and acts as usual (5.4, "Grips") | DECISION of FW3.14, the cooldown rule decided after review |
 | Text | English, few words | default, open question Q12 |
 | Buttons | two ("+", "−"); D3 reserved for a MODE button | default, open question Q9 |
 
-`ui_model` takes button events, activity start/stop, ticks, battery state, connection state and trust state, and
-gives the screen, the brightness, the pixel offset and level edits. It has no pixels; `screen_render` draws its
-state (4, 5.4).
+`ui_model` takes button events, activity start/stop, ticks, battery state, connection state, trust state and the
+celebration (from the grips), and gives the screen, the brightness, the pixel offset and level edits. It has no
+pixels; `screen_render` draws its state (4, 5.4).
 
 ### 3.5 Build configurations
 
@@ -307,8 +310,9 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
 | `home_level_map` | Thermostat setpoint ↔ level for Apple Home (optional track) | half steps, clamping, Off mode | **kept and tested, unused in the product build** (appendix A) |
 | `app_core` | ties everything together: `Event → [Command]`; CSC first on every Tick; CPS policy while power is not allowed (`Suppress` default, `ZeroWatts`, `CadenceOnly`); level persistence; battery schedule; journal; safe mode | the scenario tests of 8.2; "cadence is never blocked" in each; month-long time | implemented, with the buttons and the display (FW3.4; `app_core_ui.cpp`, `display_link`) |
 | `button` | raw `ButtonEdge`s → press, repeat while held, chord of both buttons held 2 s and 10 s; 20 ms debounce (a press is accepted on the leading edge after a stable release; a release only after 20 ms without edges); stuck-button detection | bounce bursts 0.1–5 ms → one press; a release glitch < 20 ms keeps the hold; repeat timing; chords suppress single events; equal or backward timestamps never crash or emit | implemented (FW3.1) |
-| `ui_model` | the UI state machine of 3.4.1: screen, brightness, level edits, timeouts, pixel offset; the boot mark and the "connected" confirmation (R5, 5.4) | table-driven: every input in every state; every timeout at the exact tick; no unreachable state; each animation frame at its tick and never a deadline while idle | implemented (FW3.2) |
-| `screen_render` | draws a `ui_model` state into the 128 × 64 one-bit framebuffer (row-major; the display adapter converts to the SSD1306 page layout): the rounded tabular numerals, captions, status marks, prompts and the boot mark of 5.4 (R5); fonts as generated constant tables | golden images of every screen and the extremes; nothing drawn outside the buffer at any pixel offset; every value 0–999 / 1–16 inside its region; tabular digits; a bounded changed region per one-step change; bounded operation count per frame | implemented (FW3.3, R5) |
+| `grip_touch` | edges of the grip board's O line → Touched (8 pulses 80–130 ms apart) / Released (1 s without a pulse), and whether a celebration may be shown (none shown in the last 10 min; the caller confirms one it showed) (5.4, "Grips") | the bench recording: one Touched per hold, none for hands off or contact glitches; cooldown exact to the tick and started only by the confirmation; equal and backward timestamps, floods, the end of time; fixed small state | implemented (FW3.13, FW3.14) |
+| `ui_model` | the UI state machine of 3.4.1: screen, brightness, level edits, timeouts, pixel offset; the boot mark, the "connected" confirmation (R5, 5.4) and the celebration (FW3.14) | table-driven: every input in every state; every timeout at the exact tick; no unreachable state; each animation frame at its tick and never a deadline while idle | implemented (FW3.2) |
+| `screen_render` | draws a `ui_model` state into the 128 × 64 one-bit framebuffer (row-major; the display adapter converts to the SSD1306 page layout): the rounded tabular numerals, captions, status marks, prompts, the boot mark and the celebration's raised hands of 5.4 (R5, FW3.14); fonts and pictures as generated constant tables | golden images of every screen and the extremes; nothing drawn outside the buffer at any pixel offset; every value 0–999 / 1–16 inside its region; tabular digits; a bounded changed region per one-step change; bounded operation count per frame | implemented (FW3.3, R5) |
 
 ## 5. Key decisions
 
@@ -607,7 +611,7 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   to confirm the level by a press); with no level the block holds "--". LOW BATTERY: the percent, large, with "%" and
   an empty battery outline. INFO: four caption lines on the body's 10-row grid; the bootloader countdown replaces
   them with "UPDATE IN" and the seconds, large.
-- Motion (new `ui_model` state, both pure functions of time, so they never delay a press, a pulse or a cadence
+- Motion (new `ui_model` state, each a pure function of time, so they never delay a press, a pulse or a cadence
   update and never run while idle): the boot mark after power-on (`on_boot()`: the wordmark, dimmed, wiped in over 4
   frames 80 ms apart, dark at 1.5 s; not a wake: a press during it only wakes the display, a pulse wakes it as
   always) and the "connected" confirmation when a Watch subscribes while the display is on (`UiStatus::
@@ -615,6 +619,25 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   early when the Watch unsubscribes or the display goes off; a subscription with the display off shows nothing).
   Their cost is bounded: the boot mark is one whole-panel write and three small ones per power-on, the confirmation
   three page-0 writes of at most 60 bytes (`docs/perf-ledger.md` section 9).
+- The celebration (FW3.14, `on_celebrate()`): when both hands take hold of the grips (below), two raised hands
+  replace the ride screen for 2 s, in 8 frames 250 ms apart (rise, up, then two pictures that alternate), and the
+  ride screen returns. DECISION: it is shown only with the display on and the ride screen on top; otherwise it is
+  skipped, not queued, and it never wakes the display or keeps it on. A press ends it and then acts as usual; a
+  message or the display going off ends it too. Nothing redraws it between steps: 9 frames per celebration, most of
+  them whole-panel writes (`docs/perf-ledger.md` section 9).
+
+**Grips (implemented, FW3.13, FW3.14).** The grip board on the handlebar gives no usable heart rate; it is kept as a
+touch sensor. With both hands on it pulls its output O low for about 2 ms every 100 ms; with hands off O stays high.
+- Pins: O on D6 (P1.11, internal pull-up, both edges), E on D7 (P1.12, the board's power), devicetree node
+  `xbike_grip`. DECISION: the board is powered and its interrupt enabled only while ACTIVE (`GripPower`), so the
+  grips cost no current and no wake-up while idle; edges outside ACTIVE are ignored.
+- `grip_touch` turns the edges into Touched and Released; the ride's end resets it. A Touched with no celebration
+  shown in the last 10 minutes asks the UI model for one. DECISION: the 10-minute cooldown starts only when the
+  animation is actually shown (`UiResult::celebration_started`, confirmed with `GripTouch::celebrated()`), so a hold
+  while LEVEL? is up or the display is off does not use it up; the cooldown outlives the ride.
+- The release deadline is asked for only while ACTIVE with the display on; otherwise the next edge works it out.
+- Nothing about the grips leaves the device: no Bluetooth field, no journal record (a core test compares every
+  outgoing command and the journal byte for byte with and without grip activity).
 
 **Buttons (implemented, FW3.1, FW3.5).**
 - Electrical: a 12 × 12 mm tactile switch between the pin and GND (two diagonal legs), nothing else; internal
