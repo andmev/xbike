@@ -9,9 +9,9 @@
 		(on_board yes)
 		(property "Reference" "U" (at -7.62 11.43 0) (effects (font (size 1.27 1.27)) (justify left)))
 		(property "Value" "XIAO_nRF52840_Sense" (at -7.62 -11.43 0) (effects (font (size 1.27 1.27)) (justify left)))
-		(property "Footprint" "xbike:XIAO_nRF52840_Socket" (at 0 -13.97 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Footprint" "xbike:XIAO_nRF52840_THT" (at 0 -13.97 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(property "Datasheet" "https://wiki.seeedstudio.com/XIAO_BLE/" (at 0 -16.51 0) (effects (font (size 1.27 1.27)) (hide yes)))
-		(property "Description" "Seeed Studio XIAO nRF52840 (Sense) module in two 1x7 2.54 mm sockets. Pin numbers as in Seeed's own schematic (https://files.seeedstudio.com/wiki/XIAO-BLE/Seeed_Studio_XIAO_nRF52840_PDF.pdf, sheet 02, symbol U4 XIAO-nRF52840): 1..7 = D0..D6 down the left side, 8..14 = D7, D8, D9, D10, 3V3, GND, 5V up the right side (counter-clockwise, USB-C at the top). Port pins: D0 P0.02, D1 P0.03, D2 P0.28, D3 P0.29, D4 P0.04 SDA, D5 P0.05 SCL, D6 P1.11, D7 P1.12, D8 P1.13, D9 P1.14, D10 P1.15 (pin map: https://wiki.seeedstudio.com/XIAO_BLE/). The back battery pads BAT+/BAT- are not pins of this symbol: see xbike:XIAO_BAT_Pads." (at 0 -19.05 0) (effects (font (size 1.27 1.27)) (hide yes)))
+		(property "Description" "Seeed Studio XIAO nRF52840 (Sense) module; its two 1x7 2.54 mm pin headers are soldered straight through the PCB (no sockets). Pin numbers as in Seeed's own schematic (https://files.seeedstudio.com/wiki/XIAO-BLE/Seeed_Studio_XIAO_nRF52840_PDF.pdf, sheet 02, symbol U4 XIAO-nRF52840): 1..7 = D0..D6 down the left side, 8..14 = D7, D8, D9, D10, 3V3, GND, 5V up the right side (counter-clockwise, USB-C at the top). Port pins: D0 P0.02, D1 P0.03, D2 P0.28, D3 P0.29, D4 P0.04 SDA, D5 P0.05 SCL, D6 P1.11, D7 P1.12, D8 P1.13, D9 P1.14, D10 P1.15 (pin map: https://wiki.seeedstudio.com/XIAO_BLE/). The back battery pads BAT+/BAT- are not pins of this symbol: see xbike:XIAO_BAT_Pads." (at 0 -19.05 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(property "ki_keywords" "XIAO nRF52840 Seeed BLE module" (at 0 -21.59 0) (effects (font (size 1.27 1.27)) (hide yes)))
 		(symbol "XIAO_nRF52840_Sense_0_1"
 			(rectangle (start -7.62 10.16) (end 7.62 -10.16) (stroke (width 0.254) (type default)) (fill (type background)))

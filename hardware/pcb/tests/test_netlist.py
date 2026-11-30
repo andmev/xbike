@@ -57,16 +57,17 @@ R1_NETS = {"REED", "REED_IN"}  # R1 sits between the reed connector and D0
 UNCONNECTED = {"U1.4", "U1.9", "U1.10", "U1.11", "U1.14", "SW3.3"}
 
 FOOTPRINTS = {
-    "U1": "xbike:XIAO_nRF52840_Socket",
+    "U1": "xbike:XIAO_nRF52840_THT",
     "J5": "xbike:XIAO_BAT_Pads",
     "J1": "Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical",
     "J3": "Connector_JST:JST_XH_B4B-XH-A_1x04_P2.50mm_Vertical",
     "J4": "Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical",
-    "J2": "Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical",
+    "J2": "xbike:OLED_SSD1306_0.96in_I2C_1x04_P2.54mm",
     "SW1": "Button_Switch_THT:SW_PUSH-12mm",
     "SW2": "Button_Switch_THT:SW_PUSH-12mm",
-    "SW3": "Button_Switch_THT:SW_Slide_SPDT_Straight_CK_OS102011MS2Q",
+    "SW3": "Button_Switch_THT:SW_Slide_SPDT_Angled_CK_OS102011MA1Q",
     "R1": "Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P7.62mm_Horizontal",
+    "H1": "MountingHole:MountingHole_2.2mm_M2_ISO7380",
 }
 
 
@@ -224,7 +225,7 @@ class NetlistTest(unittest.TestCase):
             self.assertTrue(os.path.isfile(path), "%s: %s" % (ref, part["footprint"]))
 
     def test_xiao_footprint_pads_match_the_symbol(self):
-        fp = parse_sexpr(read(os.path.join(PROJECT, "xbike.pretty", "XIAO_nRF52840_Socket.kicad_mod")))
+        fp = parse_sexpr(read(os.path.join(PROJECT, "xbike.pretty", "XIAO_nRF52840_THT.kicad_mod")))
         pads = {p[1]: (float(children(p, "at")[0][1]), float(children(p, "at")[0][2])) for p in children(fp, "pad")}
         self.assertEqual(set(pads), {str(i) for i in range(1, 15)})
         for i in range(7):  # D0..D6 down the left row, D7..5V up the right row, 2.54 mm pitch, rows 15.24 mm apart

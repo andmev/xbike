@@ -1,0 +1,5 @@
+(version 1)
+# JLCPCB standard 2-layer process; the board minimums are in xbike-main.kicad_pro.
+(rule "3V3 and battery tracks at least 0.5 mm"
+    (condition "A.NetClass == 'Power'")
+    (constraint track_width (min 0.5mm)))

@@ -1,9 +1,0 @@
-#VRML V2.0 utf8
-# Simple block model of a Seeed XIAO nRF52840 in two 1x7 female sockets (xbike, generated).
-Transform { translation -3.0000 0.0000 1.6732 children [ Shape { appearance Appearance { material Material { diffuseColor 0.1 0.1 0.1 } } geometry Box { size 0.9843 7.0000 3.3465 } } ] }
-Transform { translation 3.0000 0.0000 1.6732 children [ Shape { appearance Appearance { material Material { diffuseColor 0.1 0.1 0.1 } } geometry Box { size 0.9843 7.0000 3.3465 } } ] }
-Transform { translation -3.0000 0.0000 3.8386 children [ Shape { appearance Appearance { material Material { diffuseColor 0.15 0.15 0.15 } } geometry Box { size 0.9843 7.0000 0.9843 } } ] }
-Transform { translation 3.0000 0.0000 3.8386 children [ Shape { appearance Appearance { material Material { diffuseColor 0.15 0.15 0.15 } } geometry Box { size 0.9843 7.0000 0.9843 } } ] }
-Transform { translation 0.0000 0.0000 4.5276 children [ Shape { appearance Appearance { material Material { diffuseColor 0.1 0.1 0.1 } } geometry Box { size 7.0079 8.2677 0.3937 } } ] }
-Transform { translation 0.0000 3.1594 5.3543 children [ Shape { appearance Appearance { material Material { diffuseColor 0.75 0.75 0.78 } } geometry Box { size 3.5197 2.8937 1.2598 } } ] }
-Transform { translation 0.0000 -0.7874 4.9606 children [ Shape { appearance Appearance { material Material { diffuseColor 0.8 0.8 0.8 } } geometry Box { size 4.7244 4.3307 0.4724 } } ] }

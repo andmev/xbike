@@ -38,7 +38,7 @@
 					(justify left)
 				)
 			)
-			(property "Footprint" "xbike:XIAO_nRF52840_Socket"
+			(property "Footprint" "xbike:XIAO_nRF52840_THT"
 				(at 0 -13.97 0)
 				(effects
 					(font
@@ -56,7 +56,7 @@
 					(hide yes)
 				)
 			)
-			(property "Description" "Seeed Studio XIAO nRF52840 (Sense) module in two 1x7 2.54 mm sockets. Pin numbers as in Seeed's own schematic (https://files.seeedstudio.com/wiki/XIAO-BLE/Seeed_Studio_XIAO_nRF52840_PDF.pdf, sheet 02, symbol U4 XIAO-nRF52840): 1..7 = D0..D6 down the left side, 8..14 = D7, D8, D9, D10, 3V3, GND, 5V up the right side (counter-clockwise, USB-C at the top). Port pins: D0 P0.02, D1 P0.03, D2 P0.28, D3 P0.29, D4 P0.04 SDA, D5 P0.05 SCL, D6 P1.11, D7 P1.12, D8 P1.13, D9 P1.14, D10 P1.15 (pin map: https://wiki.seeedstudio.com/XIAO_BLE/). The back battery pads BAT+/BAT- are not pins of this symbol: see xbike:XIAO_BAT_Pads."
+			(property "Description" "Seeed Studio XIAO nRF52840 (Sense) module; its two 1x7 2.54 mm pin headers are soldered straight through the PCB (no sockets). Pin numbers as in Seeed's own schematic (https://files.seeedstudio.com/wiki/XIAO-BLE/Seeed_Studio_XIAO_nRF52840_PDF.pdf, sheet 02, symbol U4 XIAO-nRF52840): 1..7 = D0..D6 down the left side, 8..14 = D7, D8, D9, D10, 3V3, GND, 5V up the right side (counter-clockwise, USB-C at the top). Port pins: D0 P0.02, D1 P0.03, D2 P0.28, D3 P0.29, D4 P0.04 SDA, D5 P0.05 SCL, D6 P1.11, D7 P1.12, D8 P1.13, D9 P1.14, D10 P1.15 (pin map: https://wiki.seeedstudio.com/XIAO_BLE/). The back battery pads BAT+/BAT- are not pins of this symbol: see xbike:XIAO_BAT_Pads."
 				(at 0 -19.05 0)
 				(effects
 					(font
@@ -2306,7 +2306,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "xbike:XIAO_nRF52840_Socket"
+		(property "Footprint" "xbike:XIAO_nRF52840_THT"
 			(at 60.96 55.88 0)
 			(effects
 				(font
@@ -2692,7 +2692,7 @@
 			)
 		)
 	)
-	(text "XIAO nRF52840 Sense in two 1x7 female\nsockets (2.54 mm). Pin numbers as in Seeed's\nschematic: 1..7 = D0..D6, 8..14 = D7..D10,\n3V3, GND, 5V (counter-clockwise).\n\nD0  P0.02  REED      reed input, active low\nD1  P0.03  BTN_UP    button +, internal pull-up\nD2  P0.28  BTN_DOWN  button -, internal pull-up\nD3  P0.29  reserved (firmware), no-connect\nD4  P0.04  SDA       display I2C\nD5  P0.05  SCL       display I2C\nD6  P1.11  GRIP_O    grip board output O\nD7  P1.12  GRIP_E    grip board enable E\nD8..D10, 5V: unused (no-connect)\nSource: firmware/app/boards/\n        xiao_ble.overlay"
+	(text "XIAO nRF52840 Sense: its two 1x7 pin headers\nare soldered through the PCB (no sockets). Pin numbers as in Seeed's\nschematic: 1..7 = D0..D6, 8..14 = D7..D10,\n3V3, GND, 5V (counter-clockwise).\n\nD0  P0.02  REED      reed input, active low\nD1  P0.03  BTN_UP    button +, internal pull-up\nD2  P0.28  BTN_DOWN  button -, internal pull-up\nD3  P0.29  reserved (firmware), no-connect\nD4  P0.04  SDA       display I2C\nD5  P0.05  SCL       display I2C\nD6  P1.11  GRIP_O    grip board output O\nD7  P1.12  GRIP_E    grip board enable E\nD8..D10, 5V: unused (no-connect)\nSource: firmware/app/boards/\n        xiao_ble.overlay"
 		(exclude_from_sim no)
 		(at 93.98 30.48 0)
 		(effects
@@ -2754,7 +2754,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical"
+		(property "Footprint" "xbike:OLED_SSD1306_0.96in_I2C_1x04_P2.54mm"
 			(at 195.58 38.1 0)
 			(effects
 				(font
@@ -3265,7 +3265,7 @@
 			)
 		)
 	)
-	(text "J2: 0.96 in SSD1306 128x64 module (I2C 0x3C) in a 1x4 female socket.\nDefault pin order 1 GND, 2 VCC (3V3), 3 SCL (D5), 4 SDA (D4), the most common one.\nOPEN: confirm the order against the owner's module before ordering the PCB\n(some modules are VCC, GND, SCL, SDA). The module has its own pull-ups.\n\nSW1 '+' / SW2 '-': 12x12 mm THT tactile switches (KiCad SW_PUSH-12mm,\npads 12.5 x 5.0 mm). Each pulls its pin to GND; the firmware enables\nthe internal pull-ups, so no resistors are needed."
+	(text "J2: 0.96 in SSD1306 128x64 module (I2C 0x3C); its 1x4 pin header is soldered\nthrough the PCB (no socket). Pin order 1 GND, 2 VCC (3V3), 3 SCL (D5), 4 SDA (D4),\nconfirmed on the owner's module (front view, left to right). The module has its own pull-ups.\n\nSW1 '+' / SW2 '-': 12x12 mm THT tactile switches (KiCad SW_PUSH-12mm,\npads 12.5 x 5.0 mm). Each pulls its pin to GND; the firmware enables\nthe internal pull-ups, so no resistors are needed."
 		(exclude_from_sim no)
 		(at 152.4 64.77 0)
 		(effects
@@ -3393,7 +3393,7 @@
 				)
 			)
 		)
-		(property "Footprint" "Button_Switch_THT:SW_Slide_SPDT_Straight_CK_OS102011MS2Q"
+		(property "Footprint" "Button_Switch_THT:SW_Slide_SPDT_Angled_CK_OS102011MA1Q"
 			(at 53.34 116.84 0)
 			(effects
 				(font
@@ -3411,7 +3411,7 @@
 				(hide yes)
 			)
 		)
-		(property "MPN" "C&K OS102011MS2QN1"
+		(property "MPN" "C&K OS102011MA1QN1"
 			(at 53.34 116.84 0)
 			(effects
 				(font
@@ -4815,7 +4815,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M2.5"
+		(property "Value" "M2"
 			(at 22.86 179.07 0)
 			(effects
 				(font
@@ -4824,7 +4824,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
+		(property "Footprint" "MountingHole:MountingHole_2.2mm_M2_ISO7380"
 			(at 20.32 177.8 0)
 			(effects
 				(font
@@ -4869,7 +4869,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M2.5"
+		(property "Value" "M2"
 			(at 38.1 179.07 0)
 			(effects
 				(font
@@ -4878,7 +4878,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
+		(property "Footprint" "MountingHole:MountingHole_2.2mm_M2_ISO7380"
 			(at 35.56 177.8 0)
 			(effects
 				(font
@@ -4923,7 +4923,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M2.5"
+		(property "Value" "M2"
 			(at 53.34 179.07 0)
 			(effects
 				(font
@@ -4932,7 +4932,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
+		(property "Footprint" "MountingHole:MountingHole_2.2mm_M2_ISO7380"
 			(at 50.8 177.8 0)
 			(effects
 				(font
@@ -4977,7 +4977,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "M2.5"
+		(property "Value" "M2"
 			(at 68.58 179.07 0)
 			(effects
 				(font
@@ -4986,7 +4986,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "MountingHole:MountingHole_2.7mm_M2.5"
+		(property "Footprint" "MountingHole:MountingHole_2.2mm_M2_ISO7380"
 			(at 66.04 177.8 0)
 			(effects
 				(font
@@ -5013,7 +5013,7 @@
 			)
 		)
 	)
-	(text "H1-H4: M2.5 holes, non-plated and not connected: the box is plastic, there is no chassis\nto ground, and a bare hole keeps the screw heads off copper.\nEvery connection here is checked against tasks/pcb.md and the firmware overlay by\nhardware/pcb/tests/test_netlist.py."
+	(text "H1-H4: M2 holes at the display module's four holes (one set of screws holds the display\nand the board), non-plated and not connected: the box is plastic, there is no chassis\nto ground, and a bare hole keeps the screw heads off copper.\nEvery connection here is checked against tasks/pcb.md and the firmware overlay by\nhardware/pcb/tests/test_netlist.py."
 		(exclude_from_sim no)
 		(at 15.24 184.15 0)
 		(effects
