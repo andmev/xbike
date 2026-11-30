@@ -716,9 +716,20 @@ Cost of the motion (bounded, never while idle; the model's `ticks_until_deadline
 |---|---|---|---|---|---|
 | Boot mark (1.5 s, dimmed) | 4 (whole panel first, then 3 wipe steps of at most 3 pages x 16 columns) + DisplayPower Dim and Off | at most 1 072 + 3 x 60 + 7 = 1 259 | about 28 ms | 4 | once per power-on (not at a low-battery boot) |
 | "Connected" confirmation (2 s) | 3 (check, check and word, marks again), page 0 only, at most 48 columns | at most 3 x 60 = 180 | about 4 ms | 2 | once per Watch subscription while the display is on |
+| Celebration (FW3.14, 2 s; hands on the grips) | 9 (8 steps 250 ms apart, then the ride screen again). Changed pages x columns per step, one rectangle, from the golden pictures: ride -> rise 8 x 123, rise -> up 8 x 77, up -> joy A 5 x 115, joy A <-> joy B 8 x 115 (5 times), joy B -> ride 8 x 123 | about 7 x 1 072 (a rectangle of >= 75 % of the panel goes out as the whole panel) + 652 + 611 = 8 767 | about 197 ms | 8 | only when shown: ride screen on top, display on; at most once per 10 minutes |
 
 The ride sessions subscribe the Watch before the display is on, so they contain no confirmation; the session numbers
 above are therefore the steady-state cost. Kept.
+
+The celebration costs about the bus time of 8 burn-in shifts, at most 6 times an hour. The ride sessions contain no
+grip activity, so the session numbers above do not include it; `test_app_grip.cpp` pins one frame per step and none
+between.
+
+FW3.18 (the open numeral 4, 2026-11-30) changed one pinned number of `test_perf_replay.cpp` ("perf baseline:
+ride_60min"): the median bytes per frame of the per-page model (harness only, not the product's strategy) 87 -> 88.
+Cause: the new strokes of the 4 change different columns when a 4 comes or goes; the same test built with the old
+glyph tables gives 87 again. Every other pinned number is unchanged, among them the product's one-rectangle median /
+p95 (62 / 122 B) and the bus-active seconds per hour.
 
 ## 10. The coast fit in steps (2026-11-30)
 

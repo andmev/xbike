@@ -196,7 +196,8 @@ TEST_CASE("perf baseline: ride_60min") {
   // R5 (the new look): cadence and power stay in two pages each; before R5 5 / 6, 95 / 153, 67 / 162.
   CHECK(m.pages.median == 4);
   CHECK(m.pages.p95 == 4);
-  CHECK(m.per_page_bus_bytes.median == 87);
+  // FW3.18: the open 4 has a different column pattern, one byte more in the median per-page frame (was 87).
+  CHECK(m.per_page_bus_bytes.median == 88);
   CHECK(m.per_page_bus_bytes.p95 == 134);
   CHECK(m.bbox_bus_bytes.median == 62);
   CHECK(m.bbox_bus_bytes.p95 == 122);
