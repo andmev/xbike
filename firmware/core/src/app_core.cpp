@@ -366,7 +366,10 @@ void AppCore::on_subscribed(const BleSubscribed& s) {
 // with the board off, is no touch. Nothing here is journaled or sent.
 void AppCore::on_grip(const GripEdge& g, std::uint64_t now) {
   if (state_ != DeviceState::Active) return;
-  if (grip_.on_edge(g.low, now).celebrate) display_.note(ui_.on_celebrate(now));
+  if (!grip_.on_edge(g.low, now).celebrate) return;
+  const UiResult r = ui_.on_celebrate(now);
+  display_.note(r);
+  if (r.celebration_started) grip_.celebrated(now);  // the cooldown starts only for one shown
 }
 
 // The board is powered exactly while ACTIVE. A command that did not fit the queue is sent again with the next event.

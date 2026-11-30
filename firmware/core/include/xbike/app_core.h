@@ -13,9 +13,10 @@
 //   app_core_home.cpp  the optional Apple Home track (appendix A)
 //
 // The grips (FW3.14): while ACTIVE the board is powered (GripPower) and its edges go to GripTouch; a celebration it
-// calls for goes to the UI model, which shows it only on the ride screen. Nothing about the grips leaves the device:
-// no Bluetooth field, no journal record. Edges while not ACTIVE are ignored; the ride's end resets GripTouch (its
-// cooldown is kept).
+// calls for goes to the UI model, which shows it only on the ride screen; only one it started is confirmed back to
+// GripTouch (celebrated()), so one that was not shown leaves the 10-minute cooldown alone. Nothing about the grips
+// leaves the device: no Bluetooth field, no journal record. Edges while not ACTIVE are ignored; the ride's end resets
+// GripTouch (its cooldown is kept).
 #include <array>
 #include <cstddef>
 #include <cstdint>

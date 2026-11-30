@@ -155,7 +155,9 @@ UiResult UiModel::on_celebrate(std::uint64_t ticks) {
     celebrate_at_ = t;
     celebrate_until_ = add_sat(t, cfg_.celebrate_ticks);
   }
-  return finish(before, UiResult{});
+  UiResult r = finish(before, UiResult{});
+  r.celebration_started = view_.screen == UiScreen::Celebrate;  // not with a zero length
+  return r;
 }
 
 UiResult UiModel::set_status(const UiStatus& raw, std::uint64_t ticks) {

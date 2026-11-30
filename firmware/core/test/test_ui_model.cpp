@@ -1421,6 +1421,7 @@ TEST_CASE("ui: a celebration on the ride screen: one frame per step, 250 ms apar
   const std::uint64_t t = kT0 + sec(2);
   const UiResult start = r.celebrate(t);
   CHECK(start.view_changed);
+  CHECK(start.celebration_started);  // the app starts the 10-minute cooldown on this (grip_touch.h)
   CHECK_FALSE(start.brightness_changed);  // the current brightness: no wake, no change
   CHECK(r.screen() == UiScreen::Celebrate);
   CHECK(r.m.view().celebrate_step == 0);
@@ -1464,6 +1465,7 @@ TEST_CASE("ui: a celebration with the display off is skipped, not queued, and wa
   Rig r;
   const UiResult res = r.celebrate(kT0 + sec(1));
   CHECK_FALSE(res.view_changed);
+  CHECK_FALSE(res.celebration_started);  // not shown: the cooldown must not start
   CHECK_FALSE(res.brightness_changed);
   CHECK(r.screen() == UiScreen::Off);
   CHECK(r.m.ticks_until_deadline(r.now) == kNoDeadline);  // no wake-up for it
@@ -1480,7 +1482,9 @@ TEST_CASE("ui: a celebration under a message is skipped, not queued") {
     Rig r = enter(start);
     const UiScreen message = r.screen();
     REQUIRE(message != UiScreen::Ride);
-    CHECK_FALSE(r.celebrate(r.now + 1).view_changed);
+    const UiResult res = r.celebrate(r.now + 1);
+    CHECK_FALSE(res.view_changed);
+    CHECK_FALSE(res.celebration_started);
     CHECK(r.screen() == message);
     // Closing the message by a press brings the ride screen back, not the hands.
     const UiResult close = r.button(press(kUp, r.now + ms(100)));
@@ -1578,6 +1582,8 @@ TEST_CASE("ui: celebration periods of zero or the end of time cannot hang or ove
   none.celebrate_ticks = 0;
   UiModel z(none);
   z.on_pulse(kT0);
-  CHECK_FALSE(z.on_celebrate(kT0 + 1).view_changed);  // zero length: never shown
+  const UiResult zero = z.on_celebrate(kT0 + 1);
+  CHECK_FALSE(zero.view_changed);  // zero length: never shown
+  CHECK_FALSE(zero.celebration_started);
   CHECK(z.view().screen == UiScreen::Ride);
 }

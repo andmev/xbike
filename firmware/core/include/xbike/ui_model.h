@@ -35,7 +35,8 @@
 // - the celebration (FW3.14): on_celebrate() (hands on the grips, at most once per 10 minutes: grip_touch.h)
 //   replaces the ride screen for `celebrate_ticks` with two raised hands, in kCelebrateSteps frames
 //   `celebrate_step_ticks` apart. DECISION: it is shown only while the display is on and the ride screen is on top;
-//   with a message on top or the display off it is skipped, not queued. It neither wakes the display nor keeps it
+//   with a message on top or the display off it is skipped, not queued, and UiResult::celebration_started tells the
+//   caller so (the cooldown starts only for one shown). It neither wakes the display nor keeps it
 //   on. A button event ends it at once and then acts as usual (a press steps the level, as on the ride screen); a
 //   message raised meanwhile, or the display going off, ends it too. Between its steps nothing redraws it (a new
 //   cadence, the burn-in offset or the brightness wait for the next step), so it costs one frame per step and one
@@ -113,6 +114,7 @@ struct UiResult {
   bool brightness_changed = false;  // switch the panel: Off / Dim / Full differs
   UiCommand command = UiCommand::None;
   std::uint8_t level = 0;  // SetLevel only
+  bool celebration_started = false;  // on_celebrate only: the celebration is now shown (else it was skipped)
 };
 
 class UiModel {
@@ -124,7 +126,8 @@ class UiModel {
   UiResult on_activity(ActivityEvent event, std::uint64_t ticks);
   UiResult on_pulse(std::uint64_t ticks);  // an accepted reed pulse
   UiResult on_boot(std::uint64_t ticks);   // power-on: the boot mark, unless the display is already on
-  UiResult on_celebrate(std::uint64_t ticks);  // a celebration is due: shown on the ride screen, else dropped
+  // A celebration is due: shown on the ride screen (celebration_started), else dropped.
+  UiResult on_celebrate(std::uint64_t ticks);
   UiResult set_status(const UiStatus& raw, std::uint64_t ticks);
   UiResult poll(std::uint64_t now_ticks);
 

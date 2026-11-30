@@ -52,12 +52,12 @@ GripResult GripTouch::on_edge(bool low, std::uint64_t ticks) {
   if (touched_ || run_ < cfg_.pulses_to_touch) return released;
 
   touched_ = true;
-  const bool celebrate = !celebrated_ || t - last_celebration_ >= cfg_.cooldown_ticks;
-  if (celebrate) {
-    celebrated_ = true;
-    last_celebration_ = t;
-  }
-  return {GripEvent::Touched, celebrate};
+  return {GripEvent::Touched, !celebrated_ || t - last_celebration_ >= cfg_.cooldown_ticks};
+}
+
+void GripTouch::celebrated(std::uint64_t ticks) {
+  celebrated_ = true;
+  last_celebration_ = advance(ticks);
 }
 
 std::uint64_t GripTouch::ticks_until_deadline(std::uint64_t now_ticks) const {

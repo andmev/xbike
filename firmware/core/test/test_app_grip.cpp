@@ -232,6 +232,80 @@ TEST_CASE("app_grip: with the display off a hold shows nothing and asks for no w
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
 
+// A celebration that is not shown does not use up the cooldown (product rule, FW3.14): the cooldown starts only
+// when the animation starts.
+TEST_CASE("app_grip: a hold during LEVEL? shows nothing; a hold 30 s later on the ride screen shows it") {
+  Sim s;
+  s.boot(product_boot(8));
+  s.start_pedalling(80);
+  s.idle(2 * kSec);
+  REQUIRE(s.core.state() == DeviceState::Active);
+  REQUIRE(s.core.ui_view().screen == UiScreen::LevelPrompt);
+  const std::size_t f0 = s.frames_seen.size();
+  s.grip_train(20);
+  s.idle(3 * kSec);
+  CHECK(celebrations(s, f0).empty());
+  CHECK(s.grip_frames == 0);
+  CHECK(s.core.ui_view().screen == UiScreen::LevelPrompt);
+  // LEVEL? ends 15 s into the ride; 30 s after the first hold the ride screen is on top.
+  s.idle(30 * kSec - 3 * kSec - 20 * 100 * kMs);
+  REQUIRE(s.core.ui_view().screen == UiScreen::Ride);
+  const std::size_t f1 = s.frames_seen.size();
+  s.grip_train(20);
+  s.idle(3 * kSec);
+  CHECK(celebrations(s, f1).size() == 1);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
+
+TEST_CASE("app_grip: a hold with the display off shows nothing; the next hold with the display on shows it") {
+  AppConfig cfg;
+  cfg.ui.on_while_riding = false;  // the display goes off 30 s after the last press, pedalling or not
+  Sim s(cfg);
+  s.boot(product_boot(8));
+  s.start_pedalling(80);
+  s.idle(2 * kSec);
+  REQUIRE(s.core.state() == DeviceState::Active);
+  s.idle(60 * kSec);
+  REQUIRE(s.display == UiBrightness::Off);
+  s.grip_train(30);
+  s.idle(3 * kSec);
+  CHECK(s.core.ui_view().screen == UiScreen::Off);
+  s.press(ButtonId::Up);  // wakes the display only: LEVEL?, which waited for a press to be seen
+  REQUIRE(s.display != UiBrightness::Off);
+  REQUIRE(s.core.ui_view().screen == UiScreen::LevelPrompt);
+  s.press(ButtonId::Up);  // confirms the level
+  REQUIRE(s.core.ui_view().screen == UiScreen::Ride);
+  const std::size_t f0 = s.frames_seen.size();
+  s.grip_train(20);
+  s.idle(3 * kSec);
+  CHECK(celebrations(s, f0).size() == 1);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
+
+TEST_CASE("app_grip: after a celebration that was shown, the 10-minute rule holds even if the next one is not") {
+  Sim s;
+  ride_on_screen(s);
+  std::size_t f0 = s.frames_seen.size();
+  s.grip_train(20);
+  s.idle(3 * kSec);
+  REQUIRE(celebrations(s, f0).size() == 1);
+  const std::uint64_t first = celebrations(s, f0)[0];
+  // 9 minutes later, on the ride screen: nothing (the cooldown runs from the one shown).
+  s.advance_to(first + 9 * kMin);
+  REQUIRE(s.core.ui_view().screen == UiScreen::Ride);
+  f0 = s.frames_seen.size();
+  s.grip_train(20);
+  s.idle(3 * kSec);
+  CHECK(celebrations(s, f0).empty());
+  // That hold did not restart the cooldown: 10 minutes after the first, it shows.
+  s.advance_to(first + 10 * kMin);
+  f0 = s.frames_seen.size();
+  s.grip_train(20);
+  s.idle(3 * kSec);
+  CHECK(celebrations(s, f0).size() == 1);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
+
 TEST_CASE("app_grip: the notifications and the journal are byte-identical with and without grip activity") {
   const auto run = [](bool grips) {
     auto s = std::make_unique<Sim>();

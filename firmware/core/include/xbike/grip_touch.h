@@ -15,8 +15,11 @@
 //              starts a new run with that pulse). Only while not touched.
 //   Released   `release_ticks` (1 s) after the last pulse of any spacing, so a glitch inside a hold
 //              gives neither a Released nor a new Touched.
-//   celebrate  set on a Touched when no celebration was due in the last `cooldown_ticks` (600 s,
-//              counted from the last celebration); the first Touched after boot always celebrates.
+//   celebrate  set on a Touched when no celebration was shown in the last `cooldown_ticks` (600 s):
+//              the caller may celebrate. Only the caller knows whether it did (the display may be off, a
+//              message may be on top), so the cooldown starts when it says so with celebrated(), not
+//              on the Touched: a celebration that is not shown does not use up the 10 minutes. Until
+//              the first celebrated() after boot every Touched asks.
 //
 // Time is the caller's: every call carries ticks. A timestamp older than the newest one seen is
 // treated as the newest. Equal timestamps space pulses 0 apart, which breaks a run, so equal or
@@ -32,7 +35,7 @@ enum class GripEvent : std::uint8_t { None, Touched, Released };
 
 struct GripResult {
   GripEvent event = GripEvent::None;
-  bool celebrate = false;  // only ever true with Touched
+  bool celebrate = false;  // only ever true with Touched: no celebration shown within the cooldown
 };
 
 // Tick counts are 32-bit (up to 36 hours) to keep the object small.
@@ -55,6 +58,9 @@ class GripTouch {
   GripResult on_edge(bool low, std::uint64_t ticks);
   // Released, once its deadline has passed; otherwise None.
   GripResult poll(std::uint64_t now_ticks);
+  // The caller showed a celebration at `ticks`: the cooldown runs from there (from the newest tick seen, if
+  // `ticks` is older). Called for a Touched with celebrate, and only if the celebration was actually shown.
+  void celebrated(std::uint64_t ticks);
 
   // Ticks from `now_ticks` until poll() can give the Released (0 if already due), or kNoDeadline
   // while not touched: no wake-ups while hands are off or while a run is building (a Touched only
@@ -77,7 +83,7 @@ class GripTouch {
   bool line_low_ = false;          // the level last reported
   bool have_pulse_ = false;        // last_pulse_ is valid
   bool touched_ = false;
-  bool celebrated_ = false;        // last_celebration_ is valid
+  bool celebrated_ = false;        // last_celebration_ is valid: a celebration was shown
   std::uint64_t now_ = 0;          // the newest tick seen
   std::uint64_t last_pulse_ = 0;
   std::uint64_t last_celebration_ = 0;

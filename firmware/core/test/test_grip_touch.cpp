@@ -23,13 +23,15 @@ struct Seen {
   bool celebrate;
 };
 
-// Drives GripTouch the way the app does: edges as they come, and a poll at every deadline.
+// Drives GripTouch the way the app does: edges as they come, a poll at every deadline, and celebrated()
+// for every celebration it is asked for while `shown` (the app's display shows it).
 struct Rig {
   Rig() = default;
   explicit Rig(const GripConfig& cfg) : g(cfg) {}
 
   GripTouch g;
   std::uint64_t now = 0;
+  bool shown = true;
   std::vector<Seen> log;
 
   void take(std::uint64_t at, GripResult r) {
@@ -38,6 +40,7 @@ struct Rig {
       return;
     }
     log.push_back({at, r.event, r.celebrate});
+    if (r.celebrate && shown) g.celebrated(at);
   }
   // Polls at every deadline up to and including `t`, then sets the clock to `t`.
   void run_until(std::uint64_t t) {
@@ -261,6 +264,46 @@ TEST_CASE("grip: the cooldown is exactly 600 s: one tick short gives none") {
     REQUIRE(r.log.size() == 3);         // Touched, Released, Touched
     CHECK(r.log[2].event == GripEvent::Touched);
     CHECK(r.log[2].at == first + later);
+    CHECK(r.log[2].celebrate == (later >= sec(600)));
+  }
+}
+
+TEST_CASE("grip: a celebration the caller did not show starts no cooldown; the next Touched asks again") {
+  Rig r;
+  r.shown = false;  // the display was off, or a message was on top
+  std::uint64_t t = r.hold(0, 10);
+  r.run_until(t + sec(2));
+  t = r.hold(sec(30), 10);
+  r.run_until(t + sec(2));
+  REQUIRE(r.count(GripEvent::Touched) == 2);
+  CHECK(r.celebrations() == 2);  // asked both times: nothing was shown
+  r.shown = true;
+  t = r.hold(sec(60), 10);  // shown: the cooldown starts here
+  r.run_until(t + sec(2));
+  r.hold(sec(90), 10);
+  REQUIRE(r.count(GripEvent::Touched) == 4);
+  CHECK(r.celebrations() == 3);
+  CHECK_FALSE(r.log.back().celebrate);  // 30 s after the one shown
+}
+
+TEST_CASE("grip: celebrated() starts the cooldown at its own tick; an older tick counts as the newest") {
+  for (const std::uint64_t later : {sec(600) - 1, sec(600)}) {
+    CAPTURE(later);
+    GripConfig cfg;
+    cfg.pulses_to_touch = 2;
+    Rig r(cfg);
+    r.shown = false;  // confirmed by hand below
+    r.hold(0, 2);
+    REQUIRE(r.log.size() == 1);
+    REQUIRE(r.log[0].celebrate);
+    const std::uint64_t shown_at = sec(1);  // the animation started after the Touched
+    r.run_until(shown_at);
+    r.g.celebrated(shown_at);
+    r.g.celebrated(0);  // older than the newest tick: counts as shown_at, not earlier
+    r.run_until(sec(5));
+    r.hold(shown_at + later - kPeriod, 2);  // the Touched falls exactly `later` after the confirmation
+    REQUIRE(r.log.size() == 3);            // Touched, Released, Touched
+    CHECK(r.log[2].at == shown_at + later);
     CHECK(r.log[2].celebrate == (later >= sec(600)));
   }
 }

@@ -3,8 +3,10 @@
 // backward timestamps and odd configurations. Shared by the libFuzzer target (fuzz_grip.cpp) and the
 // doctest replay of committed crash inputs (test/test_fuzz_regressions.cpp). Invariants, checked after
 // every operation: Touched and Released alternate, starting with Touched, and match touched();
-// celebrate only with a Touched, and two celebrations are at least the cooldown apart on the grip's
-// own clock; no deadline while not touched. Returns "" when they hold, else the first violation.
+// celebrate only with a Touched, and exactly when no celebration was confirmed (celebrated(), which the
+// stream does for some and not others, as the app does for the ones it shows) within the cooldown on
+// the grip's own clock; no deadline while not touched. Returns "" when they hold, else the first
+// violation.
 #include <cstdint>
 #include <string>
 
@@ -52,11 +54,14 @@ inline std::string run_grip(const std::uint8_t* data, std::size_t size) {
     if (r.event == GripEvent::Touched) {
       if (touched) return at("Touched while touched");
       touched = true;
-      if (r.celebrate) {
-        if (celebrated && newest - last_celebration < grip.config().cooldown_ticks) {
-          return at("celebrations " + std::to_string(newest - last_celebration) + " ticks apart, cooldown " +
-                    std::to_string(grip.config().cooldown_ticks));
-        }
+      const bool due = !celebrated || newest - last_celebration >= grip.config().cooldown_ticks;
+      if (r.celebrate != due) {
+        return at(std::string(r.celebrate ? "celebrate" : "no celebrate") + " " +
+                  std::to_string(newest - last_celebration) + " ticks after the last one shown, cooldown " +
+                  std::to_string(grip.config().cooldown_ticks));
+      }
+      if (r.celebrate && (op & 0x40U) == 0) {  // shown: the caller confirms it
+        grip.celebrated(now);
         celebrated = true;
         last_celebration = newest;
       }
