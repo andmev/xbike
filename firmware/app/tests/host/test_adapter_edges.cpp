@@ -253,3 +253,29 @@ TEST_CASE("adapter edges: the probe replay ends with the final hold at exactly t
 	CHECK(before.burst == probe::kReplayBursts);
 	CHECK_FALSE(before.level);
 }
+
+TEST_CASE("adapter edges: index 3 is refused for disconnect and subscribe as for connect")
+{
+	ble::Links l;
+	REQUIRE(l.connect(2));
+	CHECK_FALSE(l.disconnect(3));
+	CHECK_FALSE(l.subscribe(3, ble::Channel::Csc, true));
+	CHECK_FALSE(l.connected(3));
+	CHECK(l.count() == 1);
+}
+
+TEST_CASE("adapter edges: a successful stop forgets the interval; a failed stop is not a start failure")
+{
+	ble::AdvEngine e;
+	e.command_start(32);
+	REQUIRE(e.on_result(e.next(0), ble::BtResult::Ok) == 0);
+	REQUIRE(e.running_interval() == 32);
+	e.command_stop();
+	const ble::AdvAction stop = e.next(0);
+	CHECK(e.on_result(stop, ble::BtResult::Other) == ble::AdvEngine::kRetryMs);
+	CHECK(e.start_failures() == 0);
+	CHECK(e.running());
+	CHECK(e.on_result(e.next(0), ble::BtResult::Ok) == 0);
+	CHECK_FALSE(e.running());
+	CHECK(e.running_interval() == 0);
+}
