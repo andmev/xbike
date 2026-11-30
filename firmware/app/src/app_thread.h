@@ -14,6 +14,7 @@
 #include "adapters/ble_cycling.h"
 #include "adapters/buttons.h"
 #include "adapters/display.h"
+#include "adapters/grip.h"
 #include "adapters/home.h"
 #include "adapters/led.h"
 #include "adapters/power.h"
@@ -24,8 +25,8 @@
 namespace xbike::app {
 
 // The command executors. `home` is used only when CONFIG_XBIKE_MATTER=y (may be null otherwise).
-// `display` and `enter_bootloader` may be null (a test without them): those commands are then
-// dropped, as an absent display would drop them (D1). main() sets enter_uf2_bootloader
+// `display`, `grip` and `enter_bootloader` may be null (a test without them): those commands are
+// then dropped, as an absent display would drop them (D1). main() sets enter_uf2_bootloader
 // (adapters/bootloader.h).
 struct Adapters {
 	BleCycling *ble = nullptr;
@@ -35,6 +36,7 @@ struct Adapters {
 	Watchdog *watchdog = nullptr;
 	Home *home = nullptr;
 	Display *display = nullptr;
+	Grip *grip = nullptr;
 	void (*enter_bootloader)() = nullptr;
 };
 

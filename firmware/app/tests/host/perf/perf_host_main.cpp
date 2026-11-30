@@ -125,6 +125,11 @@ std::vector<Named> golden_views() {
       named("info_countdown_1", info(), [](UiView& v) { v.bootloader_countdown_s = 1; }),
       named("info_countdown_9", info(), [](UiView& v) { v.bootloader_countdown_s = 9; }),
       named("off", ride(), [](UiView& v) { v.screen = UiScreen::Off; }),
+      // FW3.14: the celebration's pictures (rise, up, the two that alternate).
+      named("celebrate_0", ride(), [](UiView& v) { v.screen = UiScreen::Celebrate; }),
+      named("celebrate_1", ride(), [](UiView& v) { v.screen = UiScreen::Celebrate; v.celebrate_step = 1; }),
+      named("celebrate_2", ride(), [](UiView& v) { v.screen = UiScreen::Celebrate; v.celebrate_step = 2; }),
+      named("celebrate_3", ride(), [](UiView& v) { v.screen = UiScreen::Celebrate; v.celebrate_step = 3; }),
   };
 }
 

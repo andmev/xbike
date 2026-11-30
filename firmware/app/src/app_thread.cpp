@@ -219,6 +219,11 @@ void AppThread::execute(const Command &c)
 			adapters_.display->set_power(c.display_power.level);
 		}
 		break;
+	case CommandType::GripPower:
+		if (adapters_.grip != nullptr) {
+			adapters_.grip->set_power(c.grip_power.on);
+		}
+		break;
 	case CommandType::EnterBootloader:
 		if (adapters_.enter_bootloader != nullptr) {
 			wait_for_display();  // D14: the panel is blank before the restart

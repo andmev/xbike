@@ -187,6 +187,20 @@
 };
 /* --- pulse probe end --- */
 
+/* --- grip adapter begin --- (FW3.14, src/adapters/grip_gpio.cpp; CONFIG_XBIKE_GRIP)
+ * The same board and pins as the probe above, used as a touch sensor: O -> D6 = P1.11 (input; the
+ * internal pull-up and the both-edge interrupt only while the board is powered), E -> D7 = P1.12
+ * (output, HIGH only while a ride is ACTIVE). The probe and the grip adapter are never linked together
+ * (Kconfig: XBIKE_GRIP depends on !XBIKE_PULSE_PROBE). */
+/ {
+	xbike_grip: xbike-grip {
+		compatible = "xbike,grip";
+		out-gpios = <&gpio1 11 GPIO_ACTIVE_HIGH>;
+		en-gpios = <&gpio1 12 GPIO_ACTIVE_HIGH>;
+	};
+};
+/* --- grip adapter end --- */
+
 /* --- display adapter begin --- (FW3.6, docs/firmware-architecture.md 5.4)
  *
  * 0.96" SSD1306 OLED module, 128 x 64, I2C address 0x3C, on i2c1: SDA = D4 = P0.04, SCL = D5 = P0.05

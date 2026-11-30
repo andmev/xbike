@@ -115,6 +115,12 @@ endif()
 if(CONFIG_XBIKE_PULSE_PROBE)
   target_sources(app PRIVATE src/adapters/pulse_probe.cpp)
 endif()
+# grip (FW3.14): the grips as a touch sensor on D6/D7, or the null adapter (the probe build, which uses the pins).
+if(CONFIG_XBIKE_GRIP)
+  target_sources(app PRIVATE src/adapters/grip_gpio.cpp)
+else()
+  target_sources(app PRIVATE src/adapters/grip_null.cpp)
+endif()
 # store (FW2.7): settings on NVS (store_null.cpp remains as the stub for builds without flash).
 target_sources(app PRIVATE src/adapters/store_settings.cpp src/adapters/store/store_codec.cpp
   src/adapters/store/diag_snapshot.cpp)

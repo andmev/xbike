@@ -124,7 +124,7 @@ void print_thread(void *, void *, void *)
 
 const char *const kEventKeys[kEventTypes] = {
 	"h_reed", "h_tick", "h_setp", "h_mode", "h_conn", "h_disc",
-	"h_sub", "h_batt", "h_thr", "h_matter", "h_boot", "h_btn",
+	"h_sub", "h_batt", "h_thr", "h_matter", "h_boot", "h_btn", "h_grip",
 };
 
 // Appends to buf[at..]; a line that would not fit is cut (never written past `size`).

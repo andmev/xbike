@@ -1,0 +1,8 @@
+/* The node of boards/xiao_ble.overlay (O -> D6, E -> D7), on the emulated GPIO port of native_sim. */
+/ {
+	xbike_grip: xbike-grip {
+		compatible = "xbike,grip";
+		out-gpios = <&gpio0 11 GPIO_ACTIVE_HIGH>;
+		en-gpios = <&gpio0 12 GPIO_ACTIVE_HIGH>;
+	};
+};

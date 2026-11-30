@@ -29,8 +29,8 @@ constexpr std::uint64_t kSec = kTicksPerSecond;
 constexpr std::uint64_t kMin = 60ULL * kSec;
 // CONFIG_XBIKE_WDT_FEED_INTERVAL_MS (20000): the app thread's longest wait for an event.
 constexpr std::uint64_t kWdtFeedTicks = 20ULL * kSec;
-constexpr std::size_t kEventTypes = static_cast<std::size_t>(EventType::ButtonEdge) + 1;
-constexpr std::size_t kCommandTypes = static_cast<std::size_t>(CommandType::SetBatteryStatus) + 1;  // the last CommandType
+constexpr std::size_t kEventTypes = static_cast<std::size_t>(EventType::GripEdge) + 1;  // the last EventType
+constexpr std::size_t kCommandTypes = static_cast<std::size_t>(CommandType::GripPower) + 1;  // the last CommandType
 
 const char* event_name(EventType t);
 const char* command_name(CommandType t);

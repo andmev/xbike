@@ -1,0 +1,17 @@
+# Xbike grip board used as a touch sensor (src/adapters/grip_gpio.cpp, FW3.14): the hand-grip board's O and E lines.
+description: Xbike grip board (touch) lines
+
+compatible: "xbike,grip"
+
+properties:
+  out-gpios:
+    type: phandle-array
+    required: true
+    description: |
+      The board's O output: low for about 2 ms every 100 ms while both hands are on the grips, high otherwise.
+      Use GPIO_ACTIVE_HIGH (the adapter posts the physical level). The internal pull-up is switched on by the
+      adapter only while the board is powered.
+  en-gpios:
+    type: phandle-array
+    required: true
+    description: The board's E input. Driven HIGH while the board is powered (ACTIVE), LOW otherwise.

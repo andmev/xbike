@@ -7,7 +7,7 @@
 //   5. Boot event, handled right here   buttons read once, display.init() (panel asleep), then
 //                                       AppThread::handle(Boot): < 3.30 V -> EnterLowBattery,
 //                                       System OFF, the radio never starts
-//   6. watchdog, adapters (radio last)  watchdog.start(), power/reed/buttons/ble[/home].init()
+//   6. watchdog, adapters (radio last)  watchdog.start(), power/reed/grip/buttons/ble[/home].init()
 //   7. the app thread                   AppThread::start(): from now on it alone owns AppCore
 #include <zephyr/bluetooth/addr.h>
 #include <zephyr/bluetooth/bluetooth.h>
@@ -24,6 +24,7 @@
 #include "adapters/buttons.h"
 #include "adapters/display.h"
 #include "adapters/display/display_stats.h"
+#include "adapters/grip.h"
 #include "adapters/home.h"
 #include "adapters/led.h"
 #include "adapters/power.h"
@@ -182,6 +183,7 @@ int main(void)
 	adapters.power = &power;
 	adapters.watchdog = &watchdog;
 	adapters.display = &display_adapter();
+	adapters.grip = &grip_adapter();
 	adapters.enter_bootloader = enter_uf2_bootloader;
 	adapters.display->init();  // the panel starts asleep; the core switches it on
 #if defined(CONFIG_XBIKE_MATTER)
@@ -209,6 +211,7 @@ int main(void)
 	watchdog.start();
 	power.init(event_queue());
 	reed_adapter().init(event_queue());
+	adapters.grip->init(event_queue());  // the board stays off until a ride (GripPower)
 	buttons.init(event_queue());
 	adapters.ble->init(event_queue());
 #if defined(CONFIG_XBIKE_MATTER)

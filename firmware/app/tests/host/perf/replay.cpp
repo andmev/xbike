@@ -18,6 +18,7 @@ const char* event_name(EventType t) {
     case EventType::MatterState: return "matter";
     case EventType::Boot: return "boot";
     case EventType::ButtonEdge: return "button";
+    case EventType::GripEdge: return "grip";
   }
   return "?";
 }
@@ -46,6 +47,7 @@ const char* command_name(CommandType t) {
     case CommandType::DisplayPower: return "display_power";
     case CommandType::EnterBootloader: return "bootloader";
     case CommandType::SetBatteryStatus: return "battery_status";
+    case CommandType::GripPower: return "grip_power";
   }
   return "?";
 }

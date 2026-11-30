@@ -1,16 +1,18 @@
 #!/bin/sh
 # INSIDE the container: build one configuration + variant, check the UF2, print flash/RAM use, copy
 # results to firmware/out/<config>-<variant>.{uf2,dts}.
-# Usage: build_inner.sh <ble_only|full> [debug|release|bench] [extra west build args]   (variant: release)
+# Usage: build_inner.sh <ble_only|full> [debug|release|bench|probe] [extra west build args]   (variant: release)
 set -eu
-CFG="${1:?usage: build_inner.sh <ble_only|full> [debug|release|bench] [west args]}"; shift
+CFG="${1:?usage: build_inner.sh <ble_only|full> [debug|release|bench|probe] [west args]}"; shift
 VARIANT=release
-case "${1:-}" in debug|release|bench) VARIANT="$1"; shift ;; esac
+case "${1:-}" in debug|release|bench|probe) VARIANT="$1"; shift ;; esac
 [ -f "/ncs/xbike/app/$CFG.conf" ] || { echo "unknown configuration: $CFG" >&2; exit 1; }
 NAME="$CFG-$VARIANT"
-# bench = debug + bench.conf (a scripted fake reed; see app/bench.conf).
+# bench = debug + bench.conf (a scripted fake reed and the grips; see app/bench.conf).
+# probe = bench with the grip pulse-board probe on D6/D7 instead of the grips (app/probe.conf).
 CONFS="$CFG.conf;$VARIANT.conf"
 [ "$VARIANT" = bench ] && CONFS="$CFG.conf;debug.conf;bench.conf"
+[ "$VARIANT" = probe ] && CONFS="$CFG.conf;debug.conf;bench.conf;probe.conf"
 cd /ncs
 # XBIKE_FW_VERSION (environment) sets the version the firmware reports (read by app/CMakeLists.txt);
 # the release workflow passes the tag.

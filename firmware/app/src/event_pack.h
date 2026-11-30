@@ -27,7 +27,7 @@ struct PackedEvent {
 // Size guards: a new or larger event payload, or a grown PackedEvent, fails the build here.
 static_assert(std::is_trivially_copyable_v<PackedEvent>, "copied byte-wise through k_msgq");
 static_assert(sizeof(PackedEvent) == 16, "the queue entry grew: check docs/perf-ledger.md section 8");
-static_assert(static_cast<int>(EventType::ButtonEdge) == 11,
+static_assert(static_cast<int>(EventType::GripEdge) == 12,
 	      "a new EventType: add its payload to the checks below (it must fit kPackedPayloadSize, or "
 	      "get a side slot like Boot)");
 template <typename P> constexpr bool kFitsPacked = sizeof(P) <= kPackedPayloadSize && alignof(P) <= 4;
@@ -35,11 +35,12 @@ static_assert(kFitsPacked<ReedEdge> && kFitsPacked<Tick> && kFitsPacked<HomeSetp
 		      kFitsPacked<HomeModeWritten> && kFitsPacked<BleConnected> &&
 		      kFitsPacked<BleDisconnected> && kFitsPacked<BleSubscribed> &&
 		      kFitsPacked<BatterySample> && kFitsPacked<ThreadState> && kFitsPacked<MatterState> &&
-		      kFitsPacked<ButtonEdge>,
+		      kFitsPacked<ButtonEdge> && kFitsPacked<GripEdge>,
 	      "an event payload no longer fits the queue entry");
 // The payloads all start at the union's address (&e.reed).
 static_assert(offsetof(Event, reed) == offsetof(Event, button) &&
 		      offsetof(Event, reed) == offsetof(Event, battery) &&
+		      offsetof(Event, reed) == offsetof(Event, grip) &&
 		      offsetof(Event, reed) == offsetof(Event, boot),
 	      "the payload union moved");
 

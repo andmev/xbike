@@ -182,7 +182,6 @@ class AppCore {
   JournalBudget budget_;
   CrashLoop crash_;
   GripTouch grip_;
-  bool grip_told_ = false;  // the last GripPower sent said on (the adapter starts with the board off)
   Link links_[kMaxLinks] = {};
 
   DeviceState state_ = DeviceState::Booting;
@@ -207,6 +206,7 @@ class AppCore {
   SetBatteryStatus reported_status_{};  // the last one
   BatteryState battery_state_ = BatteryState::OK;
   bool clamp_logged_ = false;
+  bool grip_told_ = false;  // the last GripPower sent said on (the adapter starts with the board off)
   std::uint64_t armed_deadline_ = kNoDeadline;
   bool armed_for_coast_ = false;  // the armed deadline is the next step of a coast fit
   std::uint64_t now_ = 0;  // time of the event being handled

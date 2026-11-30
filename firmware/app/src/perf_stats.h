@@ -70,7 +70,7 @@ struct Timing {
 	std::uint32_t avg_us() const { return n == 0 ? 0 : static_cast<std::uint32_t>(total_us / n); }
 };
 
-inline constexpr std::size_t kEventTypes = static_cast<std::size_t>(EventType::ButtonEdge) + 1;
+inline constexpr std::size_t kEventTypes = static_cast<std::size_t>(EventType::GripEdge) + 1;  // the last EventType
 
 struct Snapshot {
 	std::uint32_t seq = 0;

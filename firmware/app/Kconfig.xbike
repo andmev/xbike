@@ -54,7 +54,9 @@ config XBIKE_PULSE_PROBE
 	help
 	  y: pulse_probe.cpp records every edge of the board's O output (D6) and cycles the E line (D7)
 	  through input / driven high / driven low, logging "pulse:" and "probe:" lines. Set only by
-	  bench.conf. CMakeLists.txt stops the configuration if it is y without XBIKE_DEBUG_BUILD.
+	  probe.conf (build.sh <config> probe: the bench variant with the probe instead of the grips).
+	  CMakeLists.txt stops the configuration if it is y without XBIKE_DEBUG_BUILD. It shares D6/D7
+	  with XBIKE_GRIP, which it turns off.
 
 config XBIKE_PULSE_PROBE_LISTEN
 	bool "Bench: pulse probe only listens on D6 and D7 (the stock console drives the board)"
@@ -81,6 +83,17 @@ config XBIKE_PULSE_PROBE_E_REPLAY
 	  y: instead of only driving E high, drive 30 bursts (one per second) of 12 pulses of 10 ms
 	  high + 10 ms low on E, E low between bursts, then hold E high. A k_timer sets the edges and
 	  every E edge is logged as an "epin:" line. O is recorded throughout.
+
+config XBIKE_GRIP
+	bool "The grips as a touch sensor on D6/D7: the celebration on the display (FW3.14)"
+	depends on !XBIKE_PULSE_PROBE
+	default y
+	help
+	  y (default in every build, release included): grip_gpio.cpp powers the grip board (E = D7
+	  HIGH, pull-up on O = D6) while a ride is ACTIVE and posts every edge of O to the core, which
+	  shows two raised hands when both hands take hold (at most once per 10 minutes). Nothing about
+	  the grips leaves the device. n: grip_null.cpp, no input. Excluded by XBIKE_PULSE_PROBE, which
+	  uses the same pins.
 
 config XBIKE_PERF_STATS
 	bool "Bench: performance counters on the debug console (never in a release image)"

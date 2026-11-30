@@ -57,6 +57,7 @@ TIMINGS = [
     ("h_reed", "AppCore::handle, reed edge"),
     ("h_tick", "AppCore::handle, tick"),
     ("h_btn", "AppCore::handle, button edge"),
+    ("h_grip", "AppCore::handle, grip edge"),
     ("h_batt", "AppCore::handle, battery sample"),
     ("h_conn", "AppCore::handle, BLE connected"),
     ("h_disc", "AppCore::handle, BLE disconnected"),
