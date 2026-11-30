@@ -34,7 +34,7 @@ Commands: `firmware/scripts/test.sh` (core), `firmware/scripts/test_zephyr.sh` (
 
 #### FW0.1 🤖 Tools and skeleton
 > ✅ 2026-11-29. At the owner's request nothing is installed on macOS: everything runs in a Linux container
-> (Apple Container, image `xbike-fw:2`, SDK in the volume `xbike-ncs`). We do not use `nrfutil sdk-manager`.
+> (Apple Container, image `xbike-fw:2`, since FW3R `xbike-fw:3`, SDK in the volume `xbike-ncs`). We do not use `nrfutil sdk-manager`.
 > Details: `firmware/README.md`. Zephyr-level tests (`native_sim`) can now also be run locally in the container.
 **What:** install NCS v3.4.2 (`nrfutil sdk-manager`), a `firmware/` skeleton as a workspace application (`west.yml` with
 SHA), an empty application for `xiao_ble`, the scripts `build.sh` / `test.sh` / `flash.sh`.

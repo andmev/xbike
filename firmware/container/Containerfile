@@ -38,6 +38,8 @@ RUN git config --system --add safe.directory '*'
 
 # Test-only static analysers (image tag xbike-fw:3): clang-tidy and cppcheck from Ubuntu 24.04.
 # libFuzzer already ships in libclang-rt-18-dev above. A separate layer keeps the cached SDK layers.
-RUN apt-get update && apt-get install -y --no-install-recommends clang-tidy-18 cppcheck \
-    && rm -rf /var/lib/apt/lists/*
+# --build-arg ANALYSERS=0 leaves them out (the CI firmware build does not need them).
+ARG ANALYSERS=1
+RUN if [ "$ANALYSERS" = 1 ]; then apt-get update && apt-get install -y --no-install-recommends clang-tidy-18 cppcheck \
+    && rm -rf /var/lib/apt/lists/*; fi
 WORKDIR /ncs/xbike
