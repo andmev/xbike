@@ -16,7 +16,7 @@ fi
 shift
 SECONDS_PER_TARGET="${1:-60}"
 [ $# -gt 0 ] && shift
-TARGETS="${*:-fuzz_reed fuzz_ui fuzz_coast fuzz_journal fuzz_app_core}"
+TARGETS="${*:-fuzz_reed fuzz_ui fuzz_coast fuzz_journal fuzz_app_core fuzz_grip}"
 CORE="$FW/core"
 BUILD="$CORE/build/fuzz"
 JOBS="${XBIKE_FUZZ_JOBS:-$(nproc 2>/dev/null || echo 2)}"

@@ -1,6 +1,6 @@
 # libFuzzer targets over the core (and the store adapter's pure value codec). Built by
 # firmware/scripts/fuzz.sh with -DXBIKE_CORE_FUZZ=ON; one executable per target.
-set(XBIKE_FUZZ_TARGETS fuzz_reed fuzz_ui fuzz_coast fuzz_journal fuzz_app_core)
+set(XBIKE_FUZZ_TARGETS fuzz_reed fuzz_ui fuzz_coast fuzz_journal fuzz_app_core fuzz_grip)
 set(XBIKE_STORE_CODEC ${CMAKE_CURRENT_LIST_DIR}/../../app/src/adapters/store)
 foreach(t ${XBIKE_FUZZ_TARGETS})
   add_executable(${t} ${CMAKE_CURRENT_LIST_DIR}/${t}.cpp)
