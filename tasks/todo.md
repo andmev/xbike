@@ -424,6 +424,23 @@ Nothing about the grips leaves the device: no Bluetooth field, no journal entry.
 - [ ] The board's current with `E` high and hands off is measured and written in `docs/findings.md` (R14).
 **Dependencies:** FW3.14 · **Size:** S
 
+#### FW3.18 🤖 Digit 4 readable in the medium numerals
+**Owner's report 2026-11-30:** on the device the medium "4" (cadence, power) shows no counter: the closed triangle
+fills solid white at 10 x 15 with a 3 px pen.
+**What:** the open form of 4 (left stem, crossbar, right stem) in both numeral sizes (they share their strokes).
+**Acceptance:**
+- [ ] The medium and the large 4 show a clear gap between the stems above the crossbar; a generator test fails if
+      any medium or large numeral has a solid lit block larger than its pen (4 x 4 for medium, 7 x 7 for large).
+- [ ] Goldens and `docs/screens.png` regenerated; the owner sees the new 4 on the device.
+**Dependencies:** none · **Size:** XS
+
+**Work order for FW3.13, FW3.14, FW3.18 (2026-11-30).** Packages: (A) FW3.18 font fix; (B) FW3.13 `grip_touch` core;
+(C) FW3.14 the hands animation in `ui_model`/`screen_render` plus app integration and the D6/D7 adapter. A and B run
+in parallel; C after both (it shares the glyph generator and the goldens with A and uses B's interface).
+Performance budget for C, checked by host tests: the animation sends at most one frame per animation step (no
+frame between steps), no deadline or wake-up while the display is off or the device is idle, and a grip edge costs
+one event with no frame unless a celebration starts.
+
 #### FW3.15 🤖 Reed input without the console
 **Status:** done 2026-11-29 (host and simulator tests; the board check is in FW5.3).
 **What:** the device provides the reed pull-up itself: internal pull-up on D0; when the line stays closed (magnet
