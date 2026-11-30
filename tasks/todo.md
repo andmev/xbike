@@ -355,7 +355,8 @@ pulse board. The grip wires on `CN2` stay soldered. Tape a flag on each `CN1` wi
 #### FW3.12 🧑🤖 Pulse board alone on the device: is the slot stream still there?
 **Status:** done 2026-11-30. Result: no. Alone, the board sends a fixed 10 Hz train with no beat in it; the slot stream
 and its "zero groups" came from the FitShow module's 8 Hz grid beating against that train (`docs/findings.md`, "Pulse
-board alone on the device"; recordings in `tools/hil/data/`). FW3.13, FW3.14 and FW3.17 are dropped.
+board alone on the device"; recordings in `tools/hil/data/`). The pulse tasks are replaced by the touch celebration
+(FW3.13, FW3.14, FW3.17).
 **What:** fail-fast check before any code. The 125.000 ms slot grid was recorded only with the FitShow module
 connected; it may come from the module (its own clock and pull-up), not from the board. Record `O` with the board
 powered and enabled by our device alone (FitShow and console unplugged), with the internal pull-up and then with an
@@ -368,41 +369,39 @@ external 4.7 kΩ to the board's `+`, hands off / on at rest / after 30 squats, W
       signal (FW3.13, FW3.14, FW3.17 dropped, owner informed).
 **Dependencies:** none · **Size:** S · **Risk:** R13
 
-#### FW3.13 🤖 Core: `grip_pulse` (slot decoder and rough estimate)
-**Status:** dropped 2026-11-30 (FW3.12: the board carries no heart rate).
-**What:** pure, test-first. Turns `O` edges (timestamps, levels) into slots on the 125 ms grid (a ~23 ms sync low,
-then the slot's level), finds zero-slot groups, and computes A (groups per minute) and C (480 / mean interval, in slots)
-over the last 10 s. The shown value is the mean of A and C, rounded to 5 bpm. A value exists only while the
-stream is alive (an edge within the last 1.5 s, no run of 16 zero slots) and at least 10 s of slots are collected.
+#### FW3.13 🤖 Core: `grip_touch` (hands on the grips, once per 10 minutes)
+**Owner's decision 2026-11-30:** the grips stay useful as a touch sensor. No pulse and no distance, speed or ODO on the
+display (on an exercise bike they are invented numbers).
+**What:** pure, test-first. Input: `O` edges with timestamps. While hands are on, the board sends a ~2 ms low every
+~100 ms; with hands off the line stays high (`tools/hil/data/pulse-2026-11-30-board-only.log`). `grip_touch` reports
+"touched" once both hands have held for 1 s (at least 8 pulses with spacings of 80–130 ms), and "released" after 1 s
+without a pulse. A celebration is due on a touch only if none was shown in the last 10 minutes (cooldown counted from
+the last celebration, 600 s, a constant).
 **Acceptance:**
-- [ ] Tests from the committed recordings (FW3.12 and the 2026-11-30 `re2`/`re3`/`re4` logs): the core gives the same
-      A and C as `pulse_analyze.py` on the same windows (±1).
-- [ ] Hands off (line low, no edges), a single lost edge, a slot-period drift of ±2 %, equal or backward timestamps, a
-      flood of edges: no crash, no value or a correctly cleared value; coverage ≥ 95 % lines.
-- [ ] The value is `std::optional`; nothing in the core knows about Bluetooth.
-**Dependencies:** FW3.12 · **Size:** S
+- [ ] Tests replay the committed board-only recording: every real hold gives exactly one "touched"; the 330–560 ms
+      contact glitches inside a hold give no new "touched"; hands off gives none.
+- [ ] Cooldown: touches at 0, 5 and 11 minutes give celebrations at 0 and 11 minutes only; equal or backward timestamps,
+      a flood of edges and a stuck-low line never crash or emit; coverage ≥ 95 % lines.
+**Dependencies:** FW3.12 (recording) · **Size:** S
 
-#### FW3.14 🤖 Grip pulse on the ride screen, and nowhere else
-**Status:** dropped 2026-11-30 (FW3.12: the board carries no heart rate).
-**What:** adapter for D6 (both edges, the pull-up chosen in FW3.12) and D7 (enable, HIGH only while a ride is active);
-`UiView` gets an optional rough pulse; the ride screen shows it **occasionally**: the bottom-right field alternates
-every 3 s between power and a heart symbol with "~85" only while a value exists, power only otherwise (plan §5).
+#### FW3.14 🤖 Celebration animation on the display
+**What:** the adapter feeds D6 edges to `grip_touch` (D7 drives `E` high only while a ride is active; with the board
+off no edge is processed). When a celebration is due, the ride screen is replaced for about 2 s by a short animation of
+two raised hands (our own pixel art for 128×64, 3–4 frames; not a copied emoji glyph), then the ride screen returns.
+Nothing about the grips leaves the device: no Bluetooth field, no journal entry.
 **Acceptance:**
-- [ ] Simulator test: emulated slot stream on D6 gives the expected number on the screen model; D7 is HIGH only while
-      ACTIVE; with the board off no edge is processed.
-- [ ] A test proves the pulse never leaves the device: the GATT table has no Heart Rate service (`0x180D`), the
-      Cycling Power and CSC frames are byte-identical with and without a pulse value, and the journal has no pulse field.
-- [ ] Golden images for the ride screen with and without the pulse; the owner agrees with the look.
-**Dependencies:** FW3.13, FW3.4 · **Size:** M
+- [ ] Simulator test: an emulated pulse train on D6 during a ride shows the animation once; a second hold within
+      10 minutes shows nothing; D7 is HIGH only while ACTIVE.
+- [ ] Golden images of each animation frame; the owner agrees with the look.
+- [ ] A test proves the GATT table and the CSC/CPS frames are identical with and without grip activity.
+**Dependencies:** FW3.13, FW3.6 · **Size:** M
 
-#### FW3.17 🧑🤖 Pulse on the bench, against the Watch
-**Status:** dropped 2026-11-30 (FW3.12: the board carries no heart rate).
-**What:** the whole chain on the device with the grips; the owner holds still, then after squats.
+#### FW3.17 🧑🤖 Celebration on the bench
+**What:** the device with the real board and grips: hold the grips during a simulated ride.
 **Acceptance:**
-- [ ] Hands off for 1 minute: no pulse on the screen. Hands on: a number appears within about 15 s.
-- [ ] The number and the Watch are written side by side for both holds in `docs/findings.md`. No accuracy target: the
-      owner accepted a rough value; the finding only records how rough.
-**Dependencies:** FW3.14 · **Size:** S · **Risk:** R13
+- [ ] The animation plays within about 1–2 s of taking hold; not again before 10 minutes; never with hands off.
+- [ ] The board's current with `E` high and hands off is measured and written in `docs/findings.md` (R14).
+**Dependencies:** FW3.14 · **Size:** S
 
 #### FW3.15 🤖 Reed input without the console
 **Status:** done 2026-11-29 (host and simulator tests; the board check is in FW5.3).
@@ -428,7 +427,8 @@ per second until it opens. Core logic for the switching decision, adapter for th
 
 #### ✅ Checkpoint FW3 = the whole interaction works on the desk
 - [ ] Level from buttons, screens, cadence and power on the Watch, all from USB power without the bike.
-- [ ] ~~The rough grip pulse shows on the display~~ dropped 2026-11-30 (FW3.12): the grip board carries no heart rate.
+- [ ] Taking hold of the grips plays the celebration animation, at most once per 10 minutes (FW3.14, FW3.17); no pulse
+      is shown or sent anywhere.
 - [ ] The owner has used it for a simulated ride and agrees with the behaviour (brightness, timeouts, prompt).
 
 ### Stage FW4. On the bike (USB power first)
