@@ -129,3 +129,6 @@ endif()
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../core ${CMAKE_CURRENT_BINARY_DIR}/xbike_core)
 target_link_libraries(xbike_core PRIVATE zephyr_interface)
 target_link_libraries(app PRIVATE xbike_core)
+# Our sources get the core's stricter warnings too (the Zephyr libraries are other targets).
+include(${CMAKE_CURRENT_LIST_DIR}/../core/warnings.cmake)
+target_compile_options(app PRIVATE ${XBIKE_STRICT_WARNINGS})

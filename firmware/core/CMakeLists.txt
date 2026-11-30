@@ -11,13 +11,9 @@ target_include_directories(xbike_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/include $
 target_compile_features(xbike_core PUBLIC cxx_std_17)
 target_compile_options(xbike_core PRIVATE -Wall -Wextra -Werror -Wconversion)
 
-# Stricter warnings for the host builds (tests, fuzzers, static analysis). Not added to the Zephyr build
-# yet: GCC for the target has not been run with them (R3), so they could break the firmware build.
-set(XBIKE_STRICT_WARNINGS -Wshadow -Wdouble-promotion -Wformat=2 -Wundef -Wcast-align -Wnull-dereference
-    -Wimplicit-fallthrough)
-if(XBIKE_CORE_HOST_TESTS OR XBIKE_CORE_FUZZ)
-  target_compile_options(xbike_core PRIVATE ${XBIKE_STRICT_WARNINGS})
-endif()
+# Stricter warnings (core/warnings.cmake): host builds and the firmware build alike.
+include(${CMAKE_CURRENT_LIST_DIR}/warnings.cmake)
+target_compile_options(xbike_core PRIVATE ${XBIKE_STRICT_WARNINGS})
 
 if(XBIKE_CORE_HOST_TESTS)
   enable_testing()
