@@ -262,7 +262,7 @@ specification (plan section 5) unless marked "proposed".
 | Several messages due at once | shown one after another: LOW BATTERY, CHECK LEVEL, LEVEL? | proposed |
 | Level memory | stored 10 s after the last change, only at ≥ 3.40 V; restored at boot | plan, implemented in the core |
 | Safe mode (5.7) | the RIDE screen with a "SAFE" mark instead of power; the buttons wake the display and the information screen and bootloader gestures work, but level steps and confirmations are ignored (decision FW3.4) | implemented (FW3.4); whether the display runs in safe mode at all is open (section 10, K21) |
-| Celebration (FW3.14) | hands on the grips while the RIDE screen is on top and the display on: two raised hands in place of RIDE for 2 s, at most once per 10 minutes counted from the last one shown; skipped (not queued) under a message or with the display off; a press ends it and acts as usual (5.4, "Grips") | DECISION of FW3.14, the cooldown rule decided after review |
+| Celebration (FW3.14) | hands on the grips while the RIDE screen is on top and the display on: two raised hands in place of RIDE for 2 s, at most once per 10 minutes counted from the last one shown; skipped (not queued) under a message or with the display off; a press ends it and acts as usual (5.4, "Grips") | DECISION of FW3.14 (2026-11-30), pending the owner's look in FW3.17; the cooldown starts only when the animation is shown |
 | Text | English, few words | default, open question Q12 |
 | Buttons | two ("+", "−"); D3 reserved for a MODE button | default, open question Q9 |
 

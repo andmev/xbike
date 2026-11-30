@@ -399,10 +399,11 @@ display (on an exercise bike they are invented numbers).
 without a pulse. A celebration is due on a touch only if none was shown in the last 10 minutes (cooldown counted from
 the last celebration, 600 s, a constant).
 **Acceptance:**
-- [ ] Tests replay the committed board-only recording: every real hold gives exactly one "touched"; the 330–560 ms
+- [x] Tests replay the committed board-only recording: every real hold gives exactly one "touched"; the 330–560 ms
       contact glitches inside a hold give no new "touched"; hands off gives none.
-- [ ] Cooldown: touches at 0, 5 and 11 minutes give celebrations at 0 and 11 minutes only; equal or backward timestamps,
+- [x] Cooldown: touches at 0, 5 and 11 minutes give celebrations at 0 and 11 minutes only; equal or backward timestamps,
       a flood of edges and a stuck-low line never crash or emit; coverage ≥ 95 % lines.
+**Status:** done 2026-11-30 (`grip_touch`, 100 % line coverage, `fuzz_grip`; the replay finds 7 holds, 7 touches). DECISION after review: the cooldown starts only when the animation is actually shown (`GripTouch::celebrated`).
 **Dependencies:** FW3.12 (recording) · **Size:** S
 
 #### FW3.14 🤖 Celebration animation on the display
@@ -411,10 +412,11 @@ off no edge is processed). When a celebration is due, the ride screen is replace
 two raised hands (our own pixel art for 128×64, 3–4 frames; not a copied emoji glyph), then the ride screen returns.
 Nothing about the grips leaves the device: no Bluetooth field, no journal entry.
 **Acceptance:**
-- [ ] Simulator test: an emulated pulse train on D6 during a ride shows the animation once; a second hold within
+- [x] Simulator test: an emulated pulse train on D6 during a ride shows the animation once; a second hold within
       10 minutes shows nothing; D7 is HIGH only while ACTIVE.
 - [ ] Golden images of each animation frame; the owner agrees with the look.
-- [ ] A test proves the GATT table and the CSC/CPS frames are identical with and without grip activity.
+- [x] A test proves the GATT table and the CSC/CPS frames are identical with and without grip activity.
+**Status:** built 2026-11-30: 4 frames (rise, up, joy A/B), 8 steps of 250 ms, ride screen back at 2.0 s; 9 frames per celebration (`docs/perf-ledger.md` 9); `CONFIG_XBIKE_GRIP` on D6/D7, the probe moved to `build.sh <config> probe`. Waiting for the owner's look on the device (FW3.17).
 **Dependencies:** FW3.13, FW3.6 · **Size:** M
 
 #### FW3.17 🧑🤖 Celebration on the bench
@@ -429,7 +431,7 @@ Nothing about the grips leaves the device: no Bluetooth field, no journal entry.
 fills solid white at 10 x 15 with a 3 px pen.
 **What:** the open form of 4 (left stem, crossbar, right stem) in both numeral sizes (they share their strokes).
 **Acceptance:**
-- [ ] The medium and the large 4 show a clear gap between the stems above the crossbar; a generator test fails if
+- [x] The medium and the large 4 show a clear gap between the stems above the crossbar; a generator test fails if
       any medium or large numeral has a solid lit block larger than its pen (4 x 4 for medium, 7 x 7 for large).
 - [ ] Goldens and `docs/screens.png` regenerated; the owner sees the new 4 on the device.
 **Dependencies:** none · **Size:** XS
