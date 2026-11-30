@@ -1,7 +1,7 @@
 # Xbike bridge firmware: architecture, TDD and edge cases
 
 > Status: **rewritten 2026-11-29** for the replan around an on-device display and two buttons. Stages FW0–FW2 are
-> built; FW3–FW5 are planned. Plan and decisions: [`tasks/plan.md`](../tasks/plan.md) · Tasks with acceptance criteria:
+> built; FW3 (display and buttons) is implemented in the code and its tests but not yet run on a board (the desk bring-up is `docs/bench-checklist.md`); FW4–FW5 are planned. Plan and decisions: [`tasks/plan.md`](../tasks/plan.md) · Tasks with acceptance criteria:
 > [`tasks/todo.md`](../tasks/todo.md) (prefix FW) · Measurements: [`docs/findings.md`](findings.md),
 > [`docs/coast-accuracy.md`](coast-accuracy.md) · Diagnostics format: [`docs/diagnostics.md`](diagnostics.md).
 >
@@ -20,7 +20,7 @@
 |---|---|---|---|---|
 | 1 | Counts crank revolutions from the reed switch, tapped through a Y adapter (the console keeps working) | — | nothing works | implemented; real reed input not yet run on hardware (FW4) |
 | 2 | Bluetooth sensor: Cycling Speed and Cadence (`0x1816`), Cycling Power (`0x1818`), Battery, Device Information, Diagnostics | Apple Watch | no data in the workout | implemented; cadence on the Watch [M]; power sent by the product build since FW3.4, not yet seen on the Watch |
-| 3 | The resistance level 1–16 is set with two buttons and shown on a 0.96" OLED with cadence, power, battery and connection | rider | power off, cadence works | planned FW3 |
+| 3 | The resistance level 1–16 is set with two buttons and shown on a 0.96" OLED with cadence, power, battery and connection | rider | power off, cadence works | implemented (FW3.1 to FW3.6, R5); not yet run on a board |
 | 4 | Power = measured brake model of the level × cadence (plan section 9), guarded by a plausibility cap and a coast-down check in shadow mode | Watch → Health | cadence only | implemented in the core and wired in the product build (FW3.4) |
 | 5 | Measures the LiPo, protects it (no flash writes when low, power-off when empty), sleeps between rides; ≥ 1 month per charge | owner | — | implemented in code; nothing measured yet (FW5) |
 | 6 | Journal and counters readable over Bluetooth without a cable | owner | blind debugging | implemented |
@@ -57,7 +57,7 @@ working sensor that the rider cannot see. Everything else degrades step by step:
 │  firmware/core — pure C++17, no Zephyr, no heap, no exceptions, no clock       │
 │  ticks · debounce · crank · cadence · csc_codec · cps_codec · power_model      │
 │  coast · level_trust · battery · activity · adv_policy · journal               │
-│  home_level_map (optional track, unused) · planned: button · ui_model ·        │
+│  home_level_map (optional track, unused) · button · ui_model ·                 │
 │  screen_render                                                                 │
 │  app_core — the single owner of state: Event → [Command]                       │
 └───────────────▲─────────────────────────────────────────────┬──────────────────┘
@@ -84,7 +84,7 @@ Rules:
    (`CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768`). The core never reads a clock, so tests control time and a month can be
    "lived through" in milliseconds.
 4. **Commands are data.** `AppCore::handle` writes commands (`NotifyCsc{…}`, `AdvStart{interval}`, `PersistLevel{…}`,
-   planned `DisplayFrame{…}`, `EnterLowBattery`) into a fixed `CommandQueue`; the app thread executes them through the
+   `DisplayFrame{…}`, `EnterLowBattery`) into a fixed `CommandQueue`; the app thread executes them through the
    adapters. Tests compare the commands with the expected ones.
 5. **Adapters have no logic.** Everything that can be decided with "if … then …" lives in the core and is covered by
    tests. The one adapter with slow I/O, the display, runs its bus traffic on its own thread (3.3) so that no
@@ -113,7 +113,7 @@ what it posts and executes.
 | `PersistLevel`, `PersistCrashLoop`, `JournalPersist` | `store` | implemented |
 | `Led{pattern}` (Off, BootFlash, BatteryWarning) | `led` | implemented |
 | `ArmTick{on}`, `ArmTimer{delay}` | app thread timers | implemented |
-| `DisplayFrame` | `display` | implemented (core, FW3.4); adapter FW3.6 (`display_null.cpp` until then). The 1024-byte frame is **not** copied into the command: the command says that `AppCore::framebuffer()` changed, valid until the next `handle()`, and the adapter copies it into its back buffer before returning (a by-value frame would make every `Command` ≥ 1 kB and the 32-slot `CommandQueue` ≥ 32 kB of RAM). At most one per handled event, never while the display was last told Off |
+| `DisplayFrame` | `display` | implemented (core, FW3.4; adapter `display_ssd1306.cpp`, FW3.6). The 1024-byte frame is **not** copied into the command: the command says that `AppCore::framebuffer()` changed, valid until the next `handle()`, and the adapter copies it into its back buffer before returning (a by-value frame would make every `Command` ≥ 1 kB and the 32-slot `CommandQueue` ≥ 32 kB of RAM). At most one per handled event, never while the display was last told Off |
 | `DisplayPower{Off \| Dim \| Full}` | `display` | implemented (core, FW3.4); adapter FW3.6. Sent when the brightness of the view changes, and `Off` before `EnterLowBattery` and `EnterBootloader` (D14). A display command that does not fit the command queue is sent with the next event (`DisplayLink`) |
 | `EnterBootloader` | `bootloader` (`bootloader.cpp`: the same `GPREGRET = 0x57` write and reset as the USB touch, in every build) | implemented (FW3.4); after `DisplayPower{Off}` and a `BootloaderRequested` journal record; checked on hardware in FW3.8 |
 | `StartMatter`, `ReportHomeSetpoint`, `ReportHomeMode`, `ReportHomeLocalTemperature` | `home` | optional track, appendix A.1 |
@@ -130,7 +130,7 @@ which keeps "cadence is untouchable" true for display faults by construction.
 | `k_timer` expiry (ISR) | `ArmTick` / `ArmTimer` → `Tick` event | implemented |
 | `app` (ours) | event → `AppCore::handle` → execute commands → feed the watchdog; waits at most 20 s for an event (`CONFIG_XBIKE_WDT_FEED_INTERVAL_MS`) | priority −9 (`K_PRIO_COOP(7)`): cooperative, above the Bluetooth host RX thread (−8) and the system work queue (−1), below the SoftDevice Controller RX thread (−10). Stack 3 kB. Calls `bt_gatt_notify` and settings writes. The only place with logic |
 | Bluetooth host RX, system work queue | callbacks → events; advertising (re)start in `adv_work`; the battery burst (5 conversions 3 ms apart) | implemented |
-| `display` (FW3.6) | owns `i2c1` and the SSD1306; takes the newest frame and the newest power state from a one-slot mailbox (older ones are overwritten, never queued) and writes them with bounded timeouts | preemptible, priority 10, the lowest of our threads; stack 2 kB (not yet measured); see below |
+| `display` (FW3.6, implemented) | owns `i2c1` and the SSD1306; takes the newest frame and the newest power state from a one-slot mailbox (older ones are overwritten, never queued) and writes them with bounded timeouts | preemptible, priority 10, the lowest of our threads; stack 2 kB (not yet measured); see below |
 | Watchdog | 60 s hardware watchdog, keeps running in sleep; fed only by the `app` thread | the display thread is deliberately not watched: a hung display must not reset the device (D17) |
 | Logging, USB, thread analyzer | debug and bench variants only | not in release |
 
@@ -173,7 +173,7 @@ The device state is about the radio and power. What the display shows is a separ
                                                                                   │
  any state: filtered battery < 3.30 V and not charging ──────────────────────────►┤
                                                                                   ▼
- [LOW_BATTERY]  display put to sleep first (planned), radio off, System OFF, every GPIO wake source cleared.
+ [LOW_BATTERY]  display put to sleep first (`DisplayPower{Off}`), radio off, System OFF, every GPIO wake source cleared.
                 Only USB power or RESET starts the chip again (a fresh boot).
 ```
 
@@ -227,7 +227,7 @@ specification (plan section 5) unless marked "proposed".
 | Hold one button | first repeat after 0.6 s, then 4 per second | plan |
 | Both buttons | held 2 s → INFO; held 10 s → firmware-update mode | plan |
 | Debounce | 20 ms | FW3.1 |
-| Chord window | a single press is reported 60 ms after it is debounced unless the other button goes down within that time; then it is part of a chord and no step is taken | proposed (FW3.1); the plan requires that a chord gives no single-button events |
+| Chord window | a single press is reported 150 ms after it is debounced unless the other button goes down within that time; then it is part of a chord and no step is taken (`ButtonConfig::chord_window_ticks`, `button.h`; tests `test_button.cpp`) | decided 2026-11-29 (`tasks/plan.md` §5); the plan requires that a chord gives no single-button events |
 | Full → dim | 30 s after the last press | plan |
 | While riding | stays on, dimmed | default, open question Q10 (alternative: off 30 s after the last press) |
 | Off | 60 s after pedalling stops, read as: after the last accepted pulse; when nobody pedalled, 60 s after the last press | plan; the "nobody pedalled" half is proposed |
@@ -256,12 +256,12 @@ One product configuration, three variants. A build is `prj.conf` + the configura
 | `ble_only.conf` | `CONFIG_XBIKE_MATTER=n` | **the product.** The name is historical and means "without the optional track (Matter)"; since FW3.4 it sends power too |
 | variant `release.conf` | no USB stack, no console, no logging, no asserts (Bluetooth host asserts stay, without strings); `XBIKE_DEBUG_BUILD=n` | the battery build; USB CDC alone would cost about 140 µA [P] |
 | variant `debug.conf` | USB CDC console and log, asserts, stack guards and the thread analyzer every 60 s, the boot summary every 60 s, the 1200-baud bootloader touch (`XBIKE_USB_BOOTLOADER_TOUCH`); `XBIKE_DEBUG_BUILD=y` | debugging on USB power; not for the battery |
-| variant `bench.conf` | `debug` + `XBIKE_BENCH_FAKE_REED=y`: a scripted fake reed replaces the GPIO reed (20 s idle, 60 s at 60 rpm, 60 s at 90 rpm, 15 s stop, 120 s at 80 rpm, 30 s idle) | a board with nothing on the reed pin; never on a bike. `CMakeLists.txt` stops any release configuration that asks for the fake reed or the touch |
+| variant `bench.conf` | `debug` + `XBIKE_BENCH_FAKE_REED=y`: a scripted fake reed replaces the GPIO reed (20 s idle, 60 s at 60 rpm, 60 s at 90 rpm, 15 s stop, 120 s at 80 rpm, 30 s idle) | a board with nothing on the reed pin; never on a bike. `CMakeLists.txt` stops any release configuration that asks for the fake reed or the touch. **Limit:** a cycle is 305 s and the fake reed's last pulse is followed by only 30 s + 20 s = 50 s without pulses (closing and opening idle), less than the 60 s after which the display turns off, so on the bench variant the display never goes off: the 60 s rule (and "off", then wake on a press) is tested with the release variant, where nothing pedals (`docs/bench-checklist.md` 4.3, test 10) |
 
 CI builds `ble_only` release and debug on every run, with the UF2 check, the size report, the P0.14 check on the
-generated devicetree and the layout test; the bench variant is built locally. Planned: the display and button
-adapters are in all three variants; the bench variant then has a real display and real buttons with the fake reed
-(FW3.8). There is no `full` configuration: `CONFIG_XBIKE_MATTER=y` today only links the `home` null stub of the optional track (appendix A.1).
+generated devicetree and the layout test; the bench variant is built locally. The display and button adapters are
+in all three variants; the bench variant has a real display and real buttons with the fake reed (FW3.8 is the
+desk run of exactly that, `docs/bench-checklist.md`). There is no `full` configuration: `CONFIG_XBIKE_MATTER=y` today only links the `home` null stub of the optional track (appendix A.1).
 
 ## 4. Core modules (all through TDD)
 
@@ -284,9 +284,9 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
 | `journal` | 64-record RAM ring of 8-byte records (types 1–19, fixed forever), serialisation; `JournalBudget` (≤ 50 persisted records per 24 h); `CrashLoop` (5 abnormal resets within 600 s → safe mode) | encode/decode, overflow, unknown types survive, budget windows | implemented |
 | `home_level_map` | Thermostat setpoint ↔ level for Apple Home (optional track) | half steps, clamping, Off mode | **kept and tested, unused in the product build** (appendix A) |
 | `app_core` | ties everything together: `Event → [Command]`; CSC first on every Tick; CPS policy while power is not allowed (`Suppress` default, `ZeroWatts`, `CadenceOnly`); level persistence; battery schedule; journal; safe mode | the scenario tests of 8.2; "cadence is never blocked" in each; month-long time | implemented, with the buttons and the display (FW3.4; `app_core_ui.cpp`, `display_link`) |
-| `button` | raw `ButtonEdge`s → press, repeat while held, chord of both buttons held 2 s and 10 s; 20 ms debounce (a press is accepted on the leading edge after a stable release; a release only after 20 ms without edges); stuck-button detection | bounce bursts 0.1–5 ms → one press; a release glitch < 20 ms keeps the hold; repeat timing; chords suppress single events; equal or backward timestamps never crash or emit | **planned FW3.1** |
-| `ui_model` | the UI state machine of 3.4.1: screen, brightness, level edits, timeouts, pixel offset; the boot mark and the "connected" confirmation (R5, 5.4) | table-driven: every input in every state; every timeout at the exact tick; no unreachable state; each animation frame at its tick and never a deadline while idle | **planned FW3.2** |
-| `screen_render` | draws a `ui_model` state into the 128 × 64 one-bit framebuffer (row-major; the display adapter converts to the SSD1306 page layout): the rounded tabular numerals, captions, status marks, prompts and the boot mark of 5.4 (R5); fonts as generated constant tables | golden images of every screen and the extremes; nothing drawn outside the buffer at any pixel offset; every value 0–999 / 1–16 inside its region; tabular digits; a bounded changed region per one-step change; bounded operation count per frame | **planned FW3.3** |
+| `button` | raw `ButtonEdge`s → press, repeat while held, chord of both buttons held 2 s and 10 s; 20 ms debounce (a press is accepted on the leading edge after a stable release; a release only after 20 ms without edges); stuck-button detection | bounce bursts 0.1–5 ms → one press; a release glitch < 20 ms keeps the hold; repeat timing; chords suppress single events; equal or backward timestamps never crash or emit | implemented (FW3.1) |
+| `ui_model` | the UI state machine of 3.4.1: screen, brightness, level edits, timeouts, pixel offset; the boot mark and the "connected" confirmation (R5, 5.4) | table-driven: every input in every state; every timeout at the exact tick; no unreachable state; each animation frame at its tick and never a deadline while idle | implemented (FW3.2) |
+| `screen_render` | draws a `ui_model` state into the 128 × 64 one-bit framebuffer (row-major; the display adapter converts to the SSD1306 page layout): the rounded tabular numerals, captions, status marks, prompts and the boot mark of 5.4 (R5); fonts as generated constant tables | golden images of every screen and the extremes; nothing drawn outside the buffer at any pixel offset; every value 0–999 / 1–16 inside its region; tabular digits; a bounded changed region per one-step change; bounded operation count per frame | implemented (FW3.3, R5) |
 
 ## 5. Key decisions
 
@@ -534,7 +534,7 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   Their cost is bounded: the boot mark is one whole-panel write and three small ones per power-on, the confirmation
   three page-0 writes of at most 60 bytes (`docs/perf-ledger.md` section 9).
 
-**Buttons (planned FW3.1, FW3.5).**
+**Buttons (implemented, FW3.1, FW3.5).**
 - Electrical: a 12 × 12 mm tactile switch between the pin and GND (two diagonal legs), nothing else; internal
   pull-up (about 13 kΩ [P]); pressed = LOW. While a button is held the pull-up draws about 0.25 mA. No capacitors:
   debouncing is in software.
@@ -553,7 +553,7 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 | Open the UF2 bootloader drive | press RESET twice quickly (about 0.5 s window) | all, factory bootloader | [M] (twice from our firmware) |
 | Open the UF2 bootloader drive | hold both buttons 10 s: the core emits `DisplayPower{Off}`, then `EnterBootloader`; `bootloader.cpp` writes `0x57` (`DFU_MAGIC_UF2_RESET`) to `POWER.GPREGRET` and resets; the INFO screen counts down the last 5 s. Buttons held at boot never start it (U16) | all, including release | core and the restart implemented (FW3.4); the button adapter is FW3.5; checked on hardware in FW3.8 |
 | Open the UF2 bootloader drive from the Mac | `firmware/scripts/flash.sh` sends the "1200 baud touch" over USB CDC; `usb_bootloader_touch.cpp` writes the same `0x57` and resets | debug and bench only (they have USB); refused for release by `CMakeLists.txt` | implemented; a hardware run is not recorded in `docs/findings.md` |
-| Information screen | hold both buttons 2 s: firmware version, battery mV and %, reset reason, connection count, trust state (proposed content) | all | planned FW3.2 / FW3.3 |
+| Information screen | hold both buttons 2 s: four lines `FW <version>`, `BAT <mV> MV`, `RST <reset reason code>`, `ADDR <last 4 hex digits of the Bluetooth address>` under the caption `INFO` (`screen_render.cpp` `draw_info`, golden `info.pbm`; battery percent, connection count and trust state are **not** shown); closes after 10 s or a press | all | implemented (FW3.2 to FW3.4) |
 
 - **No pairing flows are needed.** The Watch pairs from its own Bluetooth settings without any action on the device,
   and the Bluetooth identity is fixed, so there is nothing to reset. (The pairing window and the reset gestures of
@@ -580,8 +580,8 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   ≈ 140 µA) [P]; LEDs off; no GPIOTE IN channels. The unused RNG peripheral has no driver (R6; entropy is CryptoCell 310). Clocks and
   regulators (R6 audit, `docs/perf-ledger.md` section 8): REG1 in DC/DC (board default), LFXO 32.768 kHz crystal at the
   conservative 50 ppm setting, HFXO only on request of MPSL (radio; USB in debug images). Charge state read on P0.17 (`pwm0` disabled because it claims that
-  pin). P0.13 is not driven: charge current about 50 mA; 100 mA is default, open question Q14 (decided in FW5; R6 added
-  `CONFIG_XBIKE_CHARGE_CURRENT_100MA`, default n = today's 50 mA, y drives P0.13 LOW from the EARLY init), because
+  pin). P0.13 is not driven: the charge current today is about 50 mA. The plan proposes 100 mA as the default (open question Q14, owner decision pending, planned for FW5); R6 added
+  `CONFIG_XBIKE_CHARGE_CURRENT_100MA` (default n = today's 50 mA; y drives P0.13 LOW from the EARLY init). The question exists because
   the charger's safety timer ends before a 1500 mAh cell is full at either current (`docs/findings.md`, E8).
 - **Budget (plan section 9; all estimates [H], nothing measured yet):**
 
@@ -710,7 +710,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | E5 | Start with an almost empty battery | measured before the radio → System OFF, no reset loop | U, HW |
 | E6 | Flash write at < 3.40 V | deferred until allowed | U |
 | E7 | The cell's protection board cut it off | cold start after charging, the level from flash | HW |
-| E8 | The charger's safety timer ends before 1500 mAh is full | known from the datasheet [P]; 100 mA (default, open question Q14) and replugging USB | HW |
+| E8 | The charger's safety timer ends before 1500 mAh is full | known from the datasheet [P]; 100 mA (`CONFIG_XBIKE_CHARGE_CURRENT_100MA`, off today; the plan proposes it as the default, question Q14, owner decision pending) and replugging USB | HW |
 | E9 | Sleep current after any firmware change | measured in the release checklist | HW |
 | E10 | Battery reaches WARNING while the display is on, or the device boots already in WARNING | LOW BATTERY message once per state change and at each wake; the three red blinks once on entering WARNING, at boot too (in place of the green boot flash); riding continues | U |
 | E11 | LOW_BATTERY while the display is lit | `DisplayPower{off}` before `EnterLowBattery`; the panel does not stay lit from the 3V3 rail in System OFF | U, S, HW |
@@ -731,7 +731,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | S11 | The display thread hangs inside the driver | cadence, power and the watchdog unaffected; a frame-age counter in diagnostics shows it (planned) | S |
 | S12 | Safe mode with a display (the display might be the crash cause) | cadence only; the display shows the ride screen with "SAFE" (FW3.4); whether to keep the display off in safe mode is open (K21) | U, S |
 
-### 7.7 Buttons and UI (family U, planned FW3.1–FW3.5)
+### 7.7 Buttons and UI (family U, implemented FW3.1–FW3.5)
 | # | Case | Expected behavior | Level |
 |---|---|---|---|
 | U1 | Contact bounce, bursts of 0.1–5 ms on press and on release | exactly one press | U, S |
@@ -771,7 +771,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | U35 | Bootloader gesture while riding | cadence stops (deliberate); the Watch sees a disconnect | HW |
 | U36 | A hold across the 30 s dim timeout | each repeat counts as a press: brightness stays full | U |
 
-### 7.8 Display (family D, planned FW3.3, FW3.6)
+### 7.8 Display (family D, implemented FW3.3, FW3.6)
 | # | Case | Expected behavior | Level |
 |---|---|---|---|
 | D1 | Display absent at boot (not fitted, wrong address, broken wire) | the adapter disables itself and counts it; the device works blind (cadence, power with the remembered level, buttons still change the level) | S, HW |
@@ -803,9 +803,9 @@ unchanged. The product build never posts Home events and never executes Home com
 | Level | What | Where | Time | When |
 |---|---|---|---|---|
 | L0 Static | `-Wall -Wextra -Werror -Wconversion`, no Zephyr includes in the core, P0.14 check on sources and devicetree, release images cannot contain the fake reed or the USB touch | container + CI | s | every commit |
-| L1 Core unit tests | doctest, ASan + UBSan, llvm-cov coverage gate (≥ 95 % lines, ≥ 90 % branches); **golden-image tests of `screen_render`** (planned) | container on the Mac (`firmware/scripts/test.sh`) + CI | s | before every change (red → green → refactor) |
+| L1 Core unit tests | doctest, ASan + UBSan, llvm-cov coverage gate (≥ 95 % lines, ≥ 90 % branches); **golden-image tests of `screen_render`** (51 images in `core/test/data/screens/`), a stricter-warnings build, `lint.sh` (clang-tidy and cppcheck), `fuzz.sh` and the mutation sample (CONTRIBUTING.md) | container on the Mac (`firmware/scripts/test.sh`) + CI | s | before every change (red → green → refactor) |
 | L1b Adapter logic on the host | the Zephyr-free parts of adapters: `ble_address`, `ble_logic`, `diagnostics`, USB touch logic, watchdog reset logic (`app/tests/host`) | container + CI | s | every PR |
-| L2 Zephyr integration | `native_sim/native/64`: spine, reed (`gpio_emul`), power and LEDs (`adc_emul`, fake SoC half), store (flash simulator), watchdog, bench fake reed; planned: **buttons (`gpio_emul`)** and **display (a fake display device)** | container (`firmware/scripts/test_zephyr.sh`) + CI | min | every PR |
+| L2 Zephyr integration | `native_sim/native/64`: spine, reed (`gpio_emul`), power and LEDs (`adc_emul`, fake SoC half), store (flash simulator), watchdog, bench fake reed; **buttons (`gpio_emul`)** and **display (a fake display device)** (`app/tests/buttons`, `app/tests/display`) | container (`firmware/scripts/test_zephyr.sh`) + CI | min | every PR |
 | L3 Build | `ble_only` release and debug; size report; `check_uf2.py`; layout test; P0.14 on the generated devicetree | CI | 10–20 min | every PR |
 | L4 Bench (HIL) | a second XIAO generates reed pulses by script → D0; the Mac checks the notifications (`tools/hil/`) | Mac + 2 boards | min | before flashing a bike build |
 | L5 Human and Apple acceptance | checklists: display, buttons, Watch, workout in Health | by hand | — | every stage |
@@ -857,8 +857,8 @@ from the saddle, placement on the bike (Q13), a week of real use (FW4). Burn-in 
    never reach the core (3.2), so a failing panel looks to the core exactly like a working one. The FW1 scenarios
    (a)–(h) in `firmware/core/test/test_app_core.cpp` stay as regression tests; those driven by Home events belong to
    the optional track and keep testing the code that stays in the core.
-5. **Fuzzing** of the codecs and `coast` (libFuzzer), a short run in CI: planned. No fuzz target is in the
-   repository today, although FW1.3 in `tasks/todo.md` is ticked for one.
+5. **Fuzzing** (libFuzzer: `firmware/core/fuzz/`, targets app_core, coast, journal, reed, ui), 60 s per target in CI and
+   `firmware/scripts/fuzz.sh` locally; found inputs are replayed by `test_fuzz_regressions.cpp` (`docs/fuzzing.md`).
 6. A bug found on hardware first becomes a test at level L1 or L2, then it is fixed.
 
 ### 8.3 Bench (HIL)
@@ -918,7 +918,7 @@ is the reed-switch case family).
 | K17 | OLED burn-in | low | dimming, pixel shift, off when idle | R7 |
 | K18 | Reed bounce or noise on the long wire to the box | medium: wrong cadence | debounce tested; comparison with the console (FW4.3) | R8 |
 | K19 | The Watch does not reconnect after the device slept | medium | a pause longer than 10 min mid-workout is a FW4.4 test | R9 |
-| K20 | The charger's safety timer ends before the cell is full | low | documented; replug USB or 100 mA (Q14) | R11 |
+| K20 | The charger's safety timer ends before the cell is full | low | documented; replug USB or 100 mA (option exists, off today; Q14 pending) | R11 |
 | K21 | The display is the cause of a crash loop, and safe mode keeps it running | low | safe mode shows a notice (FW3.4); if a display fault is ever seen to cause resets, safe mode leaves the display off (not decided in FW3.4: no display fault has been seen; revisit with FW3.6 / FW3.8) | — |
 
 Risks of the old main line that now belong to the optional track: K1 (Matter and Bluetooth do not fit or coexist),
@@ -933,7 +933,7 @@ firmware/
 ├── core/                          # the pure core (C++17) + CMake for host and Zephyr
 │   ├── include/xbike/*.h          # ticks debounce crank cadence csc_codec cps_codec power_model coast
 │   │                              # level_trust battery activity adv_policy journal home_level_map
-│   │                              # app_events app_core; planned: button.h ui_model.h screen_render.h
+│   │                              # app_events app_core button ui_model screen_render display_link ...
 │   ├── src/*.cpp
 │   ├── data/levels.csv → gen/power_table.h        (generated by tools/fw/gen_power_table.py, checked in CI)
 │   └── test/                      # doctest; scenarios; golden power vectors and 95 coast-downs in data/;
@@ -944,15 +944,13 @@ firmware/
 │   │                              # store watchdog
 │   ├── src/adapters/*.cpp         # ble_cycling_zephyr, power_nrf, power_hw_nrf, led_gpio, reed_gpio,
 │   │                              # reed_fake (bench), store_settings, watchdog_nrf, bootloader,
-│   │                              # usb_bootloader_touch, *_null stubs (buttons and display until
-│   │                              # FW3.5 / FW3.6); planned: buttons_gpio.cpp, display_ssd1306.cpp
+│   │                              # usb_bootloader_touch, buttons_gpio, display_ssd1306, *_null stubs
 │   ├── src/adapters/{ble,store,usb,watchdog}/     # Zephyr-free halves, tested on the host
 │   ├── boards/xiao_ble.overlay    # layout, the `gpio0` sense-edge-mask (reed, UP, DOWN), P0.14 hog, SAADC, pwm0 off, retained RAM
-│   │                              # planned: i2c1 + SSD1306 node, button nodes, sense bits 3 and 28
-│   ├── dts/bindings/xbike,reed.yaml               # planned: a binding for the buttons
+│   │                              # also the i2c1 + SSD1306 node, button nodes, sense bits 3 and 28
+│   ├── dts/bindings/xbike,reed.yaml               # (xbike,buttons.yaml and the display binding are in the same folder)
 │   ├── prj.conf, ble_only.conf, release.conf, debug.conf, bench.conf, Kconfig.xbike
-│   └── tests/                     # host/ (L1b); bench, power, reed, spine, store, watchdog (L2)
-│                                  # planned: buttons/, display/
+│   └── tests/                     # host/ (L1b); bench, buttons, display, power, reed, spine, store, watchdog (L2)
 ├── pulsegen/                      # pulse generator firmware for the bench
 └── scripts/                       # build.sh, flash.sh, test.sh, test_zephyr.sh, test_app_host.sh, dev.sh, …
 tools/fw/      check_uf2.py, check_p014.py, gen_power_table.py, gen_golden.py, power_model.py, usb_touch.py
