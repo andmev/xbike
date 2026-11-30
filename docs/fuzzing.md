@@ -12,6 +12,7 @@ corpus through a coverage build. CI runs every target for 60 s.
 | `fuzz_coast` | CoastDetector: arbitrary pulse streams and configurations | every result self-consistent (kind, reason, level bracket, intervals), never NaN (P9) |
 | `fuzz_journal` | Journal::deserialize and the store adapter's value codec: arbitrary bytes | round trips, a rejected journal is empty, decoded values within their documented ranges |
 | `fuzz_app_core` | the whole AppCore through the scenario Sim (`app_core_driver.h`) | cadence never blocked, no command-queue overflow, no deadline in the past |
+| `fuzz_grip` | GripTouch: level reports, polls, resets, clock jumps, time going backwards, odd configurations | Touched and Released alternate and match `touched()`, celebrate only with a Touched and never within the cooldown, no deadline while not touched |
 
 ## Results
 
