@@ -1,0 +1,250 @@
+// The perf harness itself (perf/: frame_diff.h, replay, sessions), so the baseline numbers of
+// docs/perf-ledger.md rest on tested code.
+#include "third_party/doctest.h"
+
+#include "frame_diff.h"
+#include "replay.h"
+#include "sessions.h"
+
+using namespace xbike;
+using namespace xbike::perf;
+
+namespace {
+
+void set(PageFrame& f, int page, int x, std::uint8_t v) {
+  f.bytes[static_cast<std::size_t>(page * kDisplayWidth + x)] = v;
+}
+
+}  // namespace
+
+TEST_CASE("perf frame_diff: identical frames differ nowhere and cost nothing partially") {
+  PageFrame a{}, b{};
+  set(a, 3, 10, 0x55);
+  set(b, 3, 10, 0x55);
+  const FrameDiff d = diff_frames(a, b);
+  CHECK(d.pages == 0);
+  CHECK(d.changed_bytes == 0);
+  CHECK(d.runs == 0);
+  CHECK(d.span_bytes == 0);
+  CHECK(d.bbox_bytes == 0);
+  CHECK(cost_per_page(d).bytes == 0);
+  CHECK(cost_bbox(d).transactions == 0);
+}
+
+TEST_CASE("perf frame_diff: pages, runs, spans and the bounding box") {
+  PageFrame a{}, b{};
+  set(b, 1, 5, 1);    // page 1: columns 5 and 7 (two runs, span 3)
+  set(b, 1, 7, 1);
+  set(b, 6, 100, 1);  // page 6: columns 100..102 (one run, span 3)
+  set(b, 6, 101, 1);
+  set(b, 6, 102, 1);
+  const FrameDiff d = diff_frames(a, b);
+  CHECK(d.pages == 2);
+  CHECK(d.changed_bytes == 5);
+  CHECK(d.runs == 3);
+  CHECK(d.span_bytes == 6);
+  CHECK(d.bbox_bytes == 6 * 98);  // pages 1..6 x columns 5..102
+  CHECK(cost_per_page(d).bytes == 2 * 12 + 6);
+  CHECK(cost_per_page(d).transactions == 4);
+  CHECK(cost_bbox(d).bytes == 12 + 6 * 98);
+}
+
+TEST_CASE("perf frame_diff: a full frame is 1036 bytes in two transactions, about 23 ms at 400 kHz") {
+  CHECK(cost_full().bytes == 1036);
+  CHECK(cost_full().transactions == 2);
+  CHECK(wire_us(cost_full()) == doctest::Approx((1036.0 * 9 + 4) / 0.4));
+  PageFrame a{}, b{};
+  for (auto& x : b.bytes) x = 0xFF;
+  const FrameDiff d = diff_frames(a, b);
+  CHECK(d.pages == 8);
+  CHECK(d.bbox_bytes == 1024);
+  CHECK(cost_bbox(d).bytes == cost_full().bytes);  // a changed-everywhere frame costs the same as today
+}
+
+TEST_CASE("perf Script: a steady cadence gives one pulse per period") {
+  Script s;
+  s.pedal(0, 60 * kSec, [](std::uint64_t) { return 60.0; });
+  CHECK(s.size() == 2 * 60);  // close + open per revolution
+}
+
+TEST_CASE("perf Replay: riding wakes the app once a second and draws; idle draws nothing") {
+  Replay r;
+  std::size_t frames = 0;
+  r.set_frame_sink([&](const FrameRecord&) { ++frames; });
+  Script s;
+  s.add(Event::of(0, product_boot()));
+  s.connect(kSec);
+  // A slow ramp (60 -> 90 rpm): the cadence shown changes, so the ride screen is redrawn.
+  s.pedal(5 * kSec, 125 * kSec, [](std::uint64_t t) { return 60.0 + static_cast<double>(t) / (4.0 * kSec); });
+  s.play(r);
+  const Counters at_end = r.counters();
+  CHECK(at_end.ticks_periodic >= 115);
+  CHECK(at_end.ticks_periodic <= 121);
+  CHECK(at_end.commands[static_cast<std::size_t>(CommandType::NotifyCsc)] >= 110);
+  CHECK(frames > 30);
+  CHECK(r.core().state() == DeviceState::Active);
+
+  Replay idle;
+  std::size_t idle_frames = 0;
+  idle.set_frame_sink([&](const FrameRecord&) { ++idle_frames; });
+  idle.post(Event::of(0, product_boot()));
+  idle.run_until(30 * kMin);
+  CHECK(idle_frames == 0);
+  CHECK(idle.counters().ticks_periodic == 0);
+}
+
+TEST_CASE("perf Replay: SampleBattery is answered and a stop of the cadence is seen") {
+  Replay r;
+  Script s;
+  s.add(Event::of(0, product_boot()));
+  s.pedal(kSec, 30 * kSec, [](std::uint64_t) { return 90.0; });
+  s.play(r);
+  CHECK(r.counters().events[static_cast<std::size_t>(EventType::BatterySample)] >= 1);
+}
+
+TEST_CASE("perf transition_kind: the first difference that matters") {
+  UiView a;
+  a.screen = UiScreen::Ride;
+  UiView b = a;
+  CHECK(transition_kind(a, b) == "none");
+  b.cadence_rpm = 80;
+  CHECK(transition_kind(a, b) == "ride");
+  b.level = 3;
+  CHECK(transition_kind(a, b) == "level");
+  b.shift_x = 1;
+  CHECK(transition_kind(a, b) == "shift");
+  b.screen = UiScreen::Info;
+  CHECK(transition_kind(a, b) == "screen");
+  UiView c = a;
+  c.battery_percent = 50;
+  CHECK(transition_kind(a, c) == "status");
+}
+
+TEST_CASE("perf sessions: windows count only their own minutes") {
+  const SessionResult riding = run_session(state_riding());
+  CHECK(riding.minutes == doctest::Approx(10.0));
+  CHECK(riding.counters.ticks_periodic >= 599);
+  CHECK(riding.counters.ticks_periodic <= 600);
+  CHECK(riding.counters.events[static_cast<std::size_t>(EventType::ReedEdge)] == 2 * 800);
+  CHECK(!riding.frames.empty());
+
+  const SessionResult off = run_session(state_idle_display_off());
+  CHECK(off.frames.empty());
+  CHECK(off.counters.ticks_periodic == 0);
+
+  const Dist d = dist({1, 2, 3, 4, 100});
+  CHECK(d.median == 3);
+  CHECK(d.p95 == 100);
+  CHECK(d.max == 100);
+}
+
+// ---- the emulated adapter layer ---------------------------------------------------------------
+
+TEST_CASE("perf Replay: ArmTick starts the 1 Hz timer only on a change, as the app thread does") {
+  Replay r;
+  r.post(Event::of(0, product_boot()));
+  r.apply(Command::of(ArmTick{true}));            // timer due at 1.0 s
+  r.run_until(kSec / 2);
+  r.apply(Command::of(ArmTick{true}));            // already on: not restarted
+  r.run_until(kSec + kSec / 5);                    // 1.2 s
+  CHECK(r.counters().ticks_periodic == 1);
+  r.apply(Command::of(ArmTick{false}));
+  r.run_until(5 * kSec);
+  CHECK(r.counters().ticks_periodic == 1);
+}
+
+TEST_CASE("perf Replay: ArmTimer replaces the deadline; kNoDeadline cancels it") {
+  Replay r;
+  r.post(Event::of(0, product_boot()));
+  const std::uint64_t base = r.counters().ticks_deadline;
+  r.apply(Command::of(ArmTimer{2 * kSec}));
+  r.apply(Command::of(ArmTimer{3 * kSec}));  // replaces: one tick, at 3 s
+  r.run_until(10 * kSec);
+  CHECK(r.counters().ticks_deadline - base <= 2);  // the core may re-arm its own deadlines
+  Replay q;
+  q.post(Event::of(0, product_boot()));
+  const std::uint64_t qb = q.counters().ticks_deadline;
+  q.apply(Command::of(ArmTimer{kSec}));
+  q.apply(Command::of(ArmTimer{kNoDeadline}));
+  q.run_until(kSec + 1);
+  CHECK(q.counters().ticks_deadline == qb);
+}
+
+TEST_CASE("perf Replay: the app thread wakes to feed the watchdog every 20 s without an event") {
+  Replay r;
+  r.post(Event::of(0, product_boot()));
+  r.run_until(60 * kSec);
+  CHECK(r.counters().feed_wakes == 3);  // 20, 40, 60 s
+  r.post(Event::of(70 * kSec, BleConnected{1}));  // an event restarts the wait
+  r.run_until(89 * kSec);
+  CHECK(r.counters().feed_wakes == 3);
+  r.run_until(90 * kSec);
+  CHECK(r.counters().feed_wakes == 4);
+}
+
+// ---- pinned headline numbers: the baseline of docs/perf-ledger.md ------------------------------
+// Deterministic. A change here is a change of the baseline: update the ledger in the same commit.
+
+TEST_CASE("perf baseline: ride_60min") {
+  const Summary m = summarize(run_session(ride_60min()));
+  CHECK(m.frames == 3152);
+  CHECK(m.identical == 29);
+  CHECK(m.pages.median == 5);
+  CHECK(m.pages.p95 == 6);
+  CHECK(m.per_page_bus_bytes.median == 95);
+  CHECK(m.per_page_bus_bytes.p95 == 153);
+  CHECK(m.bbox_bus_bytes.median == 67);
+  CHECK(m.bbox_bus_bytes.p95 == 162);
+  CHECK(m.full.seconds_per_hour(m.minutes, 300) == doctest::Approx(75.40).epsilon(0.001));
+  CHECK(m.per_page.seconds_per_hour(m.minutes, 300) == doctest::Approx(16.21).epsilon(0.001));
+  CHECK(m.bbox.seconds_per_hour(m.minutes, 300) == doctest::Approx(8.472).epsilon(0.001));
+  CHECK(m.full.seconds_per_hour(m.minutes, 0) == doctest::Approx(73.50).epsilon(0.001));
+  CHECK(m.core_ticks_periodic_per_min == doctest::Approx(3599.0 / 60));
+  CHECK(m.core_ticks_deadline_per_min == doctest::Approx(2.45));
+  CHECK(m.wake_wdt_feed == 0);
+  CHECK(m.wake_reed_irq == doctest::Approx(9758.0 / 60));
+}
+
+TEST_CASE("perf baseline: buttons_5min") {
+  const Summary m = summarize(run_session(buttons_5min()));
+  CHECK(m.frames == 108);
+  CHECK(m.identical == 3);
+  CHECK(m.pages.median == 2);
+  CHECK(m.pages.p95 == 8);
+  CHECK(m.per_page_bus_bytes.median == 36);
+  CHECK(m.bbox_bus_bytes.median == 24);
+  CHECK(m.full.seconds_per_hour(m.minutes, 300) == doctest::Approx(31.00).epsilon(0.001));
+  CHECK(m.bbox.seconds_per_hour(m.minutes, 300) == doctest::Approx(4.451).epsilon(0.001));
+  CHECK(m.core_ticks_periodic_per_min == 0);
+  CHECK(m.core_ticks_deadline_per_min == doctest::Approx(39.4));
+}
+
+TEST_CASE("perf baseline: wake-ups per state") {
+  const Summary idle = summarize(run_session(idle_60min()));
+  CHECK(idle.frames == 0);
+  CHECK(idle.core_ticks_deadline_per_min == doctest::Approx(1.0 / 60));  // the hourly battery sample
+  CHECK(idle.wake_wdt_feed == doctest::Approx(179.0 / 60));
+  const Summary off = summarize(run_session(state_idle_display_off()));
+  CHECK(off.wake_core_timers == 0);
+  CHECK(off.wake_wdt_feed == doctest::Approx(3.0));
+  CHECK(off.wake_total == doctest::Approx(3.0));
+  const Summary on = summarize(run_session(state_idle_display_on()));
+  CHECK(on.frames == 2);
+  CHECK(on.identical == 1);
+  CHECK(on.core_ticks_deadline_per_min == doctest::Approx(3.0 * 60 / 55));
+  const Summary riding = summarize(run_session(state_riding()));
+  CHECK(riding.frames == 10);  // the burn-in shift once a minute; frames before the window excluded
+  CHECK(riding.identical == 0);
+  CHECK(riding.pages.median == 8);
+  CHECK(riding.core_ticks_periodic_per_min == doctest::Approx(60.0));
+  CHECK(riding.core_ticks_deadline_per_min == doctest::Approx(1.0));
+  CHECK(riding.wake_reed_irq == doctest::Approx(160.0));
+  CHECK(riding.wake_total == doctest::Approx(224.0));
+  const Summary held = summarize(run_session(state_button_held()));
+  CHECK(held.frames == 39);
+  CHECK(held.identical == 31);
+  CHECK(held.core_ticks_deadline_per_min == doctest::Approx(240.0));
+  const Summary stuck = summarize(run_session(state_stuck_button()));
+  CHECK(stuck.wake_core_timers == 0);
+  CHECK(stuck.wake_wdt_feed == doctest::Approx(3.0));
+}

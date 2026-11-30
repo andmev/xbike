@@ -9,6 +9,7 @@ enable_testing()
 
 set(APP_SRC ${CMAKE_CURRENT_LIST_DIR}/../../src)
 set(CORE_SRC ${CMAKE_CURRENT_LIST_DIR}/../../../core/src)
+file(GLOB XBIKE_CORE_SOURCES CONFIGURE_DEPENDS ${CORE_SRC}/*.cpp)
 set(HOST_FLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer -O0 -g)
 
 add_executable(xbike_app_host_tests
@@ -26,20 +27,22 @@ add_executable(xbike_app_host_tests
   test_watchdog_logic.cpp
   test_frame_convert.cpp
   test_reed_pullup_policy.cpp
+  test_perf_replay.cpp
+  perf/replay.cpp
+  perf/sessions.cpp
   ${APP_SRC}/adapters/ble/ble_logic.cpp
   ${APP_SRC}/adapters/ble/diagnostics.cpp
   ${APP_SRC}/adapters/reed/pullup_policy.cpp
-  # The core's reed chain, for the end-to-end policy tests.
-  ${CORE_SRC}/debounce.cpp
-  ${CORE_SRC}/crank.cpp
-  ${CORE_SRC}/cadence.cpp
-  ${CORE_SRC}/ticks.cpp
+  # The whole core: the reed chain for the end-to-end policy tests, AppCore for the perf replay.
+  ${XBIKE_CORE_SOURCES}
 )
 target_include_directories(xbike_app_host_tests PRIVATE
   ${APP_SRC}/adapters/ble
   ${APP_SRC}/adapters
   ${APP_SRC}/adapters/watchdog
   ${CMAKE_CURRENT_LIST_DIR}/../../../core/include
+  ${CMAKE_CURRENT_LIST_DIR}/../../../core/gen
+  ${CMAKE_CURRENT_LIST_DIR}/perf
   ${CMAKE_CURRENT_LIST_DIR}/../../../core/test)  # third_party/doctest.h
 target_compile_options(xbike_app_host_tests PRIVATE -Wall -Wextra -Werror -Wconversion ${HOST_FLAGS})
 target_link_options(xbike_app_host_tests PRIVATE ${HOST_FLAGS})
@@ -54,3 +57,17 @@ add_test(NAME ble_r7_no_zephyr_includes COMMAND sh -c
 # The display adapter's pure parts (FW3.6) likewise.
 add_test(NAME display_no_zephyr_includes COMMAND sh -c
   "! grep -nE '<zephyr/' ${APP_SRC}/adapters/display/frame_convert.h ${APP_SRC}/adapters/display/display_device.h ${APP_SRC}/adapters/display/display_stats.h")
+
+# The performance harness (firmware/scripts/perf_host.sh, docs/perf-ledger.md): the real core, the
+# adapter's frame conversion and the replayed sessions, optimised and without sanitizers so that its
+# wall times mean something. Not a test and never part of the product image.
+add_executable(xbike_perf_host perf/perf_host_main.cpp perf/replay.cpp perf/sessions.cpp ${XBIKE_CORE_SOURCES})
+target_include_directories(xbike_perf_host PRIVATE
+  ${APP_SRC}/adapters
+  ${CORE_SRC}
+  ${CMAKE_CURRENT_LIST_DIR}/perf
+  ${CMAKE_CURRENT_LIST_DIR}/../../../core/include
+  ${CMAKE_CURRENT_LIST_DIR}/../../../core/gen)
+target_compile_options(xbike_perf_host PRIVATE -O2 -Wall -Wextra -Werror)
+# The harness must run to the end (a smoke test; the numbers themselves are read by perf_host.sh).
+add_test(NAME perf_host_smoke COMMAND xbike_perf_host --repeats 1 --iterations 10)
