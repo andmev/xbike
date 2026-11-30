@@ -270,6 +270,11 @@ class ZephyrBleCycling final : public BleCycling {
 };
 
 ZephyrBleCycling g_adapter;
+#if defined(CONFIG_LOG)
+// What the controller reported (builds with logging; read once in init(), before the boot summary).
+bool g_tx_read = false;
+std::int8_t g_tx_dbm = 0;
+#endif
 
 // ---- data length and MTU, logged on the debug builds (D1-D3) ---------------------------------
 
@@ -354,6 +359,8 @@ int ZephyrBleCycling::init(EventQueue &events)
 		if (rc == 0 && rsp != nullptr) {
 			const auto *r =
 				reinterpret_cast<const bt_hci_rp_le_read_chan_tx_power *>(rsp->data);
+			g_tx_dbm = r->tx_power_level;
+			g_tx_read = true;
 			if (r->tx_power_level == kTxPowerDbm) {
 				LOG_INF("ble: controller advertising TX power %d dBm (as advertised)",
 					r->tx_power_level);
@@ -801,6 +808,18 @@ BT_CONN_CB_DEFINE(xbike_conn_callbacks) = {
 BleCycling &ble_cycling_adapter()
 {
 	return g_adapter;
+}
+
+BleFacts ble_facts()
+{
+	BleFacts f;
+	f.serial = g_adapter.serial();
+#if defined(CONFIG_LOG)
+	f.controller_tx_read = g_tx_read;
+	f.controller_tx_dbm = g_tx_dbm;
+#endif
+	f.advertised_tx_dbm = kTxPowerDbm;
+	return f;
 }
 
 namespace ble {

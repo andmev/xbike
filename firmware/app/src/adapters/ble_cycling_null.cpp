@@ -38,4 +38,9 @@ BleCycling &ble_cycling_adapter()
 	return adapter;
 }
 
+BleFacts ble_facts()
+{
+	return BleFacts{};
+}
+
 } // namespace xbike::app

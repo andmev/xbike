@@ -23,6 +23,7 @@
 #include "adapters/bootloader.h"
 #include "adapters/buttons.h"
 #include "adapters/display.h"
+#include "adapters/display/display_stats.h"
 #include "adapters/home.h"
 #include "adapters/led.h"
 #include "adapters/power.h"
@@ -42,8 +43,10 @@ using namespace xbike::app;
 namespace {
 
 // The boot facts that matter when the first boot messages were dropped (the host opens the USB
-// console late). Filled during main(); logged as ONE block 5 s after boot and then every 60 s in
-// debug-class builds (debug and bench), so it is always in the part of the log the host sees.
+// console late). Filled during main(); logged as one block of two lines 5 s after boot and then
+// every 60 s in debug-class builds (debug and bench), so it is always in the part of the log the
+// host sees. Line 1: firmware, reset, crash, store, battery, the Bluetooth address from the stack;
+// line 2: display state and counters, the DIS serial, the controller's TX power.
 struct BootSummary {
 	ResetReason reason = ResetReason::Unknown;
 	std::uint32_t previous_uptime_s = 0;
@@ -71,8 +74,24 @@ const char *reset_name(ResetReason r)
 	return "unknown";
 }
 
+#if defined(CONFIG_XBIKE_DEBUG_BUILD)
+const char *display_state(const DisplayStats &d)
+{
+	return !d.disabled ? "found" : d.searching ? "not found" : "disabled";
+}
+#endif
+
 void log_boot_summary(k_work *work)
 {
+#if defined(CONFIG_XBIKE_DEBUG_BUILD)
+	// The address as the stack has it now (not only the copy taken at boot).
+	bt_addr_le_t ids[CONFIG_BT_ID_MAX];
+	size_t id_count = ARRAY_SIZE(ids);
+	bt_id_get(ids, &id_count);
+	if (id_count > 0) {
+		bt_addr_le_to_str(&ids[0], g_boot.address, sizeof(g_boot.address));
+	}
+#endif
 	char crash[44] = "none";
 	if (g_boot.fault_valid) {
 		snprintk(crash, sizeof(crash), "pc 0x%08x lr 0x%08x kind %u", g_boot.fault_pc, g_boot.fault_lr,
@@ -84,6 +103,20 @@ void log_boot_summary(k_work *work)
 		crash, g_boot.store_flags, g_boot.restored_level, g_boot.power.battery_mv,
 		g_boot.power.usb_present, g_boot.power.charging, g_boot.address,
 		static_cast<unsigned>(k_uptime_get() / 1000));
+#if defined(CONFIG_XBIKE_DEBUG_BUILD)
+	// Line 2: what the bench checklist reads instead of the one-shot start-up lines that the USB
+	// host loses (docs/bench-checklist.md). Debug-class builds only: nothing of it is in release.
+	const DisplayStats d = display_stats();
+	const BleFacts b = ble_facts();
+	char tx[12] = "unread";
+	if (b.controller_tx_read) {
+		snprintk(tx, sizeof(tx), "%d dBm", b.controller_tx_dbm);
+	}
+	LOG_INF("boot summary: display %s, errors %u, retries %u, frames %u; serial %s; tx power "
+		"controller %s, advertised %d dBm",
+		display_state(d), d.errors, d.start_retries, d.frames_written, b.serial, tx,
+		b.advertised_tx_dbm);
+#endif
 	if (IS_ENABLED(CONFIG_XBIKE_DEBUG_BUILD)) {
 		k_work_reschedule(k_work_delayable_from_work(work), K_SECONDS(60));
 	}

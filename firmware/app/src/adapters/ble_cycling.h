@@ -43,4 +43,15 @@ class BleCycling {
 // The implementation linked into this build (null stub until FW2.3).
 BleCycling &ble_cycling_adapter();
 
+// Facts for the repeated boot summary (main.cpp, debug-class builds only; unreferenced, so
+// discarded by the linker, in release): the Device Information serial number and the advertising
+// TX power the controller itself reported at init (read only in builds with logging).
+struct BleFacts {
+	const char *serial = "unknown";
+	bool controller_tx_read = false;
+	std::int8_t controller_tx_dbm = 0;  // valid if controller_tx_read
+	std::int8_t advertised_tx_dbm = 0;  // CONFIG_BT_CTLR_TX_PWR_DBM, the TX Power Level in the ads
+};
+BleFacts ble_facts();
+
 } // namespace xbike::app
