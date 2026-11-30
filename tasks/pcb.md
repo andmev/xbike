@@ -23,7 +23,7 @@ PCB later (both sit in sockets).
 
 | # | Package | Status |
 |---|---|---|
-| P1 | Schematic, project XIAO symbol and footprint, footprints for every part, ERC clean, a netlist test against the table above, PDF/SVG of the schematic | in progress |
+| P1 | Schematic, project XIAO symbol and footprint, footprints for every part, ERC clean, a netlist test against the table above, PDF/SVG of the schematic | done 2026-11-30 (ERC 0, 11 netlist tests) |
 | P2 | Board outline and placement, after the owner's photos and the box concept (display, buttons, USB-C edge, mounting holes) | waits for photos |
 | P3 | Routing, ground pour on both layers, DRC clean, 3D render and STEP | after P2 |
 | P4 | Fabrication outputs (Gerbers, drill, BOM, placement), checked against the manufacturer's rules; ordering only with the owner's word | after P3 |
