@@ -19,6 +19,13 @@ console", "What the pulse board looks like").
 - Every documented grip board elsewhere sends one pulse per heartbeat (width 1–200 ms). A fixed 10 Hz train is unusual.
 - Our own BLE advertising disturbs `O` (long lows every 1022.5 ms): record with the radio silent.
 
+## Result so far (2026-11-30)
+
+Recorded against the Watch with the board on the FitShow module (`docs/findings.md`, "Pulse board on the FitShow
+module, against the Watch"). `O` is an 8 slot/s stream; no measure of it followed the Watch (76 at rest, 109 → 85 after
+squats), and the FitShow module's own value is a fixed ramp to ~155. H1–H4 as tried did not match; **H0 is the likely
+answer.** Next: the owner chooses between an ECG front-end (AD8232 or similar) and no grip heart rate.
+
 ## Hypotheses (what could carry the beat)
 
 - **H1 spacing:** the beat shifts the spacing of the 100 ms pulses (one longer or shorter gap per beat).

@@ -320,6 +320,30 @@ device only listened on `O` and `E` (probe listen mode, radio silent).
   with the same `V E O G` pins (enable active high, output normally low) exists, and every documented grip board
   sends one pulse per heartbeat, unlike the fixed 10 Hz train recorded here. Grip heart rate stays parked.
 
+### Pulse board on the FitShow module, against the Watch (2026-11-30)
+
+Setup: the board wired to the FitShow BLE module as stock (the module now drives the display), our device listening on
+`O` and `E` with no pull-up of its own and the radio silent (`CONFIG_XBIKE_BENCH_FAKE_REED=n`,
+`CONFIG_XBIKE_PULSE_PROBE_LISTEN=y`). The Mac read the module's heart rate over BLE at the same time. Reference: an
+Apple Watch "Indoor Cycle" workout. Protocol: hold 2 min at rest, 20 squats, hold 2 min.
+
+- **`O` is a slot stream, not a pulse per beat.** With the module's own pull-up the line runs on an exact 125.000 ms
+  grid: each slot starts with a ~22.9 ms low, then stays high (call it 1) or low (0) for the rest of the slot. That is
+  8 slots a second. Hands off: all slots 0. Earlier recordings (100–111 ms, random widths) were made with our pull-up
+  or on other supplies and showed this stream distorted.
+- About a quarter of the slots are 0, in groups of one or two. No slot position is fixed when the stream is folded on
+  12 or 24 slots, so it is not a framed serial word. Both holds show a weak repeat every 12 slots (1.5 s) that does not
+  change with the pulse.
+- **Nothing in the stream follows the Watch.** Watch: about 76 in the first hold; 109 right after the squats, falling to
+  about 85. Zero groups per minute in 15 s windows: 80–108 in the first hold, 60–100 in the second, with no fall after
+  the squats. The share of 0 slots, the run lengths and the strongest repeat behave the same way.
+- **The FitShow module does not measure either.** In three holds its value started at 52, 98 and 76, rose by exactly
+  26–27 every few seconds and stopped at 150–160 until the hands came off. The second hold, after the squats, gave the
+  same 150–158 as the first at rest. The `FEE4` value mirrors it.
+- Conclusion: with the decoding approaches tried (beats as zero groups, intervals, folding, autocorrelation), the
+  stock board's output does not give the heart rate, and the stock decoder shows a fixed ramp. This supports H0 in
+  `tasks/pulse-re.md`.
+
 ## Firmware with display and button support on the board, nothing soldered yet (2026-11-29, evening)
 
 Bench build from develop 781c888 (core UI, buttons adapter, display adapter, pulse probe), flashed from the Mac
