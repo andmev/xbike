@@ -1,7 +1,8 @@
 // xbike_check: Bluetooth side of the hardware-in-the-loop bench.
 // Finds the bridge (advertises CSC 0x1816 and Cycling Power 0x1818), connects, subscribes to
-// CSC Measurement 0x2A5B, Cycling Power Measurement 0x2A63 and Battery Level 0x2A19, reads Device Information,
-// and prints one JSON object per line: events ("event": ...) and notifications ("char": ...).
+// CSC Measurement 0x2A5B, Cycling Power Measurement 0x2A63, Battery Level 0x2A19 and Battery Level Status 0x2BED,
+// reads Device Information, and prints one JSON object per line: events ("event": ...) and notifications ("char": ...).
+// The "found" event carries the advertised TX Power Level (docs/apple-ble-compliance.md A5).
 // Build with tools/hil/build.sh (needs an app bundle for the Bluetooth permission); run via tools/hil/run.py.
 import CoreBluetooth
 import Foundation
@@ -22,6 +23,9 @@ Output, one JSON object per line on stdout:
   {"t":<unix seconds>,"char":"2A5B","hex":"0205001004","revs":5,"evt":1040,"cadence_rpm":null|<number>}
   {"t":...,"char":"2A63","hex":"...","power":<W>,"revs":...,"evt":...,"cadence_rpm":...}
   {"t":...,"char":"2A19","hex":"5a","battery":90}
+  {"t":...,"char":"2BED","hex":"00c100","battery_present":true,"wired_power":"no","charge_state":
+   "discharging_active","charge_level":"good",...}   Battery Level Status, decoded (BAS 1.1)
+  "found" also has "tx_power" (dBm, null when not advertised) and "connectable".
   cadence_rpm is computed like a collector does: delta revolutions * 1024 * 60 / delta event time, both as
   uint16 differences (wrap-safe), against the previous notification of the same characteristic; null when no time
   passed. Exit code 0 after a normal run, 2 on error.
@@ -68,6 +72,7 @@ func le16(_ b: [UInt8], _ i: Int) -> UInt16 { UInt16(b[i]) | (UInt16(b[i + 1]) <
 let svcCSC = CBUUID(string: "1816"), svcCPS = CBUUID(string: "1818"), svcBat = CBUUID(string: "180F")
 let svcDIS = CBUUID(string: "180A")
 let chCSC = CBUUID(string: "2A5B"), chCPS = CBUUID(string: "2A63"), chBat = CBUUID(string: "2A19")
+let chBLS = CBUUID(string: "2BED")
 let disNames: [String: String] = ["2A29": "manufacturer", "2A24": "model", "2A25": "serial", "2A26": "firmware",
                                   "2A27": "hardware", "2A28": "software", "2A23": "system_id", "2A50": "pnp_id"]
 
@@ -90,6 +95,29 @@ func decodeCPS(_ b: [UInt8]) -> (power: Int, crank: (revs: UInt16, evt: UInt16)?
   if flags & 0x0010 != 0 { i += 6 }
   if flags & 0x0020 != 0, b.count >= i + 4 { return (power, (le16(b, i), le16(b, i + 2))) }
   return (power, nil)
+}
+
+/// Battery Level Status (Bluetooth Battery Service 1.1): flags u8, power state u16, then the optional
+/// identifier u16, battery level u8 and additional status u8 in flag order.
+func decodeBLS(_ b: [UInt8]) -> [String: Any]? {
+  guard b.count >= 3 else { return nil }
+  let flags = b[0], ps = le16(b, 1)
+  let yesNo = ["no", "yes", "unknown", "rfu"]
+  var r: [String: Any] = [
+    "flags": Int(flags), "power_state": Int(ps),
+    "battery_present": ps & 0x0001 != 0,
+    "wired_power": yesNo[Int((ps >> 1) & 3)],
+    "wireless_power": yesNo[Int((ps >> 3) & 3)],
+    "charge_state": ["unknown", "charging", "discharging_active", "discharging_inactive"][Int((ps >> 5) & 3)],
+    "charge_level": ["unknown", "good", "low", "critical"][Int((ps >> 7) & 3)],
+    "charging_type": Int((ps >> 9) & 7),
+    "charging_fault": Int((ps >> 12) & 7),
+  ]
+  var i = 3
+  if flags & 0x01 != 0 { if b.count >= i + 2 { r["identifier"] = Int(le16(b, i)) }; i += 2 }
+  if flags & 0x02 != 0 { if b.count > i { r["level"] = Int(b[i]) }; i += 1 }
+  if flags & 0x04 != 0, b.count > i { r["additional_status"] = Int(b[i]) }
+  return r
 }
 
 class Check: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
@@ -130,8 +158,10 @@ class Check: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
     guard svcs.contains(svcCSC), svcs.contains(svcCPS) else { return }
     let name = (a[CBAdvertisementDataLocalNameKey] as? String) ?? p.name ?? ""
     if let want = optName, !name.lowercased().contains(want.lowercased()) { return }
+    let tx = (a[CBAdvertisementDataTxPowerLevelKey] as? NSNumber).map { $0.intValue as Any } ?? NSNull()
+    let connectable = (a[CBAdvertisementDataIsConnectable] as? NSNumber)?.boolValue ?? false
     emit(["event": "found", "name": name, "rssi": rssi.intValue, "id": p.identifier.uuidString,
-          "t": Date().timeIntervalSince1970])
+          "tx_power": tx, "connectable": connectable, "t": Date().timeIntervalSince1970])
     bike = p
     p.delegate = self
     c.stopScan()
@@ -161,12 +191,12 @@ class Check: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
 
   func peripheral(_ p: CBPeripheral, didDiscoverCharacteristicsFor s: CBService, error: Error?) {
     for ch in s.characteristics ?? [] {
-      if ch.uuid == chCSC || ch.uuid == chCPS || ch.uuid == chBat {
+      if ch.uuid == chCSC || ch.uuid == chCPS || ch.uuid == chBat || ch.uuid == chBLS {
         wanted.insert(ch.uuid)
         p.setNotifyValue(true, for: ch)
       }
-      // The battery level is read once as well: a notification comes only when the level changes.
-      if ch.uuid == chBat || disNames[ch.uuid.uuidString] != nil { p.readValue(for: ch) }
+      // The battery level and status are read once as well: a notification comes only on a change.
+      if ch.uuid == chBat || ch.uuid == chBLS || disNames[ch.uuid.uuidString] != nil { p.readValue(for: ch) }
     }
     pendingDiscover -= 1
     maybeSubscribed()
@@ -191,7 +221,8 @@ class Check: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
   func sendSubscribed() {
     guard !subscribedSent, !finished else { return }
     subscribedSent = true
-    emit(["event": "subscribed", "battery": notifying.contains(chBat), "t": Date().timeIntervalSince1970])
+    emit(["event": "subscribed", "battery": notifying.contains(chBat), "battery_status": notifying.contains(chBLS),
+          "t": Date().timeIntervalSince1970])
     DispatchQueue.main.asyncAfter(deadline: .now() + optDuration) { [self] in finish(code: 0) }
   }
 
@@ -210,7 +241,7 @@ class Check: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       emit(["event": "device_info", "field": key, "value": text, "hex": hex(data), "t": now])
       return
     }
-    guard ch.isNotifying || ch.uuid == chBat else { return }  // a read value counts for the battery
+    guard ch.isNotifying || ch.uuid == chBat || ch.uuid == chBLS else { return }  // a read value counts here
     var rec: [String: Any] = ["t": now, "char": ch.uuid.uuidString, "hex": hex(data)]
     func crankFields(_ c: (revs: UInt16, evt: UInt16)?) {
       guard let c = c else { return }
@@ -230,6 +261,8 @@ class Check: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
       if let d = decodeCPS(b) { rec["power"] = d.power; crankFields(d.crank) }
     } else if ch.uuid == chBat, let level = b.first {
       rec["battery"] = Int(level)
+    } else if ch.uuid == chBLS, let d = decodeBLS(b) {
+      rec.merge(d) { a, _ in a }
     }
     emit(rec)
   }
