@@ -292,18 +292,25 @@ device's own screen. Packages and their status: [`fw3r.md`](fw3r.md).
 **Dependencies:** FW3.1–FW3.6 · **Size:** several S/M packages
 
 #### FW3.7 🧑 Solder the display and the two buttons
+> 2026-11-30: built on a solderless breadboard instead (the XIAO and the display have header pins; male-male jumpers,
+> the top blue rail is the common ground). Same nets as below. Continuity checks passed; photos taken before power.
 **What:** per `docs/build-guide.md`: display to 3V3, GND, D4 (SDA), D5 (SCL); button UP between D1 and GND; button
 DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
 **Acceptance:**
-- [ ] Continuity checks from the guide pass (no short between 3V3 and GND; each button closes its pin to GND only
+- [x] Continuity checks from the guide pass (no short between 3V3 and GND; each button closes its pin to GND only
       while pressed).
-- [ ] A photo of both sides of the assembly is taken before power is applied.
+- [x] A photo of both sides of the assembly is taken before power is applied.
 **Dependencies:** none (can be done while FW3.1–FW3.6 are written) · **Size:** S
 
 #### FW3.8 🤖🧑 First light: bench build with the real display and buttons (experiment X8)
 > 2026-11-29: the bench build with the display and button adapters runs on the board with nothing soldered: flashed
 > without the RESET button, the absent display is reported once and ignored, cadence over Bluetooth is unaffected,
 > no power is sent while no level is set. The items below need the display and buttons.
+> 2026-11-30, first light on the breadboard: panel found at boot, ride screen sharp, no flicker, right way up; both
+> buttons change the level (owner). Console over 3 min: disp_err 0, render_mismatch 0, events lost 0, 78 button
+> events, press -> frame 170 ms for a held press (debounce 20 ms + chord window 150 ms, as designed), stk_app
+> 1052/3072, stk_disp 824/2048. Still open: the 50-press count, both-buttons screens, blank and wake, cadence rate
+> while pressing.
 **What:** flash the bench build (simulated pedalling, real display and buttons).
 **Acceptance:**
 - [ ] The display shows the ride screen from the 3V3 rail without flicker; contrast full/dim is visible; it blanks
