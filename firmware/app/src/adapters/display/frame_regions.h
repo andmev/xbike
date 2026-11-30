@@ -57,7 +57,7 @@ inline PageSpans diff_pages(const PageFrame &a, const PageFrame &b)
 {
 	PageSpans spans;
 	for (int p = 0; p < kPages; ++p) {
-		const std::size_t at = static_cast<std::size_t>(p * kDisplayWidth);
+		const std::size_t at = static_cast<std::size_t>(p) * static_cast<std::size_t>(kDisplayWidth);
 		spans[static_cast<std::size_t>(p)] = diff_columns(&a.bytes[at], &b.bytes[at]);
 	}
 	return spans;
