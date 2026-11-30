@@ -299,6 +299,9 @@ TEST_CASE("app_core edges: E10 booting straight into WARNING signals it once: re
   s.boot(b);
   CHECK(count_led(s, LedPattern::BatteryWarning) == 1);
   CHECK(count_led(s, LedPattern::BootFlash) == 0);  // the red blinks show the boot as well
+  // The screen is unchanged by this: the boot mark first (app_buttons: "a boot at 3.30-3.50 V shows the boot
+  // mark, then LOW BATTERY at the first wake").
+  CHECK(s.core.ui_view().screen == UiScreen::Boot);
   // The Boot record holds the voltage; no BatteryState record for a state that did not change.
   CHECK(s.journal_count(JournalType::BatteryState) == 0);
   const std::size_t m = s.mark();

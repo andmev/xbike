@@ -33,10 +33,14 @@ into each target, plus `store_codec.cpp` for `fuzz_journal`):
 | Target | Lines | Branches |
 |---|---|---|
 | `fuzz_reed` | 97.1 % | 96.7 % |
-| `fuzz_ui` | 99.5 % | 93.9 % |
+| `fuzz_ui` | 99.5 % (93.2 % after the screens redesign) | 93.9 % (86.3 %) |
 | `fuzz_coast` | 98.5 % | 98.6 % |
 | `fuzz_journal` | 67.7 % | 59.9 % |
 | `fuzz_app_core` | 86.1 % | 78.7 % |
+
+After the screens redesign `fuzz_ui` also drives `on_boot()` and `ble_subscribed` and renders the Boot
+screen and both animations; a 60 s run reached the boot mark in 19 072 of 50 834 inputs and the CONNECTED
+confirmation in 2 634 (printed at exit, `fuzz_ui reach:`).
 
 `fuzz_journal` links the whole journal module (budget, crash loop, packing) but drives only the decoders;
 `fuzz_app_core` does not reach the optional Home track (it boots the product, `matter_enabled = false`) and
