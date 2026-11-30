@@ -467,7 +467,7 @@ class Suite:
         self.name = name
         self.cfg = SUITES[name]
         self.sanitize = sanitize
-        self.dir = out / (name + ("-asan" if sanitize else ""))
+        self.dir = out / (name + ("-asan" if sanitize else "") + ("" if opt == "-O1" else opt))
         self.opt = opt
         self.log = log
         self.units: list[Unit] = []
@@ -700,6 +700,9 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--no-sanitizer-recheck", action="store_true",
                     help="do not run the survivors again with ASan + UBSan (they catch mutants that only "
                          "corrupt memory or hit undefined behaviour)")
+    ap.add_argument("--recheck-opt", default="-O0",
+                    help="optimisation level of the re-check: -O0 keeps what -O1 may delete as undefined "
+                         "(a side-effect-free endless loop) and tests the byte-identical equivalents again")
     args = ap.parse_args(argv)
     args.out = args.out.resolve()
     log = lambda s: print(s, file=sys.stderr, flush=True)  # noqa: E731
@@ -720,7 +723,7 @@ def main(argv: list[str] | None = None) -> int:
     asan: dict[str, Suite] = {}
     if not args.list and not args.no_sanitizer_recheck:
         for s in suites:
-            asan[s.name] = Suite(s.name, args.out, args.opt, log, sanitize=True)
+            asan[s.name] = Suite(s.name, args.out, args.recheck_opt, log, sanitize=True)
             asan[s.name].configure()
             asan[s.name].build_baseline(args.jobs)
     if args.files:
@@ -757,11 +760,12 @@ def main(argv: list[str] | None = None) -> int:
                 done += 1
                 if r.status == "survived" or done % 25 == 0:
                     log(f"[{done}/{len(plan)}] {r.status:10s} {r.id} {r.original!r}->{r.replacement!r}")
-        survivors = [k for k, r in enumerate(results) if r.status == "survived"]
+        # Second pass: the survivors, and the mutants -O1 proved equivalent, again with the sanitizers the
+        # real test build uses and without optimisation (nothing undefined is optimised away).
+        survivors = [k for k, r in enumerate(results) if r.status in ("survived", "equivalent")]
         if survivors and not args.no_sanitizer_recheck:
-            # Second pass: the survivors again with the sanitizers the real test build uses.
             by_id = {m.id: (s, m, text) for s, m, text in plan}
-            log(f"re-checking {len(survivors)} survivors with ASan + UBSan")
+            log(f"re-checking {len(survivors)} survivors and equivalents with ASan + UBSan at {args.recheck_opt}")
             with cf.ThreadPoolExecutor(args.jobs) as ex:
                 futs = {}
                 for k in survivors:
@@ -774,13 +778,14 @@ def main(argv: list[str] | None = None) -> int:
                     r = fut.result()
                     shutil.rmtree(tmp / f"a{k}", ignore_errors=True)
                     if r.status == "killed":
-                        r.detail = "sanitizer: " + r.detail
+                        r.detail = f"sanitizer {args.recheck_opt}: " + r.detail
                         results[k] = r
                         log(f"killed by sanitizers: {r.id}")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     results.sort(key=lambda r: (r.file, int(r.id.rsplit(":", 1)[1])))
     meta = {"seed": args.seed, "max_per_file": args.max_per_file, "opt": args.opt, "jobs": args.jobs,
+            "recheck": "off" if args.no_sanitizer_recheck else f"ASan+UBSan {args.recheck_opt}",
             "operators": args.operators, "seconds": time.monotonic() - t_start,
             "baseline_test_seconds": {s.name: round(s.base_time, 3) for s in suites}}
     summary = write_reports(args.out, results, meta)

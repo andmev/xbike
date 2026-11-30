@@ -5,6 +5,8 @@
 # kept under firmware/core/build/fuzz/artifacts/. Reproduce: <target> <artifact>.
 # From macOS:   firmware/scripts/fuzz.sh [SECONDS] [TARGET...]       (runs itself inside the container)
 # In CI/Linux:  sh firmware/scripts/fuzz.sh --inner [SECONDS] [TARGET...]
+# XBIKE_FUZZ_COVERAGE=1 also replays each target's corpus through a coverage build and prints the line and
+# branch coverage it reaches in the core (and the store codec for fuzz_journal).
 set -eu
 FW="$(cd "$(dirname "$0")/.." && pwd)"
 if [ "${1:-}" != "--inner" ]; then
@@ -62,4 +64,25 @@ for t in $TARGETS; do
     grep -E 'INVARIANT|ERROR|SUMMARY|runtime error|Test unit written|after op' "$BUILD/logs/$t.log" | head -20 >&2
   fi
 done
+
+if [ "${XBIKE_FUZZ_COVERAGE:-0}" = 1 ]; then
+  tool() { if command -v "$1-18" >/dev/null 2>&1; then echo "$1-18"; else echo "$1"; fi; }
+  COVB="$CORE/build/fuzz-cov"
+  CC=clang CXX=clang++ cmake -S "$CORE" -B "$COVB" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DXBIKE_CORE_FUZZ=ON \
+    -DCMAKE_CXX_FLAGS="-fprofile-instr-generate -fcoverage-mapping" >/dev/null
+  # shellcheck disable=SC2086
+  cmake --build "$COVB" --target $TARGETS >/dev/null
+  FILES="$(find "$CORE/src" -type f \( -name '*.cpp' -o -name '*.h' \) | sort) $FW/app/src/adapters/store/store_codec.cpp"
+  printf '\n%-16s %10s %10s   (coverage of the core reached by the corpus)\n' target lines branches
+  for t in $TARGETS; do
+    rm -f "$COVB"/"$t"-*.profraw
+    LLVM_PROFILE_FILE="$COVB/$t-%p.profraw" "$COVB/fuzz/$t" -runs=0 "$BUILD/corpus/$t" "$CORE/fuzz/corpus/$t" \
+      > "$BUILD/logs/$t.cov.log" 2>&1 || true
+    "$(tool llvm-profdata)" merge -sparse "$COVB"/"$t"-*.profraw -o "$COVB/$t.profdata"
+    # shellcheck disable=SC2086
+    total="$("$(tool llvm-cov)" report "$COVB/fuzz/$t" -instr-profile="$COVB/$t.profdata" $FILES 2>/dev/null | grep '^TOTAL')"
+    # TOTAL regions missed cover% functions missed exec% lines missed cover% branches missed cover%
+    printf '%-16s %10s %10s\n' "$t" "$(echo "$total" | awk '{print $10}')" "$(echo "$total" | awk '{print $13}')"
+  done
+fi
 exit "$status"
