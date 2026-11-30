@@ -93,7 +93,7 @@ TEST_CASE("perf Replay: riding wakes the app once a second and draws; idle draws
   idle.set_frame_sink([&](const FrameRecord&) { ++idle_frames; });
   idle.post(Event::of(0, product_boot()));
   idle.run_until(30 * kMin);
-  CHECK(idle_frames == 0);
+  CHECK(idle_frames == kBootSteps);  // R5: only the boot mark's frames, then nothing
   CHECK(idle.counters().ticks_periodic == 0);
 }
 
@@ -177,8 +177,8 @@ TEST_CASE("perf Replay: ArmTimer replaces the deadline; kNoDeadline cancels it")
 TEST_CASE("perf Replay: the app thread wakes to feed the watchdog every 20 s without an event") {
   Replay r;
   r.post(Event::of(0, product_boot()));
-  r.run_until(60 * kSec);
-  CHECK(r.counters().feed_wakes == 3);  // 20, 40, 60 s
+  r.run_until(60 * kSec + kSec * 3 / 2);
+  CHECK(r.counters().feed_wakes == 3);  // 20, 40, 60 s after the boot mark's last frame (R5: at 1.5 s)
   r.post(Event::of(70 * kSec, BleConnected{1}));  // an event restarts the wait
   r.run_until(89 * kSec);
   CHECK(r.counters().feed_wakes == 3);
@@ -193,15 +193,16 @@ TEST_CASE("perf baseline: ride_60min") {
   const Summary m = summarize(run_session(ride_60min()));
   CHECK(m.frames == 3152);
   CHECK(m.identical == 29);
-  CHECK(m.pages.median == 5);
-  CHECK(m.pages.p95 == 6);
-  CHECK(m.per_page_bus_bytes.median == 95);
-  CHECK(m.per_page_bus_bytes.p95 == 153);
-  CHECK(m.bbox_bus_bytes.median == 67);
-  CHECK(m.bbox_bus_bytes.p95 == 162);
+  // R5 (the new look): cadence and power stay in two pages each; before R5 5 / 6, 95 / 153, 67 / 162.
+  CHECK(m.pages.median == 4);
+  CHECK(m.pages.p95 == 4);
+  CHECK(m.per_page_bus_bytes.median == 87);
+  CHECK(m.per_page_bus_bytes.p95 == 134);
+  CHECK(m.bbox_bus_bytes.median == 62);
+  CHECK(m.bbox_bus_bytes.p95 == 122);
   CHECK(m.full.seconds_per_hour(m.minutes, 300) == doctest::Approx(75.40).epsilon(0.001));
-  CHECK(m.per_page.seconds_per_hour(m.minutes, 300) == doctest::Approx(16.21).epsilon(0.001));
-  CHECK(m.bbox.seconds_per_hour(m.minutes, 300) == doctest::Approx(8.472).epsilon(0.001));
+  CHECK(m.per_page.seconds_per_hour(m.minutes, 300) == doctest::Approx(13.88).epsilon(0.001));
+  CHECK(m.bbox.seconds_per_hour(m.minutes, 300) == doctest::Approx(7.98).epsilon(0.001));
   CHECK(m.full.seconds_per_hour(m.minutes, 0) == doctest::Approx(73.50).epsilon(0.001));
   CHECK(m.core_ticks_periodic_per_min == doctest::Approx(3599.0 / 60));
   CHECK(m.core_ticks_deadline_per_min == doctest::Approx(2.45));
@@ -213,12 +214,13 @@ TEST_CASE("perf baseline: buttons_5min") {
   const Summary m = summarize(run_session(buttons_5min()));
   CHECK(m.frames == 108);
   CHECK(m.identical == 3);
-  CHECK(m.pages.median == 2);
-  CHECK(m.pages.p95 == 8);
-  CHECK(m.per_page_bus_bytes.median == 36);
-  CHECK(m.bbox_bus_bytes.median == 24);
+  // R5: a level step rewrites the large level (five pages); before R5 2 / 8, 36, 24.
+  CHECK(m.pages.median == 5);
+  CHECK(m.pages.p95 == 6);
+  CHECK(m.per_page_bus_bytes.median == 163);
+  CHECK(m.bbox_bus_bytes.median == 122);
   CHECK(m.full.seconds_per_hour(m.minutes, 300) == doctest::Approx(31.00).epsilon(0.001));
-  CHECK(m.bbox.seconds_per_hour(m.minutes, 300) == doctest::Approx(4.451).epsilon(0.001));
+  CHECK(m.bbox.seconds_per_hour(m.minutes, 300) == doctest::Approx(5.72).epsilon(0.001));
   CHECK(m.core_ticks_periodic_per_min == 0);
   CHECK(m.core_ticks_deadline_per_min == doctest::Approx(39.4));
 }
@@ -239,7 +241,7 @@ TEST_CASE("perf baseline: wake-ups per state") {
   const Summary riding = summarize(run_session(state_riding()));
   CHECK(riding.frames == 10);  // the burn-in shift once a minute; frames before the window excluded
   CHECK(riding.identical == 0);
-  CHECK(riding.pages.median == 8);
+  CHECK(riding.pages.median == 7);  // R5: the shift moves the picture, page 7 stays dark
   CHECK(riding.core_ticks_periodic_per_min == doctest::Approx(60.0));
   CHECK(riding.core_ticks_deadline_per_min == doctest::Approx(1.0));
   CHECK(riding.wake_reed_irq == doctest::Approx(160.0));
@@ -269,11 +271,11 @@ TEST_CASE("perf R4: actual display traffic of the product logic, within the 12 s
   CHECK(ride.engine.failed == 0);
   CHECK(ride.engine.mismatches == 0);
   CHECK(ride.engine.max_full_gap_s <= 60.0);
-  CHECK(r.engine_bytes_per_frame.median == 67);
-  CHECK(r.engine_bytes_per_frame.p95 == 162);
+  CHECK(r.engine_bytes_per_frame.median == 62);  // R5; before 67 / 162
+  CHECK(r.engine_bytes_per_frame.p95 == 122);
   CHECK(r.engine_writes_per_frame.max == 4);  // the whole panel in bands of 2 pages
-  CHECK(r.engine.seconds_per_hour(r.minutes, 0) == doctest::Approx(6.69).epsilon(0.002));
-  CHECK(r.engine.seconds_per_hour(r.minutes, 300) == doctest::Approx(8.67).epsilon(0.002));
+  CHECK(r.engine.seconds_per_hour(r.minutes, 0) == doctest::Approx(6.38).epsilon(0.002));
+  CHECK(r.engine.seconds_per_hour(r.minutes, 300) == doctest::Approx(8.36).epsilon(0.002));
   CHECK(r.engine.seconds_per_hour(r.minutes, 300) <= 12.0);
   const SessionResult held = run_session(state_button_held());
   CHECK(held.engine.skipped == 31);
