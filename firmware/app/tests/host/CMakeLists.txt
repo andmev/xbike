@@ -41,9 +41,10 @@ target_compile_options(xbike_app_host_tests PRIVATE -Wall -Wextra -Werror -Wconv
 target_link_options(xbike_app_host_tests PRIVATE ${HOST_FLAGS})
 add_test(NAME app_host COMMAND xbike_app_host_tests)
 
-# The files under test must stay Zephyr-free.
+# The files under test must stay Zephyr-free. grep exits 1 only when every file was read and none
+# matched: a missing file (exit 2) fails the test as well.
 add_test(NAME no_zephyr_includes COMMAND sh -c
-  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/pulse_probe_replay.h${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h ${APP_SRC}/adapters/reed/pullup_policy.h ${APP_SRC}/adapters/reed/pullup_policy.cpp")
+  "grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/pulse_probe_replay.h ${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h ${APP_SRC}/adapters/reed/pullup_policy.h ${APP_SRC}/adapters/reed/pullup_policy.cpp; test $? -eq 1")
 # The display adapter's pure parts (FW3.6) likewise.
 add_test(NAME display_no_zephyr_includes COMMAND sh -c
-  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/display/frame_convert.h ${APP_SRC}/adapters/display/display_device.h ${APP_SRC}/adapters/display/display_stats.h")
+  "grep -nE '<zephyr/' ${APP_SRC}/adapters/display/frame_convert.h ${APP_SRC}/adapters/display/display_device.h ${APP_SRC}/adapters/display/display_stats.h; test $? -eq 1")
