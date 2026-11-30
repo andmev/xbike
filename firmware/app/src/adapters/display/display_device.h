@@ -39,7 +39,8 @@ inline constexpr Region kWholePanel{0, static_cast<std::uint8_t>(kPages), 0,
 class DisplayDevice {
  public:
 	// Brings the controller up (on the board: the deferred SSD1306 driver init). A failure means
-	// "no display" (D1): the adapter disables itself and never calls the device again.
+	// "no display" (D1): the adapter disables itself and calls start() again every back-off time
+	// (and idle() in between) until it succeeds; no other call is made before that.
 	virtual int start() = 0;
 	// Writes `r` (r.valid()) from `data`: r.pages rows of r.cols bytes, one after the other, in
 	// page layout (frame_convert.h). On the SSD1306 one call is two I2C transactions (the

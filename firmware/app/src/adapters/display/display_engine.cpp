@@ -34,30 +34,34 @@ int DisplayEngine::init()
 
 void DisplayEngine::write_frame(const Framebuffer &frame)
 {
-	if (atomic_get(&disabled_) != 0) {
-		return;
-	}
 	k_mutex_lock(&lock_, K_FOREVER);  // held by the display thread only for a pointer swap
-	if (frame_pending_) {
+	const bool no_panel = atomic_get(&disabled_) != 0;
+	if (frame_pending_ && !no_panel) {
 		atomic_inc(&dropped_);  // newest wins (D8)
 	}
-	*pending_ = frame;
+	*pending_ = frame;  // without a panel: kept for the moment one comes up (D1)
 	frame_pending_ = true;
-	idle_ = false;
+	if (!no_panel) {
+		idle_ = false;
+	}
 	k_mutex_unlock(&lock_);
-	k_sem_give(&wake_);
+	if (!no_panel) {
+		k_sem_give(&wake_);
+	}
 }
 
 void DisplayEngine::set_power(UiBrightness level)
 {
-	if (atomic_get(&disabled_) != 0) {
-		return;
-	}
 	k_mutex_lock(&lock_, K_FOREVER);
+	const bool no_panel = atomic_get(&disabled_) != 0;
 	want_ = level;
-	idle_ = false;
+	if (!no_panel) {
+		idle_ = false;
+	}
 	k_mutex_unlock(&lock_);
-	k_sem_give(&wake_);
+	if (!no_panel) {
+		k_sem_give(&wake_);
+	}
 }
 
 DisplayStats DisplayEngine::stats() const
@@ -69,7 +73,9 @@ DisplayStats DisplayEngine::stats() const
 	s.frames_dropped = static_cast<std::uint32_t>(atomic_get(&dropped_));
 	s.errors = static_cast<std::uint32_t>(atomic_get(&errors_));
 	s.backoffs = static_cast<std::uint32_t>(atomic_get(&backoffs_));
+	s.start_retries = static_cast<std::uint32_t>(atomic_get(&start_retries_));
 	s.disabled = atomic_get(&disabled_) != 0;
+	s.searching = s.disabled;  // this adapter never stops looking for its panel (D1)
 	return s;
 }
 
@@ -77,12 +83,14 @@ bool DisplayEngine::wait_idle(std::int32_t timeout_ms)
 {
 	const k_timepoint_t end = sys_timepoint_calc(K_MSEC(timeout_ms));
 	k_mutex_lock(&lock_, K_FOREVER);
-	while (!idle_ && atomic_get(&disabled_) == 0) {
+	// Without a panel the thread reports idle between bring-up attempts and not during one: an
+	// attempt that finds the panel leaves it lit until bring_up() has blanked it (D14).
+	while (!idle_) {
 		if (k_condvar_wait(&idle_cv_, &lock_, sys_timepoint_timeout(end)) != 0) {
 			break;
 		}
 	}
-	const bool idle = idle_ || atomic_get(&disabled_) != 0;
+	const bool idle = idle_;
 	k_mutex_unlock(&lock_);
 	return idle;
 }
@@ -92,20 +100,47 @@ void DisplayEngine::run(void *self, void *, void *)
 	static_cast<DisplayEngine *>(self)->thread_main();
 }
 
+// D1: no panel at start-up. Retried every backoff_ms for ever: a loose wire, a slow power-up or a
+// panel connected later comes up without a reboot. Between attempts the bus sleeps and wait_idle()
+// does not wait; requests only replace each other in the mailbox. Cost with no panel fitted: one
+// wake-up per attempt and one NAKed address byte on the bus (docs/perf-ledger.md section 3).
+void DisplayEngine::search()
+{
+	k_mutex_lock(&lock_, K_FOREVER);
+	atomic_set(&disabled_, 1);
+	k_mutex_unlock(&lock_);
+	int rc = 0;
+	do {
+		device_.idle();  // the bus sleeps between attempts
+		k_mutex_lock(&lock_, K_FOREVER);
+		idle_ = true;
+		k_condvar_broadcast(&idle_cv_);
+		k_mutex_unlock(&lock_);
+		k_sleep(K_MSEC(config_.backoff_ms));  // requests do not wake this sleep
+		k_mutex_lock(&lock_, K_FOREVER);
+		idle_ = false;  // an attempt that succeeds leaves the panel lit until bring_up()
+		k_mutex_unlock(&lock_);
+		atomic_inc(&start_retries_);
+		rc = device_.start();
+		if (rc != 0) {
+			atomic_inc(&errors_);
+		}
+	} while (rc != 0);
+	k_mutex_lock(&lock_, K_FOREVER);
+	atomic_set(&disabled_, 0);
+	k_mutex_unlock(&lock_);
+	LOG_INF("display: panel found after %u retries",
+		static_cast<unsigned>(atomic_get(&start_retries_)));
+}
+
 void DisplayEngine::thread_main()
 {
 	const int rc = device_.start();
 	if (rc != 0) {
-		// D1: no display. Every later call returns at once; the thread ends here.
 		atomic_inc(&errors_);
-		atomic_set(&disabled_, 1);
-		LOG_WRN("display: not found (%d), running without it", rc);
-		device_.idle();  // leave the bus asleep for good
-		k_mutex_lock(&lock_, K_FOREVER);
-		frame_pending_ = false;
-		k_condvar_broadcast(&idle_cv_);
-		k_mutex_unlock(&lock_);
-		return;
+		LOG_WRN("display: not found (%d), running without it, retrying every %u ms", rc,
+			config_.backoff_ms);
+		search();
 	}
 	// D22: asleep and cleared before the first request (panel_control.h).
 	const perf::Stamp clear_start = perf::begin();
@@ -123,31 +158,49 @@ void DisplayEngine::thread_main()
 	for (;;) {
 		const std::int64_t now = k_uptime_get();
 		k_timeout_t wait = next_wait(now);
-		if (K_TIMEOUT_EQ(wait, K_FOREVER)) {
+		k_mutex_lock(&lock_, K_FOREVER);
+		const bool quiet = nothing_to_do();
+		k_mutex_unlock(&lock_);
+		if (quiet) {
+			device_.idle();  // not under lock_: the app thread never waits for the bus
+			// idle_ (what wait_idle() reports) only once the bus is asleep, and only if no
+			// request came in meanwhile (that one also gave wake_: the take below returns at
+			// once). Also inside a pause: with nothing to do there is no need to wait for its
+			// end (and wait_idle() before System OFF must not wait it out).
 			k_mutex_lock(&lock_, K_FOREVER);
-			const bool quiet = nothing_to_do();
-			k_mutex_unlock(&lock_);
-			if (quiet) {
-				device_.idle();  // not under lock_: the app thread never waits for the bus
-				// idle_ (what wait_idle() reports) only once the bus is asleep, and only if
-				// no request came in meanwhile (that one also gave wake_: the take below
-				// returns at once).
-				k_mutex_lock(&lock_, K_FOREVER);
-				if (nothing_to_do()) {
-					idle_ = true;
-					k_condvar_broadcast(&idle_cv_);
-				}
-				k_mutex_unlock(&lock_);
-			} else {
-				wait = K_NO_WAIT;
+			if (nothing_to_do()) {
+				idle_ = true;
+				k_condvar_broadcast(&idle_cv_);
 			}
+			k_mutex_unlock(&lock_);
+			wait = K_FOREVER;
+		} else if (K_TIMEOUT_EQ(wait, K_FOREVER)) {
+			wait = K_NO_WAIT;
 		}
 		(void)k_sem_take(&wake_, wait);
 		if (k_uptime_get() < backoff_until_) {
-			continue;  // requests stay in the mailbox, newest wins
+			// Requests stay in the mailbox, newest wins. Exception (D14): a wanted Off gets
+			// one attempt per pause, so System OFF does not wait out the pause with the
+			// panel lit (and gives up after its 300 ms if that attempt fails too).
+			if (off_wanted_in_pause()) {
+				off_tried_for_ = backoff_until_;
+				pass();
+				off_tried_for_ = backoff_until_;  // a failure started a new pause: tried there too
+			}
+			continue;
 		}
 		pass();
 	}
+}
+
+// Inside a pause: Off is wanted and not yet tried in this pause. A panel already off costs no bus
+// call (the pass only drops the frame), so it needs no limit.
+bool DisplayEngine::off_wanted_in_pause() const
+{
+	k_mutex_lock(&lock_, K_FOREVER);
+	const bool off = want_ == UiBrightness::Off;
+	k_mutex_unlock(&lock_);
+	return off && (panel_.power() == PanelControl::Power::Off || off_tried_for_ != backoff_until_);
 }
 
 bool DisplayEngine::nothing_to_do() const

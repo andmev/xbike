@@ -49,7 +49,15 @@ constexpr int kKeptFrames = 4;
 // Called on the display thread only. The test reads the log after wait_idle() or a sleep.
 class FakeDevice final : public DisplayDevice {
  public:
-	int start() override { return record(Op::Start, 0, start_rc); }
+	int start() override
+	{
+		int rc = start_rc;
+		if (start_fail_next > 0) {  // a panel that NAKs (or is absent) for n attempts
+			--start_fail_next;
+			rc = -EIO;
+		}
+		return record(Op::Start, 0, rc);
+	}
 	// The panel RAM is modelled: a successful write lands in ram; any failed call (power ones
 	// too) scribbles over the WHOLE RAM (a glitch may land anywhere, a command byte taken as
 	// data may move the address window): nothing the panel showed may be trusted afterwards.
@@ -89,6 +97,7 @@ class FakeDevice final : public DisplayDevice {
 	const PageFrame &last_frame() const { return frames[(written - 1) % kKeptFrames]; }
 
 	int start_rc = 0;
+	int start_fail_next = 0;    // the next n start() calls fail with -EIO
 	int fail_rc = 0;            // every call but start() fails with this
 	int fail_next = 0;          // the next n calls fail with -EIO
 	int fail_at = 0;            // the n-th call from now (1 = the next) fails with -EIO
@@ -937,7 +946,170 @@ ZTEST(display, test_an_absent_display_disables_the_adapter)
 	k_sleep(K_SECONDS(1));
 	zassert_equal(dev.count(), 1, "the device was called again");
 	zassert_equal(e.stats().frames_dropped, 0u);
-	zassert_true(e.wait_idle(0));
+	zassert_true(e.wait_idle(0));	zassert_true(e.stats().searching, "the adapter stopped looking for the panel");
+	zassert_equal(e.stats().start_retries, 0u);
+	zassert_true(dev.suspended, "the bus was left awake");
+}
+
+int count_ops(const FakeDevice &dev, int from, Op op)
+{
+	int n = 0;
+	for (int i = from; i < dev.count() && i < kMaxCalls; ++i) {
+		n += dev.calls[i].op == op ? 1 : 0;
+	}
+	return n;
+}
+
+// D1, review A: absent at boot, connected later. The adapter keeps trying (one start() per
+// back-off time); once the panel answers it is brought up asleep and cleared as at boot, then
+// shows the newest request with a whole-panel write.
+ZTEST(display, test_a_panel_connected_later_comes_up_with_a_full_frame)
+{
+	static FakeDevice dev;
+	dev.start_rc = -EIO;
+	DisplayEngine &e = make_engine(dev);
+	zassert_ok(e.init());
+	zassert_true(e.wait_idle(1000));
+	zassert_true(e.stats().disabled);
+	e.set_power(UiBrightness::Full);
+	e.write_frame(pattern(7));
+	e.write_frame(pattern(8));  // the newest wins
+	k_sleep(K_MSEC(2 * kBackoffMs + kBackoffMs / 2));
+	zassert_equal(count_ops(dev, 0, Op::Start), 3, "start attempts: %d", count_ops(dev, 0, Op::Start));
+	zassert_equal(e.stats().start_retries, 2u);
+	zassert_equal(e.stats().errors, 3u);
+	zassert_true(dev.calls[1].ms - dev.calls[0].ms >= kBackoffMs, "retried too soon");
+
+	dev.start_rc = 0;  // plugged in
+	k_sleep(K_MSEC(kBackoffMs));
+	zassert_true(e.wait_idle(1000));
+	const DisplayStats s = e.stats();
+	zassert_false(s.disabled);
+	zassert_false(s.searching);
+	zassert_equal(s.start_retries, 3u);
+	expect_ops(dev, 3, {Op::Start, Op::BlankOn, Op::Write, Op::Contrast, Op::BlankOff, Op::Write});
+	zassert_equal(dev.calls[8].region, kWholePanel, "the first frame is not a whole-panel write");
+	zassert_equal(dev.calls[6].arg, kFull);
+	zassert_true(same(dev.last_frame(), pages_of(pattern(8))), "not the newest frame");
+	zassert_equal(s.frames_written, 1u);
+	zassert_equal(s.frames_dropped, 0u);
+
+	// From now on it is an ordinary panel.
+	e.write_frame(pattern(9));
+	zassert_true(e.wait_idle(1000));
+	zassert_true(same(dev.last_frame(), pages_of(pattern(9))));
+}
+
+// D1, review A: a panel that NAKs its first bring-up attempts (slow power-up, a loose wire) comes
+// up without a reboot and without a request to trigger it.
+ZTEST(display, test_a_panel_that_fails_its_first_bring_ups_comes_up)
+{
+	static FakeDevice dev;
+	dev.start_fail_next = 2;
+	DisplayEngine &e = make_engine(dev);
+	zassert_ok(e.init());
+	zassert_true(e.wait_idle(1000));
+	k_sleep(K_MSEC(2 * kBackoffMs + 100));
+	zassert_true(e.wait_idle(1000));
+	expect_ops(dev, 0, {Op::Start, Op::Start, Op::Start, Op::BlankOn, Op::Write});
+	zassert_equal(dev.calls[2].rc, 0);
+	zassert_false(e.stats().disabled);
+	zassert_equal(e.stats().start_retries, 2u);
+	e.set_power(UiBrightness::Dim);
+	e.write_frame(pattern(3));
+	zassert_true(e.wait_idle(1000));
+	zassert_true(same(dev.last_frame(), pages_of(pattern(3))));
+}
+
+// D1, review A: absent for ever. One start() per back-off time and nothing else: the bus sleeps
+// between attempts (idle() before each pause), the app thread's calls never wait and never wake
+// the display thread, and wait_idle() (System OFF) does not wait.
+ZTEST(display, test_an_absent_panel_costs_one_attempt_per_backoff)
+{
+	static FakeDevice dev;
+	dev.start_rc = -EIO;
+	DisplayEngine &e = make_engine(dev);
+	zassert_ok(e.init());
+	zassert_true(e.wait_idle(1000));
+	const std::int64_t t0 = k_uptime_get();
+	for (int i = 0; i < 60; ++i) {  // a minute of a ride's requests
+		const std::int64_t before = k_uptime_ticks();
+		e.set_power(i % 2 == 0 ? UiBrightness::Full : UiBrightness::Dim);
+		e.write_frame(pattern(static_cast<std::uint32_t>(i)));
+		zassert_true(e.wait_idle(300));
+		zassert_equal(k_uptime_ticks(), before, "a request or wait_idle() waited for the bus");
+		k_sleep(K_SECONDS(1));
+	}
+	const std::int64_t elapsed = k_uptime_get() - t0;
+	const int starts = count_ops(dev, 0, Op::Start);
+	zassert_equal(dev.count(), starts, "a call other than start() reached the device");
+	const std::int64_t expected = 1 + (elapsed + 1000) / kBackoffMs;
+	zassert_true(starts >= expected - 1 && starts <= expected, "%d attempts in %lld ms", starts,
+		     static_cast<long long>(elapsed));
+	for (int i = 1; i < starts; ++i) {
+		zassert_true(dev.calls[i].ms - dev.calls[i - 1].ms >= kBackoffMs, "attempt %d too soon", i);
+	}
+	zassert_true(atomic_get(&dev.idles) >= starts, "the bus was not let go after each attempt");
+	zassert_true(dev.suspended);
+	zassert_equal(e.stats().frames_dropped, 0u);
+	zassert_equal(e.stats().backoffs, 0u);
+}
+
+// D14, review C: the panel is lit and the thread is in its back-off pause when Off is wanted (the
+// dispatcher's wait_idle(300) before System OFF). The Off gets one attempt inside the pause; it
+// does not wait for the pause to end.
+ZTEST(display, test_off_is_attempted_during_a_pause)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	e.write_frame(pattern(1));
+	zassert_true(e.wait_idle(1000));
+
+	dev.fail_next = 3;  // three writes fail: a pause, the panel lit
+	for (std::uint32_t i = 2; i <= 4; ++i) {
+		e.write_frame(pattern(i));
+		k_sleep(K_MSEC(10));
+	}
+	zassert_equal(e.stats().backoffs, 1u);
+	e.write_frame(pattern(5));  // waits in the mailbox for the end of the pause
+	const int n = dev.count();
+	e.set_power(UiBrightness::Off);
+	const std::int64_t t0 = k_uptime_get();
+	zassert_true(e.wait_idle(300), "Off waited for the end of the pause");
+	zassert_true(k_uptime_get() - t0 < 50);
+	expect_ops(dev, n, {Op::BlankOn});
+	zassert_equal(dev.calls[n].rc, 0);
+	zassert_true(dev.suspended, "bus awake at the end");
+	zassert_equal(e.stats().backoffs, 1u);
+}
+
+// D14, review C, bounded: in a pause, an Off that fails gets no second attempt in that pause, how
+// many times it is asked for; the dispatcher gives up after its 300 ms.
+ZTEST(display, test_a_failing_off_in_a_pause_is_tried_once)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	zassert_true(e.wait_idle(1000));
+
+	dev.fail_rc = -EIO;
+	for (std::uint32_t i = 1; i <= 2; ++i) {  // contrast is applied: writes fail
+		e.write_frame(pattern(i));
+		k_sleep(K_MSEC(10));
+	}
+	e.write_frame(pattern(3));
+	k_sleep(K_MSEC(10));
+	zassert_equal(e.stats().backoffs, 1u);
+	const int n = dev.count();
+	for (int i = 0; i < 5; ++i) {
+		e.set_power(UiBrightness::Off);
+		zassert_false(e.wait_idle(300));
+	}
+	expect_ops(dev, n, {Op::BlankOn});
+	zassert_true(k_uptime_get() < dev.calls[n].ms + kBackoffMs, "the test outlived the pause");
 }
 
 // Low power: asleep with nothing pending, the display thread does not wake up at all.
@@ -984,6 +1156,48 @@ ZTEST(display, test_zephyr_panel_on_the_dummy_display)
 	zassert_equal(s.errors, 0u);
 	zassert_equal(s.frames_written, 1u);
 	zassert_equal(s.frames_dropped, 1u);
+}
+
+extern "C" {
+extern int xbike_flaky_fail_inits;
+extern int xbike_flaky_init_calls;
+extern int xbike_flaky_writes;
+}
+
+// Review A on the real ZephyrPanel and the real Zephyr device model: a deferred driver init that
+// fails twice is run again (device_init() alone would return -EALREADY for ever after the first
+// failure) and the device ends ready, with the pixel format set and frames reaching the driver.
+ZTEST(display, test_zephyr_panel_retries_a_failed_driver_init)
+{
+	const device *flaky = DEVICE_DT_GET(DT_NODELABEL(xbike_display_flaky));
+	zassert_false(device_is_ready(flaky), "deferred init ran at boot");
+	xbike_flaky_fail_inits = 2;
+	static ZephyrPanel panel(flaky, nullptr);
+	zassert_equal(panel.start(), -EIO);
+	zassert_equal(device_init(flaky), -EALREADY, "the kernel no longer refuses a second init");
+	zassert_equal(xbike_flaky_init_calls, 1);
+	DisplayEngine &e = make_engine(panel);
+	zassert_ok(e.init());
+	zassert_true(e.wait_idle(1000));
+	zassert_true(e.stats().disabled);
+	zassert_equal(xbike_flaky_init_calls, 2);
+	k_sleep(K_MSEC(kBackoffMs + 100));
+	zassert_true(e.wait_idle(1000));
+	zassert_equal(xbike_flaky_init_calls, 3);
+	zassert_true(device_is_ready(flaky));
+	zassert_false(e.stats().disabled);
+	display_capabilities caps{};
+	display_get_capabilities(flaky, &caps);
+	zassert_equal(caps.current_pixel_format, PIXEL_FORMAT_MONO01);
+	const int writes = xbike_flaky_writes;  // the clear
+	zassert_true(writes >= 1);
+	e.set_power(UiBrightness::Dim);
+	e.write_frame(pattern(4));
+	zassert_true(e.wait_idle(1000));
+	zassert_true(xbike_flaky_writes > writes);
+	// A working device is never initialised twice.
+	zassert_ok(panel.start());
+	zassert_equal(xbike_flaky_init_calls, 3);
 }
 
 // ---- a ride with a broken display (D3, D4, D6, D7, D17) ----------------------------------------

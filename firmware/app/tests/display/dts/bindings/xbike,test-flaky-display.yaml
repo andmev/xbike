@@ -1,0 +1,7 @@
+# Test only (firmware/app/tests/display): a display controller whose driver init fails a set
+# number of times, to prove that ZephyrPanel can retry a failed deferred driver init.
+description: Display controller whose init fails on demand (simulator test only)
+
+compatible: "xbike,test-flaky-display"
+
+include: display-controller.yaml

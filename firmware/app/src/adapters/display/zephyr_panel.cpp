@@ -11,9 +11,29 @@ namespace xbike::app::display {
 // The panel node carries `zephyr,deferred-init`: its driver init (the SSD1306 init sequence over
 // I2C) runs here, on the display thread, not during boot, so an absent display or a stuck bus
 // cannot delay main() (D1, D4). -EALREADY: the device was initialised at boot (no deferred init).
+//
+// Called again (every back-off time) while it fails (display_engine.cpp search()).
+// DECISION: a failed driver init is retried by clearing the kernel's record of it and calling
+// device_init() again. Evidence (Zephyr of NCS v3.4.2): kernel/device.c z_impl_device_init()
+// returns -EALREADY whenever dev->state->initialized is set, and do_device_init() sets it even when
+// the init function failed (storing the error in dev->state->init_res); device_is_ready() is
+// `initialized && init_res == 0`. The documented way back, device_deinit(), needs
+// CONFIG_DEVICE_DEINIT_SUPPORT and a driver deinit function, which drivers/display/
+// display_ssd1306.c does not have (DEVICE_DT_DEFINE(node_id, ssd1306_init, NULL, ...)). Running
+// ssd1306_init() again is safe: it only waits for ready-time-ms (an absolute uptime, long past),
+// checks the bus, and sends the whole init sequence (ssd1306_init_device: display off, timing,
+// hardware config, orientation, charge pump, inversion, contrast, display on); its only state is
+// data->pf and data->orientation, which it sets again. struct device_state is public (device.h)
+// and reached through the non-const dev->state pointer. Only a device whose init FAILED is reset:
+// a working one is never initialised twice. Proven on native_sim with a deferred device whose init
+// fails twice (firmware/app/tests/display, test_zephyr_panel_retries_a_failed_driver_init).
 int ZephyrPanel::start()
 {
 	wake_bus();
+	if (panel_->state->initialized && panel_->state->init_res != 0U) {
+		panel_->state->init_res = 0U;
+		panel_->state->initialized = false;
+	}
 	int rc = device_init(panel_);
 	if (rc != 0 && rc != -EALREADY) {
 		return rc;

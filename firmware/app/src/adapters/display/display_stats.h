@@ -12,7 +12,11 @@ struct DisplayStats {
 	std::uint32_t frames_dropped = 0;  // replaced in the mailbox, discarded by Off, or failed
 	std::uint32_t errors = 0;          // failed device calls (start, write, blank, contrast)
 	std::uint32_t backoffs = 0;        // times the adapter paused after repeated errors
-	bool disabled = false;             // no display at boot (D1): every call is a no-op
+	std::uint32_t start_retries = 0;   // bring-up attempts after the first one failed (D1)
+	// No panel up: requests never reach the bus. With `searching` the adapter keeps trying to bring
+	// a panel up (one attempt per back-off time, D1); without it there is no panel in this build.
+	bool disabled = false;
+	bool searching = false;
 };
 
 // The adapter linked into this build (display_ssd1306.cpp; display_null.cpp: disabled, all 0).

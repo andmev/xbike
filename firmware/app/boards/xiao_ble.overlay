@@ -190,8 +190,9 @@
 /* --- display adapter begin --- (FW3.6, docs/firmware-architecture.md 5.4)
  *
  * 0.96" SSD1306 OLED module, 128 x 64, I2C address 0x3C, on i2c1: SDA = D4 = P0.04, SCL = D5 = P0.05
- * (the board's own i2c1_default / i2c1_sleep pinctrl; no internal pull-ups). The module brings its
- * own 3.3 V regulator and 4.7 kOhm pull-ups; nothing else is on this bus. No reset pin.
+ * (the board's own i2c1_default / i2c1_sleep pinctrl, with the internal pull-ups added to the default
+ * state below). The module brings its own 3.3 V regulator and 4.7 kOhm pull-ups; nothing else is on
+ * this bus. No reset pin.
  *
  * i2c1: the board selects the legacy TWI driver ("nordic,nrf-twi": one interrupt per byte, about
  * 1025 per frame). TWIM moves a frame by EasyDMA with one interrupt at the end and does not lock
@@ -218,6 +219,20 @@
  */
 #include <zephyr/dt-bindings/i2c/i2c.h>
 
+/* Internal pull-ups (about 13 kOhm) on SDA and SCL while the bus is active (review B): a module
+ * WITHOUT its own pull-ups then still answers at the slow edges these allow (the 4.7 kOhm module
+ * pull-ups remain what 400 kHz needs: 0.8473 x 13 kOhm || 4.7 kOhm x 50 pF = 0.15 us with both, but
+ * 0.55 us with the internal ones alone, above the 0.30 us fast-mode limit), and with no module at
+ * all the lines idle high, so a bring-up attempt ends with a quick address NAK instead of a bus
+ * timeout. Same pins as the board's i2c1_default (only the bias is added); pinctrl_nrf.c applies it
+ * with nrf_gpio_cfg(..., NRF_GET_PULL(pin), ...). The sleep state (i2c1_sleep: low-power-enable,
+ * input disconnected, no pull) is unchanged: no pull-up current while the bus sleeps. */
+&i2c1_default {
+	group1 {
+		bias-pull-up;
+	};
+};
+
 &i2c1 {
 	compatible = "nordic,nrf-twim";
 	clock-frequency = <I2C_BITRATE_FAST>;
@@ -238,8 +253,15 @@
 		 * libraries use with the internal charge pump; 0x22 (the reset value) suits an external
 		 * VCC. Checked at first light (FW3.8, X8). */
 		prechargep = <0xF1>;
-		/* The display thread runs the driver init (display/zephyr_panel.cpp), not the boot. */
+		/* The display thread runs the driver init (display/zephyr_panel.cpp), not the boot;
+		 * a failed init is retried every 5 s (display_engine.cpp search()). */
 		zephyr,deferred-init;
+		/* The driver's init first sleeps until this uptime (display_ssd1306.c ssd1306_init:
+		 * k_sleep(K_TIMEOUT_ABS_MS(ready_time_ms))). The binding default of 10 ms is "found by
+		 * trial and error"; the module's own regulator and the panel's VDD/VCC ramp get 100 ms.
+		 * Costs nothing in practice: the display thread starts after the battery measurement and
+		 * the settings load. */
+		ready-time-ms = <100>;
 	};
 };
 /* --- display adapter end --- */

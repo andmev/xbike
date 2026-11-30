@@ -29,7 +29,14 @@
 // bus alone for `backoff_ms`; requests keep replacing each other in the mailbox meanwhile. Until a
 // call succeeds again, each later failure starts another pause: a dead display costs one attempt
 // per pause. A power state that failed to apply is retried with the next request, or after
-// `backoff_ms` without one (D12, D13). If start() fails the adapter disables itself (D1).
+// `backoff_ms` without one (D12, D13). A pending Off is still attempted once per pause, so System OFF
+// never waits out a pause with the panel lit (D14).
+//
+// No panel at start-up (D1): if start() fails, the adapter reports disabled + searching, lets the
+// bus sleep, reports idle, and tries start() again every `backoff_ms` for as long as it fails (a
+// panel connected later comes up). Requests meanwhile only replace each other in the mailbox
+// (nothing is counted as dropped, the thread is not woken, wait_idle() does not wait); once a
+// panel comes up it is brought up as at boot and shows the newest request.
 //
 // Idle: with nothing pending and nothing to retry the thread calls device.idle() (outside the
 // mutex), then reports idle to wait_idle() and blocks on a semaphore with no timeout: no periodic
@@ -64,7 +71,8 @@ class DisplayEngine final : public Display {
 		      const EngineConfig &config);
 
 	// Starts the display thread, which brings the panel up asleep (blanked, RAM cleared) before it
-	// takes the first request (D22). Returns at once; a missing panel shows up as stats().disabled.
+	// takes the first request (D22). Returns at once; a missing panel shows up as stats().disabled
+	// and stats().searching while the thread keeps looking for it.
 	int init() override;
 	void write_frame(const Framebuffer &frame) override;
 	void set_power(UiBrightness level) override;
@@ -76,7 +84,9 @@ class DisplayEngine final : public Display {
  private:
 	static void run(void *self, void *, void *);
 	void thread_main();
+	void search();
 	void pass();
+	bool off_wanted_in_pause() const;
 	bool apply_power(UiBrightness target);
 	void account_errors();
 	k_timeout_t next_wait(std::int64_t now) const;
@@ -110,6 +120,7 @@ class DisplayEngine final : public Display {
 	bool backing_off_ = false;  // since the last success (logs once per run of errors)
 	std::int64_t backoff_until_ = 0;  // k_uptime_get() ms
 	std::int64_t retry_at_ = 0;       // a failed power state or a repair is retried from then on
+	std::int64_t off_tried_for_ = 0;  // the pause (its backoff_until_) a pending Off was tried in
 
 	// Any thread.
 	atomic_t written_ = ATOMIC_INIT(0);
@@ -118,7 +129,8 @@ class DisplayEngine final : public Display {
 	atomic_t dropped_ = ATOMIC_INIT(0);
 	atomic_t errors_ = ATOMIC_INIT(0);
 	atomic_t backoffs_ = ATOMIC_INIT(0);
-	atomic_t disabled_ = ATOMIC_INIT(0);
+	atomic_t start_retries_ = ATOMIC_INIT(0);
+	atomic_t disabled_ = ATOMIC_INIT(0);  // set and cleared under lock_ (no panel up)
 };
 
 } // namespace xbike::app::display

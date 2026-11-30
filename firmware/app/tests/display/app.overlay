@@ -9,4 +9,13 @@
 		height = <64>;
 		zephyr,deferred-init;
 	};
+
+	/* A deferred display whose init fails on demand (src/flaky_display.c): the retry of a failed
+	 * driver init through ZephyrPanel. */
+	xbike_display_flaky: xbike-display-flaky {
+		compatible = "xbike,test-flaky-display";
+		width = <128>;
+		height = <64>;
+		zephyr,deferred-init;
+	};
 };

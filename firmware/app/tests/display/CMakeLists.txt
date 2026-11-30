@@ -9,6 +9,7 @@ project(xbike_app_display_test LANGUAGES C CXX)
 set(XBIKE_APP ${CMAKE_CURRENT_LIST_DIR}/../..)
 target_sources(app PRIVATE
   src/main.cpp
+  src/flaky_display.c
   ${XBIKE_APP}/src/event_queue.cpp
   ${XBIKE_APP}/src/app_thread.cpp
   ${XBIKE_APP}/src/adapters/display/display_engine.cpp

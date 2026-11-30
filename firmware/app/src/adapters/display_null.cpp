@@ -37,7 +37,7 @@ Display &display_adapter()
 DisplayStats display_stats()
 {
 	DisplayStats s;
-	s.disabled = true;  // no panel in this build
+	s.disabled = true;  // no panel in this build (and none searched for)
 	return s;
 }
 
