@@ -6,12 +6,15 @@
 
 namespace xbike {
 
+static_assert(CoastDetector::kLevelsFitted == kNumLevels, "one fit per level of the power table");
+
 namespace {
 constexpr float kTwoPi = 6.28318531F;
 constexpr float kSecondsPerTick = 1.0F / static_cast<float>(kTicksPerSecond);
 // Speed steps of the model integration from w0 down to 0 (midpoint rule in w).
-constexpr int kSpeedSteps = 256;
-constexpr int kGoldenIters = 24;
+constexpr int kSpeedSteps = CoastDetector::kSpeedSteps;
+// Golden-section search per level: 2 evaluations, then 24 iterations of one each.
+static_assert(CoastDetector::kEvalsPerLevel == 2 + 24, "24 golden-section iterations per level");
 constexpr float kGolden = 0.618034F;
 // w0 is searched within +-kSearchWidth * kPriorTol of the reference speed.
 constexpr float kSearchWidth = 3.0F;
@@ -88,37 +91,29 @@ float cost(const LevelParams& p, float w0, const Coast& c) {
   return sum + sq((w0 - c.w0_ref) / (CoastDetector::kPriorTol * c.w0_ref));
 }
 
-// Least cost over w0 for one level (golden-section search).
-float fit_level(const LevelParams& p, const Coast& c) {
-  float lo = c.w0_ref * (1.0F - kSearchWidth * CoastDetector::kPriorTol);
-  float hi = c.w0_ref * (1.0F + kSearchWidth * CoastDetector::kPriorTol);
-  float x1 = hi - kGolden * (hi - lo);
-  float x2 = lo + kGolden * (hi - lo);
-  float f1 = cost(p, x1, c);
-  float f2 = cost(p, x2, c);
-  for (int it = 0; it < kGoldenIters; ++it) {
-    if (f1 < f2) {
-      hi = x2;
-      x2 = x1;
-      f2 = f1;
-      x1 = hi - kGolden * (hi - lo);
-      f1 = cost(p, x1, c);
-    } else {
-      lo = x1;
-      x1 = x2;
-      f1 = f2;
-      x2 = lo + kGolden * (hi - lo);
-      f2 = cost(p, x2, c);
-    }
-  }
-  return std::min(f1, f2);
-}
 }  // namespace
 
 CoastDetector::CoastDetector(const CoastConfig& config)
     : config_(config),
       step_rad_(kTwoPi /
                 static_cast<float>(config.pulses_per_rev == 0 ? 1 : config.pulses_per_rev)) {}
+
+void CoastDetector::reset(const CoastConfig& config) {
+  config_ = config;
+  step_rad_ = kTwoPi / static_cast<float>(config.pulses_per_rev == 0 ? 1 : config.pulses_per_rev);
+  intervals_.fill(0);
+  clear();
+  last_ = 0;
+  has_last_ = false;
+  fitting_ = false;
+  cap_ = Captured{};
+  search_ = Search{};
+  costs_.fill(0.0F);
+  level_ = 0;
+  best_ = 0;
+  ops_ = 0;
+  evals_ = 0;
+}
 
 void CoastDetector::clear() {
   head_ = 0;
@@ -150,14 +145,21 @@ void CoastDetector::on_pulse(std::uint64_t ticks) {
   }
 }
 
-std::optional<CoastResult> CoastDetector::poll(std::uint64_t now_ticks) {
-  if (!has_last_ || elapsed_ticks(now_ticks, last_) < config_.stop_timeout_ticks) {
-    return std::nullopt;
+std::optional<CoastResult> CoastDetector::poll(std::uint64_t now_ticks, std::uint16_t max_evals) {
+  ops_ = 0;
+  evals_ = 0;
+  if (!fitting_) {
+    if (!has_last_ || elapsed_ticks(now_ticks, last_) < config_.stop_timeout_ticks) {
+      return std::nullopt;
+    }
+    const std::optional<CoastResult> early = capture();
+    clear();
+    has_last_ = false;
+    if (early) {
+      return early;  // nothing to fit
+    }
   }
-  const CoastResult r = analyse();
-  clear();
-  has_last_ = false;
-  return r;
+  return fit(max_evals);
 }
 
 bool CoastDetector::steady_reference(int m) const {
@@ -168,7 +170,9 @@ bool CoastDetector::steady_reference(int m) const {
   return prev * 10 <= ref * 11 && ref * 10 <= prev * 11;
 }
 
-CoastResult CoastDetector::analyse() const {
+// The stop is found: the coast is taken out of the history into cap_ (from here on immutable
+// until the result), or, when there is nothing to fit, the result is returned at once.
+std::optional<CoastResult> CoastDetector::capture() {
   CoastResult r;
   const int n = count_;
   if (n == 0) {
@@ -181,6 +185,7 @@ CoastResult CoastDetector::analyse() const {
   int m = n - 1;
   while (m > 0 && at(m - 1) < at(m)) {
     --m;
+    ++ops_;
   }
   if (m == 0) {
     r.reason = CoastReason::kNoReference;  // nothing shows the run started from pedalling
@@ -189,6 +194,7 @@ CoastResult CoastDetector::analyse() const {
   // Drop leading run intervals that grow too little to be coasting (pedalling jitter).
   const LevelParams& weakest = kLevels[0];
   while (m < n - 1) {
+    ++ops_;
     const float w = step_rad_ / (static_cast<float>(at(m)) * kSecondsPerTick);
     const float min_ratio = 1.0F + kTrimShare * decel(weakest, w) * step_rad_ / (w * w);
     if (static_cast<float>(at(m + 1)) >= static_cast<float>(at(m)) * min_ratio) {
@@ -196,33 +202,93 @@ CoastResult CoastDetector::analyse() const {
     }
     ++m;
   }
-  Coast c{intervals_.data(), static_cast<std::uint16_t>((head_ + m + 1) % kMaxIntervals),
-          n - 1 - m, step_rad_, step_rad_ / (static_cast<float>(at(m)) * kSecondsPerTick)};
+  cap_.k = n - 1 - m;
+  for (int i = 0; i < cap_.k; ++i) {
+    cap_.intervals[static_cast<std::size_t>(i)] = at(m + 1 + i);
+    ++ops_;
+  }
+  cap_.w0_ref = step_rad_ / (static_cast<float>(at(m)) * kSecondsPerTick);
+  cap_.steady = steady_reference(m);
+  fitting_ = true;
+  search_ = Search{};
+  costs_.fill(0.0F);
+  level_ = 0;
+  best_ = 0;
+  return std::nullopt;
+}
 
-  std::array<float, kNumLevels> costs{};
-  std::size_t best = 0;
-  for (std::size_t l = 0; l < kNumLevels; ++l) {
-    costs[l] = fit_level(kLevels[l], c);
-    if (costs[l] < costs[best]) {
-      best = l;
+std::optional<CoastResult> CoastDetector::fit(std::uint16_t max_evals) {
+  while (max_evals == 0 || evals_ < max_evals) {
+    eval_once();
+    if (level_ == kLevelsFitted) {
+      fitting_ = false;
+      return finish();
     }
   }
+  return std::nullopt;
+}
+
+// One cost evaluation of the golden-section search of level level_ (the least cost over w0);
+// the same operations in the same order as the search run in one go.
+void CoastDetector::eval_once() {
+  const LevelParams& p = kLevels[level_];
+  const Coast c{cap_.intervals.data(), 0, cap_.k, step_rad_, cap_.w0_ref};
+  Search& s = search_;
+  if (s.eval == 0) {
+    s.lo = c.w0_ref * (1.0F - kSearchWidth * kPriorTol);
+    s.hi = c.w0_ref * (1.0F + kSearchWidth * kPriorTol);
+    s.x1 = s.hi - kGolden * (s.hi - s.lo);
+    s.x2 = s.lo + kGolden * (s.hi - s.lo);
+    s.f1 = cost(p, s.x1, c);
+  } else if (s.eval == 1) {
+    s.f2 = cost(p, s.x2, c);
+  } else if (s.f1 < s.f2) {
+    s.hi = s.x2;
+    s.x2 = s.x1;
+    s.f2 = s.f1;
+    s.x1 = s.hi - kGolden * (s.hi - s.lo);
+    s.f1 = cost(p, s.x1, c);
+  } else {
+    s.lo = s.x1;
+    s.x1 = s.x2;
+    s.f1 = s.f2;
+    s.x2 = s.lo + kGolden * (s.hi - s.lo);
+    s.f2 = cost(p, s.x2, c);
+  }
+  ++s.eval;
+  ++evals_;
+  ops_ += static_cast<std::uint32_t>(kSpeedSteps + c.k + 1);
+  if (s.eval == kEvalsPerLevel) {
+    costs_[level_] = std::min(s.f1, s.f2);
+    if (costs_[level_] < costs_[best_]) {
+      best_ = level_;
+    }
+    ++level_;
+    s = Search{};
+  }
+}
+
+CoastResult CoastDetector::finish() {
+  CoastResult r;
+  const std::size_t best = best_;
   std::size_t lo = kNumLevels;
   std::size_t hi = 0;
   for (std::size_t l = 0; l < kNumLevels; ++l) {
-    if (costs[l] <= costs[best] + kBracketCost) {
+    if (costs_[l] <= costs_[best] + kBracketCost) {
       lo = std::min(lo, l);
       hi = l;
     }
   }
+  ops_ += kNumLevels;
+  const int k = cap_.k;
   r.level = static_cast<std::uint8_t>(best + 1);
   r.level_lo = static_cast<std::uint8_t>(lo + 1);
   r.level_hi = static_cast<std::uint8_t>(hi + 1);
-  r.intervals_used = static_cast<std::uint8_t>(c.k);
-  r.quality = costs[best] / static_cast<float>(c.k + 1);
-  r.start_rpm = c.w0_ref * 60.0F / kTwoPi;
+  r.intervals_used = static_cast<std::uint8_t>(k);
+  r.quality = costs_[best] / static_cast<float>(k + 1);
+  r.start_rpm = cap_.w0_ref * 60.0F / kTwoPi;
   const bool fits = r.quality <= kMaxQuality;
-  if (c.k >= config_.min_intervals) {
+  if (k >= config_.min_intervals) {
     if (fits) {
       r.kind = CoastKind::kEstimate;
       r.reason = CoastReason::kOk;
@@ -230,7 +296,7 @@ CoastResult CoastDetector::analyse() const {
       r.reason = (best == 0 || best == kNumLevels - 1) ? CoastReason::kNotPlausible
                                                        : CoastReason::kInconsistent;
     }
-  } else if (fits && r.level_lo >= config_.heavy_level && steady_reference(m)) {
+  } else if (fits && r.level_lo >= config_.heavy_level && cap_.steady) {
     r.kind = CoastKind::kHeavyOnly;
     r.reason = CoastReason::kOk;
   }
