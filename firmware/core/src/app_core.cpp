@@ -132,7 +132,12 @@ void AppCore::on_boot(const Boot& b, std::uint64_t now, CommandQueue& out) {
     return;
   }
   state_ = DeviceState::Idle;
-  out.push(Command::of(Led{LedPattern::BootFlash}));
+  // E10, 5.6: a device that starts already below 3.50 V signals WARNING like one that falls below it.
+  // DECISION: the boot counts as a transition from OK for the signal only: the red blinks replace the
+  // green boot flash (a later pattern would cut it short, and the blinks show the boot as well), and no
+  // BatteryState record is written, because the journal records changes and the Boot record already
+  // holds the voltage. The UI raises LOW BATTERY at the first wake from the status (ui_model).
+  out.push(Command::of(Led{battery_state_ == BatteryState::OK ? LedPattern::BootFlash : LedPattern::BatteryWarning}));
   ui_boot(b);
 
   // Crash loop (5.7, S2).

@@ -292,16 +292,30 @@ TEST_CASE("app_core edges: the battery level goes out once per change; the LED f
   CHECK(count_led(s, LedPattern::BatteryWarning, m2) == 0);
 }
 
-TEST_CASE("app_core edges: the battery state measured at boot is the baseline for later samples") {
-  // DECISION recorded by the campaign: booting straight into WARNING blinks no LED (no state edge).
+TEST_CASE("app_core edges: E10 booting straight into WARNING signals it once: red blinks, LOW BATTERY at the first wake") {
   Sim s;
   Boot b = product_boot(8);
-  b.battery_mv = 3450;
+  b.battery_mv = 3450;  // below 3.50 V: WARNING from the first measurement
   s.boot(b);
+  CHECK(count_led(s, LedPattern::BatteryWarning) == 1);
+  CHECK(count_led(s, LedPattern::BootFlash) == 0);  // the red blinks show the boot as well
+  // The Boot record holds the voltage; no BatteryState record for a state that did not change.
+  CHECK(s.journal_count(JournalType::BatteryState) == 0);
   const std::size_t m = s.mark();
   s.battery(3450);
+  s.battery(3450);
+  CHECK(count_led(s, LedPattern::BatteryWarning, m) == 0);  // once, not per sample
   CHECK(s.journal_count(JournalType::BatteryState) == 0);
-  CHECK(count_led(s, LedPattern::BatteryWarning, m) == 0);
+  s.press(ButtonId::Up);  // the first wake
+  CHECK(s.core.ui_view().screen == UiScreen::LowBattery);
+  CHECK(s.core.trust().level() == 8);  // the wake press does not step the level
+}
+
+TEST_CASE("app_core edges: a healthy boot flashes green and no warning") {
+  Sim s;
+  s.boot(product_boot(8));
+  CHECK(count_led(s, LedPattern::BootFlash) == 1);
+  CHECK(count_led(s, LedPattern::BatteryWarning) == 0);
 }
 
 TEST_CASE("app_core edges: E11 shutdown: the tick stops only if it ran; EnterLowBattery is the last command") {
