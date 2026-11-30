@@ -76,7 +76,8 @@ working sensor that the rider cannot see. Everything else degrades step by step:
 Rules:
 1. **The core knows nothing about the hardware.** No `#include <zephyr/...>` in `firmware/core`; CI checks this
    (`firmware/core/test/check_no_zephyr.sh`).
-2. **One thread owns the state.** `AppCore` handles events from a single queue (`k_msgq`, depth 32). The reed and
+2. **One thread owns the state.** `AppCore` handles events from a single queue (`k_msgq`, depth 32; 16-byte entries since R6,
+   `src/event_pack.h`: a Boot, which only tests queue, keeps its payload in a side slot). The reed and
    button interrupts, the Bluetooth callbacks, the battery work item and the timers **only put events into the
    queue**. The core has no mutexes and no races.
 3. **Time is a parameter.** Every event carries a 64-bit timestamp in ticks of 1/32768 s since boot
@@ -542,7 +543,9 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 - Battery sampling: every 5 min while ACTIVE, hourly while IDLE (so a month of idle drain still reaches the shutdown
   threshold). Implemented.
 - Known current traps closed: QSPI flash in deep power-down (otherwise 10–26 µA) [P]; release has no USB stack (USB CDC
-  ≈ 140 µA) [P]; LEDs off; no GPIOTE IN channels. Charge state read on P0.17 (`pwm0` disabled because it claims that
+  ≈ 140 µA) [P]; LEDs off; no GPIOTE IN channels. The unused RNG peripheral has no driver (R6; entropy is CryptoCell 310). Clocks and
+  regulators (R6 audit, `docs/perf-ledger.md` section 8): REG1 in DC/DC (board default), LFXO 32.768 kHz crystal at the
+  conservative 50 ppm setting, HFXO only on request of MPSL (radio; USB in debug images). Charge state read on P0.17 (`pwm0` disabled because it claims that
   pin). P0.13 is not driven: charge current about 50 mA; 100 mA is default, open question Q14 (decided in FW5; R6 added
   `CONFIG_XBIKE_CHARGE_CURRENT_100MA`, default n = today's 50 mA, y drives P0.13 LOW from the EARLY init), because
   the charger's safety timer ends before a 1500 mAh cell is full at either current (`docs/findings.md`, E8).
