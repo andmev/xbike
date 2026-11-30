@@ -331,8 +331,11 @@ DOWN between D2 and GND. USB unplugged while soldering. No battery yet.
 > once a power view is switched on in the Indoor Cycle workout views (Workout -> ... -> Workout Views); power follows
 > the level set with the buttons (owner: "power changes with the level"). A Mac listener on a second link at the
 > same time got CPS 32 W at level 1 and 0 W in the pauses. The Watch chose 600 ms intervals, latency 1, when idle.
-> Not yet recorded: what the Watch shows when power stops while cadence continues (needs a board with no level
-> stored), and whether it keeps the link outside a workout.
+> In a pause the bench build sends 0 W and the Watch shows 0. The Watch ended the link itself when the workout
+> ended (reason 0x13) and reconnected for the next one. Once the Watch link dropped with a supervision timeout
+> (0x08) 4 s after a second link (the Mac listener) closed; not seen with the Watch alone, watch for it on rides.
+> Not yet recorded: what the Watch shows when no CPS is sent while cadence continues (`Suppress`, the default for
+> "power unknown"); needs a board in NO_LEVEL or CONFLICT.
 **Acceptance:**
 - [ ] Recorded: the Watch shows power; it changes when the level is changed with the buttons; what it shows when
       power stops (no level) while cadence continues; whether it keeps the connection outside a workout.
