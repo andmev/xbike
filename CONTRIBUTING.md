@@ -36,6 +36,23 @@ Run only the tests for what you changed while working; CI runs everything on the
 4. Open the pull request against `develop` and fill in the template. CI must be green.
 5. By contributing you agree that your work is licensed under [Apache-2.0](LICENSE).
 
+## When a quality gate fails
+
+- **The fuzz job found an input.** Download the `fuzz-artifacts` artefact of the run, reproduce it locally
+  with `firmware/scripts/fuzz.sh` (or run `firmware/core/build/fuzz/fuzz/<target> <file>` inside
+  `firmware/scripts/dev.sh --no-ncs`), commit the input under `firmware/core/test/data/fuzz/<target>/` (it is
+  replayed by `test_fuzz_regressions.cpp`, so it fails first), then fix the code (or the harness, if the
+  invariant was wrong) and say which in the commit message.
+- **The mutation gate moved.** The `mutation` job runs a fixed sample (`--max-per-file 12 --seed 1`). A new
+  survivor after your change usually means a missing test: run
+  `firmware/scripts/dev.sh --no-ncs python3 tools/fw/mutate.py --files <your file>` and read
+  `firmware/core/build/mutation/report.md`. Write the test, or, if the mutant cannot change behaviour, add it
+  with its reason to `docs/mutation-report.md`. Changing the code changes the sample, so the score can move
+  either way; lower `--min-score` in `.github/workflows/firmware.yml` only with that note, and raise it when
+  the score rises.
+- **Lint.** Fix the finding, or suppress it at the line (`NOLINTNEXTLINE(check)`, `cppcheck-suppress`) with
+  the reason in a comment.
+
 ## Code style
 
 - C++17, no heap, no exceptions, no RTTI in firmware code. Time is passed in as 64-bit ticks; modules never

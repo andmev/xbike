@@ -1,6 +1,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 
 #include "third_party/doctest.h"
 #include "xbike/journal.h"
@@ -474,4 +475,88 @@ TEST_CASE("journal_budget: a new window reports whether it just started") {
   CHECK_FALSE(b.window_started());
   CHECK(b.allow(day));
   CHECK(b.window_started());
+}
+
+// ---- Mutation campaign (docs/mutation-report.md): exact boundaries of every clamp and field ---------
+
+TEST_CASE("journal: at() out of range is all zeros, also right after the newest record") {
+  Journal j;
+  fill(j, 3);
+  for (std::size_t i : {std::size_t{3}, std::size_t{4}, std::size_t{1000}}) {
+    const JournalRecord r = j.at(i);
+    CHECK(r.uptime_s == 0);
+    CHECK(r.type == 0);
+    CHECK(r.arg8 == 0);
+    CHECK(r.arg16 == 0);
+  }
+}
+
+TEST_CASE("journal: clamps at exactly 15 (coast kind, intervals), 255 (reason, dropped on the wire)") {
+  CHECK(pack_coast_estimate(1, 16, 0) == 0x0F01);
+  CHECK(pack_coast_estimate(1, 0, 16) == 0xF001);
+  CHECK(pack_coast_estimate(1, 15, 15) == 0xFF01);
+  JournalArgs a[3];
+  pack_crash_fingerprint(CrashFingerprint{1, 2, 256}, a);
+  CHECK(unpack_crash_fingerprint(a).reason == 255);
+  pack_crash_fingerprint(CrashFingerprint{1, 2, 255}, a);
+  CHECK(unpack_crash_fingerprint(a).reason == 255);
+  Journal j;
+  fill(j, kJournalCapacity + 256);
+  REQUIRE(j.dropped() == 256);
+  std::uint8_t b[kJournalHeaderSize + kJournalCapacity * kJournalRecordSize];
+  REQUIRE(j.serialize(b, sizeof b) == sizeof b);
+  CHECK(b[2] == 255);
+}
+
+TEST_CASE("journal: the reserved header byte is written as 0") {
+  Journal j;
+  fill(j, 2);
+  std::uint8_t b[kJournalHeaderSize + 2 * kJournalRecordSize];
+  std::memset(b, 0xAA, sizeof b);
+  REQUIRE(j.serialize(b, sizeof b) == sizeof b);
+  CHECK(b[3] == 0);
+}
+
+TEST_CASE("journal: a header with no records deserializes to an empty journal") {
+  const std::uint8_t b[kJournalHeaderSize] = {kJournalFormatVersion, 0, 7, 0};
+  Journal j;
+  fill(j, 3);
+  CHECK(j.deserialize(b, sizeof b));
+  CHECK(j.size() == 0);
+  CHECK(j.dropped() == 7);
+}
+
+TEST_CASE("journal: deserialize into a journal whose ring had wrapped keeps the stored order") {
+  Journal src;
+  fill(src, 5, 10);
+  std::uint8_t b[kJournalHeaderSize + 5 * kJournalRecordSize];
+  REQUIRE(src.serialize(b, sizeof b) == sizeof b);
+  Journal j;
+  fill(j, kJournalCapacity + 7);  // head is no longer slot 0
+  REQUIRE(j.deserialize(b, sizeof b));
+  REQUIRE(j.size() == 5);
+  for (std::size_t i = 0; i < 5; ++i) CHECK(j.at(i).arg8 == 10 + i);
+  j.append(JournalType::Boot, 99, 0, 0);
+  CHECK(j.at(5).arg8 == 99);
+}
+
+TEST_CASE("crash_loop: a sixth reset drops exactly the oldest, the others keep their order") {
+  CrashLoop c;
+  for (std::uint32_t u : {11u, 22u, 33u, 44u, 55u, 66u}) c.record_abnormal_reset(u);
+  REQUIRE(c.count() == 5);
+  CHECK(c.uptime_at(0) == 22);
+  CHECK(c.uptime_at(1) == 33);
+  CHECK(c.uptime_at(2) == 44);
+  CHECK(c.uptime_at(3) == 55);
+  CHECK(c.uptime_at(4) == 66);
+}
+
+TEST_CASE("journal: at(size()) of a full, wrapped ring is all zeros, not the oldest record") {
+  Journal j;
+  fill(j, kJournalCapacity + 6, 1);
+  const JournalRecord r = j.at(j.size());
+  CHECK(r.uptime_s == 0);
+  CHECK(r.type == 0);
+  CHECK(r.arg8 == 0);
+  CHECK(r.arg16 == 0);
 }

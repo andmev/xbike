@@ -555,3 +555,30 @@ TEST_CASE("button: a zero configuration cannot hang (periods are at least one ti
   CHECK(r.count(ButtonEventKind::BothHeld10s) == 1);
   CHECK(r.b.dropped_events() == 0);
 }
+
+// Mutation campaign (U5): a poll that is late by less than a period keeps the repeat phase; one that is
+// late by exactly a period gives one repeat, not two (no catch-up), and the next comes a period on.
+TEST_CASE("button: U5 repeat timing after a slightly late and an exactly-one-period-late poll") {
+  const std::uint64_t pressed = kBase + kDebounce;  // the debounced press time
+  {
+    Buttons b;
+    b.on_edge(kUp, true, kBase);
+    REQUIRE(b.poll(pressed + kWindow).count == 1);  // Press
+    const std::uint64_t first = pressed + kRepeatDelay;
+    ButtonEvents e = b.poll(first + ms(100));  // 100 ms late
+    REQUIRE(e.count == 1);
+    CHECK(e.items[0].kind == ButtonEventKind::Repeat);
+    CHECK(e.items[0].at == first);
+    CHECK(b.ticks_until_deadline(first + ms(100)) == kPeriod - ms(100));  // phase kept
+  }
+  {
+    Buttons b;
+    b.on_edge(kUp, true, kBase);
+    REQUIRE(b.poll(pressed + kWindow).count == 1);
+    const std::uint64_t first = pressed + kRepeatDelay;
+    ButtonEvents e = b.poll(first + kPeriod);  // exactly one period late
+    REQUIRE(e.count == 1);
+    CHECK(e.items[0].at == first);
+    CHECK(b.ticks_until_deadline(first + kPeriod) == kPeriod);
+  }
+}

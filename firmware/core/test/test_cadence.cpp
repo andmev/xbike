@@ -170,3 +170,13 @@ TEST_CASE("cadence: 64-bit times near 2^40 behave the same") {
   d.on_revolution(top + kS);
   CHECK(d.rpm(top + kS) == doctest::Approx(60.0F).epsilon(0.001));
 }
+
+// Mutation campaign (R4): the limit is exactly 60/250 s rounded down to 7864 ticks; one tick less is
+// faster than 250 rpm and is ignored (the old interval stays in use).
+TEST_CASE("cadence: an interval one tick shorter than 250 rpm is ignored") {
+  Cadence c;
+  c.on_revolution(kS);
+  c.on_revolution(2 * kS);  // 60 rpm
+  c.on_revolution(2 * kS + 7863);
+  CHECK(c.rpm(2 * kS + 7863) == doctest::Approx(60.0).epsilon(0.001));
+}

@@ -11,6 +11,10 @@ target_include_directories(xbike_core PUBLIC ${CMAKE_CURRENT_LIST_DIR}/include $
 target_compile_features(xbike_core PUBLIC cxx_std_17)
 target_compile_options(xbike_core PRIVATE -Wall -Wextra -Werror -Wconversion)
 
+# Stricter warnings (core/warnings.cmake): host builds and the firmware build alike.
+include(${CMAKE_CURRENT_LIST_DIR}/warnings.cmake)
+target_compile_options(xbike_core PRIVATE ${XBIKE_STRICT_WARNINGS})
+
 if(XBIKE_CORE_HOST_TESTS)
   enable_testing()
   # The profile path is built into the binary: running xbike_core_tests by hand (without ctest's
@@ -33,4 +37,14 @@ if(XBIKE_CORE_HOST_TESTS)
 
   add_test(NAME no_zephyr_includes
     COMMAND sh ${CMAKE_CURRENT_LIST_DIR}/test/check_no_zephyr.sh ${CMAKE_CURRENT_LIST_DIR})
+endif()
+
+# libFuzzer targets (firmware/core/fuzz, firmware/scripts/fuzz.sh): clang only. The library is built
+# with the same sanitizers so the fuzzers see inside it; _GLIBCXX_ASSERTIONS bounds-checks std::array.
+option(XBIKE_CORE_FUZZ "Build the libFuzzer targets (clang)" OFF)
+if(XBIKE_CORE_FUZZ)
+  set(XBIKE_FUZZ_FLAGS -fsanitize=fuzzer-no-link,address,undefined -fno-sanitize-recover=all
+      -fno-omit-frame-pointer -D_GLIBCXX_ASSERTIONS -O1 -g)
+  target_compile_options(xbike_core PRIVATE ${XBIKE_FUZZ_FLAGS})
+  add_subdirectory(fuzz)
 endif()

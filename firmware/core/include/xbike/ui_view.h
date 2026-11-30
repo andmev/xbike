@@ -12,7 +12,8 @@ inline constexpr int kDisplayWidth = 128;
 inline constexpr int kDisplayHeight = 64;
 // Framebuffer layout: row-major, 16 bytes per row, most significant bit = leftmost pixel, 1 = lit.
 // (The display adapter converts to the controller's own layout.)
-inline constexpr std::size_t kFramebufferBytes = (kDisplayWidth / 8) * kDisplayHeight;
+inline constexpr std::size_t kFramebufferBytes =
+    static_cast<std::size_t>(kDisplayWidth / 8) * static_cast<std::size_t>(kDisplayHeight);
 using Framebuffer = std::array<std::uint8_t, kFramebufferBytes>;
 
 enum class UiScreen : std::uint8_t {

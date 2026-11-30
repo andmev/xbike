@@ -19,7 +19,7 @@ namespace xbike::app::display {
 inline constexpr int kPages = kDisplayHeight / 8;
 inline constexpr std::size_t kRowBytes = static_cast<std::size_t>(kDisplayWidth / 8);
 static_assert(kDisplayHeight % 8 == 0, "SSD1306 pages are 8 rows high");
-static_assert(static_cast<std::size_t>(kPages * kDisplayWidth) == kFramebufferBytes);
+static_assert(static_cast<std::size_t>(kPages) * static_cast<std::size_t>(kDisplayWidth) == kFramebufferBytes);
 
 // Same size as the core frame; a distinct type so that the two layouts cannot be mixed up.
 struct PageFrame {
@@ -34,7 +34,7 @@ inline void to_page(const Framebuffer &in, int page, std::uint8_t (&out)[kDispla
 		const unsigned mask = 0x80u >> (x % 8);
 		unsigned v = 0;
 		for (int bit = 0; bit < 8; ++bit) {
-			const std::size_t row = static_cast<std::size_t>(page * 8 + bit);
+			const std::size_t row = static_cast<std::size_t>(page) * 8u + static_cast<std::size_t>(bit);
 			if ((in[row * kRowBytes + col_byte] & mask) != 0u) {
 				v |= 1u << bit;
 			}

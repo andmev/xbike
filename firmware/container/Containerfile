@@ -35,4 +35,11 @@ ENV ZEPHYR_SDK_INSTALL_DIR=/opt/zephyr-sdk-${ZSDK_VERSION} ZEPHYR_TOOLCHAIN_VARI
 # The west workspace lives in a named volume mounted at /ncs; the repo's firmware/ is bind-mounted at /ncs/xbike.
 ENV CCACHE_DIR=/ncs/.ccache
 RUN git config --system --add safe.directory '*'
+
+# Test-only static analysers (image tag xbike-fw:3): clang-tidy and cppcheck from Ubuntu 24.04.
+# libFuzzer already ships in libclang-rt-18-dev above. A separate layer keeps the cached SDK layers.
+# --build-arg ANALYSERS=0 leaves them out (the CI firmware build does not need them).
+ARG ANALYSERS=1
+RUN if [ "$ANALYSERS" = 1 ]; then apt-get update && apt-get install -y --no-install-recommends clang-tidy-18 cppcheck \
+    && rm -rf /var/lib/apt/lists/*; fi
 WORKDIR /ncs/xbike

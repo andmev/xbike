@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <set>
+#include <utility>
 #include <vector>
 
 #include "third_party/doctest.h"
@@ -1225,4 +1226,92 @@ TEST_CASE("ui: the boot mark's timing in absolute terms: steps 80 ms apart, dark
   CHECK(r.m.view().boot_step == kBootSteps - 1);
   r.run_until(kT0 + sec(1) + ms(500));
   CHECK(r.screen() == UiScreen::Off);
+}
+
+// ---- Mutation campaign (docs/mutation-report.md) ---------------------------------------------------
+
+// Architecture 3.4.1 "Pixel shift": one pixel once per minute while on, cycling through the 4 offsets
+// of a 2 x 2 square and wrapping. The order of the offsets is not specified, so it is not pinned.
+TEST_CASE("ui_model: D15 the pixel shift moves one pixel per minute, visits all four offsets and wraps") {
+  Rig r;
+  r.button(press(kUp, kT0 + 1));  // wake
+  const std::uint64_t t0 = kT0 + 1;
+  std::vector<std::pair<int, int>> seen;
+  for (int step = 0; step < 9; ++step) {
+    for (int p = 0; p < 6; ++p) {  // pulses keep the display on
+      r.pulse(t0 + sec(60) * static_cast<std::uint64_t>(step) + sec(10) * static_cast<std::uint64_t>(p));
+    }
+    seen.emplace_back(r.m.view().shift_x, r.m.view().shift_y);
+  }
+  CHECK(seen[0] == std::make_pair(0, 0));
+  std::set<std::pair<int, int>> first_cycle(seen.begin(), seen.begin() + 4);
+  CHECK(first_cycle.size() == 4);  // all four offsets of the square
+  for (std::size_t k = 1; k < seen.size(); ++k) {
+    CAPTURE(k);
+    const int dx = seen[k].first - seen[k - 1].first;
+    const int dy = seen[k].second - seen[k - 1].second;
+    CHECK(dx * dx + dy * dy == 1);  // one pixel per step
+    if (k >= 4) CHECK(seen[k] == seen[k - 4]);  // a cycle of four, wrapping
+  }
+}
+
+TEST_CASE("ui_model: D15 the shift does not step at the moment the display goes off") {
+  Rig r;
+  r.button(press(kUp, kT0));  // wake: off and the next shift both fall due 60 s later
+  r.run_until(kT0 + sec(61));
+  REQUIRE(r.m.view().screen == UiScreen::Off);
+  r.button(press(kUp, kT0 + sec(70)));
+  CHECK(r.m.view().shift_x == 0);
+  CHECK(r.m.view().shift_y == 0);
+}
+
+TEST_CASE("ui_model: a shift period of 0 is treated as one tick (no endless loop)") {
+  UiConfig cfg;
+  cfg.shift_ticks = 0;
+  UiModel m(cfg);
+  m.set_status(riding_status(), kT0);
+  m.on_button(press(kUp, kT0));
+  m.poll(kT0 + 100);
+  CHECK(m.view().screen != UiScreen::Off);
+  check_invariants(m.view());
+}
+
+TEST_CASE("ui_model: U32 an INFO timeout that spans a pixel shift in one poll still ends on time") {
+  UiModel m;
+  m.set_status(riding_status(), kT0);
+  m.on_button(press(kUp, kT0));                                 // wake; first shift at +60 s
+  m.on_button(both(ButtonEventKind::BothHeld2s, kT0 + sec(53)));   // INFO for 10 s
+  m.on_button(both(ButtonEventKind::BothReleased, kT0 + sec(55)));
+  m.poll(kT0 + sec(64));  // one poll across the shift (60 s) and the end of INFO (63 s)
+  CHECK(m.view().screen == UiScreen::Ride);
+}
+
+TEST_CASE("ui_model: U12 the countdown's deadlines: it starts 5 s before the restart, then every second") {
+  UiModel m;
+  m.set_status(riding_status(), kT0);
+  m.on_button(press(kUp, kT0));
+  const std::uint64_t t = kT0 + sec(1);
+  m.on_button(both(ButtonEventKind::BothHeld2s, t));  // the restart is due 8 s later
+  CHECK(m.ticks_until_deadline(t) == sec(3));
+  m.poll(t + sec(3));
+  CHECK(m.view().bootloader_countdown_s == 5);
+  CHECK(m.ticks_until_deadline(t + sec(3)) == sec(1));
+}
+
+TEST_CASE("ui_model: U36 a message that appears mid-hold consumes the rest of it; each repeat keeps it bright") {
+  Rig r;
+  r.button(press(kUp, kT0));  // wake
+  const std::uint64_t t1 = kT0 + sec(1);
+  REQUIRE(r.button(press(kDown, t1)).command == UiCommand::SetLevel);
+  REQUIRE(r.button(repeat(kDown, t1 + ms(600))).command == UiCommand::SetLevel);
+  UiStatus low = r.status;
+  low.battery = BatteryState::WARNING;  // LOW BATTERY appears in the middle of the hold
+  r.set(low, t1 + ms(700));
+  REQUIRE(r.m.view().screen == UiScreen::LowBattery);
+  int steps = 0;
+  for (std::uint64_t t = t1 + ms(850); t < t1 + sec(40); t += ms(250)) {
+    steps += r.button(repeat(kDown, t)).command == UiCommand::SetLevel ? 1 : 0;
+  }
+  CHECK(steps == 0);  // also after the message has gone (5 s)
+  CHECK(r.m.view().brightness == UiBrightness::Full);
 }

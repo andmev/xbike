@@ -20,7 +20,7 @@ inline constexpr Rect kDesignArea{0, 0, kDisplayWidth - kMaxShift, kDisplayHeigh
 
 // The parts of the ride screen. Each part's pixels stay inside its own rectangle, whatever its value; the
 // rectangles do not overlap.
-enum class Part { Caption, Status, Level, Cadence, CadenceUnit, Power, PowerUnit, kCount };
+enum class Part : std::uint8_t { Caption, Status, Level, Cadence, CadenceUnit, Power, PowerUnit, kCount };
 Rect part_rect(Part p);
 
 // A value drawn alone, as on the ride screen: Level 1..16, Cadence and Power 0..999; anything else as "--".

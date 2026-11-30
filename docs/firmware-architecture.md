@@ -569,8 +569,8 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 - SAADC: AIN7, internal 0.6 V reference, gain 1/6, 40 µs acquisition, 12 bit, 16× oversampling. At boot the median of
   7 conversions with the radio off; later bursts of 5 conversions 3 ms apart (the median drops samples spoiled by a
   radio event); the core takes the median of the last 5 bursts (implemented).
-- Thresholds with 50 mV hysteresis: < 3.50 V WARNING (Battery Service level, three red LED blinks today; planned: the
-  LOW BATTERY message); < 3.40 V **flash writes forbidden** (erratum 242: a write during a sag can hang the CPU) [P];
+- Thresholds with 50 mV hysteresis: < 3.50 V WARNING (Battery Service level, three red LED blinks once on entering it, also when the
+  device boots below 3.50 V, and the LOW BATTERY message); < 3.40 V **flash writes forbidden** (erratum 242: a write during a sag can hang the CPU) [P];
   < 3.30 V LOW_BATTERY → System OFF. While charging the thresholds do not apply.
 - **At start the battery is measured first, then the radio**: below 3.30 V the device goes to System OFF before
   Bluetooth starts (no "switch on → sag → reset" loop). Implemented in `main.cpp` and `app_core`.
@@ -712,7 +712,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | E7 | The cell's protection board cut it off | cold start after charging, the level from flash | HW |
 | E8 | The charger's safety timer ends before 1500 mAh is full | known from the datasheet [P]; 100 mA (default, open question Q14) and replugging USB | HW |
 | E9 | Sleep current after any firmware change | measured in the release checklist | HW |
-| E10 | Battery reaches WARNING while the display is on | LOW BATTERY message once per state change and at each wake; riding continues | U |
+| E10 | Battery reaches WARNING while the display is on, or the device boots already in WARNING | LOW BATTERY message once per state change and at each wake; the three red blinks once on entering WARNING, at boot too (in place of the green boot flash); riding continues | U |
 | E11 | LOW_BATTERY while the display is lit | `DisplayPower{off}` before `EnterLowBattery`; the panel does not stay lit from the 3V3 rail in System OFF | U, S, HW |
 
 ### 7.6 System

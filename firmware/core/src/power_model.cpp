@@ -26,6 +26,9 @@ float power_watts_f(std::uint8_t level, float cadence_rpm) {
 
 std::uint16_t power_watts(std::uint8_t level, float cadence_rpm) {
   // Bounded by the 130 rpm clamp (well under 1000 W), so the conversion cannot overflow.
+  // power_watts_f() is never negative, where +0.5 and a cast round like lround(); a libm call on the
+  // target would buy nothing.
+  // NOLINTNEXTLINE(bugprone-incorrect-roundings)
   return static_cast<std::uint16_t>(power_watts_f(level, cadence_rpm) + 0.5f);
 }
 

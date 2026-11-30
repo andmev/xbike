@@ -10,7 +10,7 @@ Every compiler and tool runs in a Linux container started with [Apple Container]
 
 | Thing | Where | Remove with |
 |---|---|---|
-| Image `xbike-fw:2` (Ubuntu 24.04, clang 18, cmake, west 1.4.0, Zephyr SDK 1.0.1 ARM toolchain) | Apple Container image store | `container image delete xbike-fw:2` |
+| Image `xbike-fw:3` (Ubuntu 24.04, clang 18, clang-tidy, cppcheck, cmake, west 1.4.0, Zephyr SDK 1.0.1 ARM toolchain) | Apple Container image store | `container image delete xbike-fw:3` |
 | Volume `xbike-ncs` (west workspace: nRF Connect SDK v3.4.2, ccache, build trees; about 3 GB) | Apple Container volume | `container volume delete xbike-ncs` |
 
 ## Commands (run from macOS)
@@ -18,6 +18,10 @@ Every compiler and tool runs in a Linux container started with [Apple Container]
 | Command | What it does |
 |---|---|
 | `firmware/scripts/test.sh` | core unit tests with ASan + UBSan and the coverage gate (95 % lines, 90 % branches) |
+| `firmware/scripts/test_app_host.sh` | host tests of the Zephyr-free adapter logic (`app/tests/host`) with ASan + UBSan and the same coverage gate |
+| `firmware/scripts/lint.sh` | static analysis of the core and the Zephyr-free app helpers: clang-tidy (`firmware/.clang-tidy`) and cppcheck; any finding fails |
+| `firmware/scripts/fuzz.sh [seconds] [target...]` | libFuzzer targets in `core/fuzz/` (default 60 s each, in parallel); crashes land in `core/build/fuzz/artifacts/`, reproduce with `core/build/fuzz/fuzz/<target> <file>` |
+| `firmware/scripts/dev.sh --no-ncs python3 tools/fw/mutate.py [--files X] [--max-per-file N] [--seed S] [--jobs J]` | mutation testing of the host-tested code; report in `core/build/mutation/report.{md,json}`, results in [`docs/mutation-report.md`](../docs/mutation-report.md) |
 | `firmware/scripts/dev.sh --no-ncs pytest tools/fw/tests -q` | tests of the Python tools |
 | `firmware/scripts/build.sh ble_only [debug\|release\|bench]` | builds one configuration and variant (default `release`), checks the UF2, prints flash/RAM use, writes `firmware/out/ble_only-<variant>.uf2` (and `.dts`) |
 | `firmware/scripts/test_zephyr.sh [suite]` | Zephyr-level tests (L2): every ztest suite in `app/tests/` built for `native_sim/native/64` and run in the container |

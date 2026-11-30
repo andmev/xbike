@@ -513,3 +513,33 @@ TEST_CASE("level_trust: 64-bit times near 2^40") {
   u.on_power_sample(600, restart + 31 * kSec);
   CHECK(u.state() == TrustState::CONFLICT);
 }
+
+// Mutation campaign: a boot (or the Home factory reset, which boots the trust machine again) starts
+// the coast streaks afresh, and so does entering CONFLICT (P8 while a shadow coast streak is open).
+TEST_CASE("level_trust: on_boot starts the agreement and disagreement streaks afresh") {
+  LevelTrust t = with_level(8);
+  est(t, 8);  // one agreement of the two needed
+  t.on_boot(8);
+  REQUIRE(t.state() == TrustState::ASSUMED);
+  est(t, 8);
+  CHECK(t.state() == TrustState::ASSUMED);  // one agreement after the boot is not enough
+  est(t, 8);
+  CHECK(t.state() == TrustState::VERIFIED);
+
+  LevelTrust s = with_level(8, true);
+  est(s, 1);
+  est(s, 1);
+  REQUIRE(s.would_conflict());
+  s.on_boot(8);
+  CHECK_FALSE(s.would_conflict());
+}
+
+TEST_CASE("level_trust: a plausibility CONFLICT ends an open shadow coast streak") {
+  LevelTrust t = with_level(8, true);
+  est(t, 1);
+  est(t, 1);
+  REQUIRE(t.would_conflict());
+  for (std::uint64_t s = 0; s <= 31; ++s) t.on_power_sample(600, s * kSec);  // P8
+  REQUIRE(t.state() == TrustState::CONFLICT);
+  CHECK_FALSE(t.would_conflict());
+}

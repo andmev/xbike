@@ -605,3 +605,106 @@ TEST_CASE("coast: accuracy study on the recorded coasts") {
     CHECK(f.heavy_min >= 12);
   }
 }
+
+// ---- Mutation campaign (docs/mutation-report.md) ---------------------------------------------------
+
+// P5: perfectly steady pedalling (identical intervals: 60 rpm is exactly 32768 ticks) is a reference;
+// only strictly lengthening intervals belong to the coast. An estimate always carries reason kOk.
+TEST_CASE("coast: identical pedalling intervals are a reference; an estimate's reason is kOk") {
+  CoastSpec s;
+  s.level = 4;
+  s.rpm0 = 60.0;
+  s.ppr = 8;
+  CoastConfig cfg;
+  cfg.pulses_per_rev = 8;
+  CoastDetector d(cfg);
+  std::uint64_t t = 1000;
+  for (int i = 0; i < 10; ++i) {
+    d.on_pulse(t);
+    t += kS / 8;  // 60 rpm, 8 pulses per revolution: 4096 ticks exactly
+  }
+  t -= kS / 8;
+  const std::uint64_t start = t;
+  for (double c : coast_pulses(s)) {
+    t = start + to_ticks(c);
+    d.on_pulse(t);
+  }
+  const auto r = d.poll(t + cfg.stop_timeout_ticks);
+  REQUIRE(r.has_value());
+  CHECK(r->kind == CoastKind::kEstimate);
+  CHECK(r->reason == CoastReason::kOk);
+  CHECK(r->level >= 3);
+  CHECK(r->level <= 5);
+}
+
+TEST_CASE("coast: one interval alone has no reference, also right after an earlier coast was reported") {
+  CoastDetector d;
+  d.on_pulse(1000);
+  d.on_pulse(1000 + kS / 2);
+  auto r = d.poll(1000 + kS / 2 + CoastConfig{}.stop_timeout_ticks);
+  REQUIRE(r.has_value());
+  CHECK(r->reason == CoastReason::kNoReference);
+  // A full coast, reported; then a single new interval: nothing of the old coast is left.
+  CoastSpec s;
+  s.level = 5;
+  s.rpm0 = 100.0;
+  const std::uint64_t t0 = 10 * kS * 60;
+  const std::uint64_t last = feed(d, t0, s.rpm0, 1, 10, coast_pulses(s));
+  REQUIRE(d.poll(last + CoastConfig{}.stop_timeout_ticks).has_value());
+  const std::uint64_t t1 = last + 60 * kS;
+  d.on_pulse(t1);
+  d.on_pulse(t1 + kS / 4);
+  r = d.poll(t1 + kS / 4 + CoastConfig{}.stop_timeout_ticks);
+  REQUIRE(r.has_value());
+  CHECK(r->kind == CoastKind::kNone);
+  CHECK(r->reason == CoastReason::kNoReference);
+  CHECK(r->intervals_used == 0);
+}
+
+TEST_CASE("coast: a pulse exactly one stop timeout after the last starts a fresh history") {
+  CoastDetector d;
+  std::uint64_t t = 1000;
+  for (int i = 0; i < 10; ++i) {
+    d.on_pulse(t);
+    t += kS / 2;
+  }
+  t -= kS / 2;
+  t += CoastConfig{}.stop_timeout_ticks;  // nobody polled in between
+  d.on_pulse(t);
+  const auto r = d.poll(t + CoastConfig{}.stop_timeout_ticks);
+  REQUIRE(r.has_value());
+  CHECK(r->kind == CoastKind::kNone);
+  CHECK(r->reason == CoastReason::kTooFewIntervals);  // no interval at all
+  CHECK(r->intervals_used == 0);
+  CHECK(r->start_rpm == 0.0F);
+}
+
+// "Stopped from a known cadence": the reference may be up to 10 % shorter than the interval before it
+// (the rider sped up a little); exactly 10 % still counts.
+TEST_CASE("coast: heavy-only with a reference exactly 10 % shorter than the interval before it") {
+  CoastDetector d;
+  // Pedalling at ~92 rpm, then one interval at ~101 rpm, then the crank stops within a revolution.
+  const std::uint64_t prev = 11 * 1787;  // 19657 ticks
+  const std::uint64_t ref = 10 * 1787;   // 17870 ticks: ref * 11 == prev * 10
+  std::uint64_t t = 1000;
+  d.on_pulse(t);
+  for (int i = 0; i < 8; ++i) d.on_pulse(t += prev);
+  d.on_pulse(t += ref);
+  const auto r = d.poll(t + CoastConfig{}.stop_timeout_ticks);
+  REQUIRE(r.has_value());
+  CHECK(r->kind == CoastKind::kHeavyOnly);
+  CHECK(r->reason == CoastReason::kOk);
+}
+
+TEST_CASE("coast: a reference more than 10 % shorter than the interval before it is not steady: no heavy-only") {
+  CoastDetector d;
+  const std::uint64_t prev = 11 * 1787 + 1;  // 19658 ticks: just over 10 % longer than the reference
+  const std::uint64_t ref = 10 * 1787;
+  std::uint64_t t = 1000;
+  d.on_pulse(t);
+  for (int i = 0; i < 8; ++i) d.on_pulse(t += prev);
+  d.on_pulse(t += ref);
+  const auto r = d.poll(t + CoastConfig{}.stop_timeout_ticks);
+  REQUIRE(r.has_value());
+  CHECK(r->kind == CoastKind::kNone);
+}

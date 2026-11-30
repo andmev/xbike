@@ -86,3 +86,44 @@ TEST_CASE("canvas: the offset moves a fill off the last column and row") {
   check_fill({127, 0, 1, 1}, 1, 0, true);
   check_fill({0, 63, 1, 1}, 0, 1, true);
 }
+
+namespace {
+class CountingCanvas : public Canvas {
+ public:
+  using Canvas::Canvas;
+  long long pixels = 0;
+  int calls = 0;
+
+ protected:
+  void on_fill(int n) override {
+    pixels += n;
+    ++calls;
+  }
+};
+}  // namespace
+
+// Mutation campaign: the test hook hears exactly the pixels written, and nothing for a fill that
+// misses the panel (a rectangle beside the panel in one axis and on it in the other).
+TEST_CASE("canvas: the fill hook counts the written pixels only") {
+  Framebuffer fb{};
+  CountingCanvas c(fb, 0, 0);
+  c.fill({10, 10, 7, 5}, true);
+  CHECK(c.pixels == 35);
+  c.fill({-3, 10, 6, 4}, true);  // 3 columns on the panel
+  CHECK(c.pixels == 35 + 12);
+  const int before = c.calls;
+  c.fill({-20, 10, 10, 4}, true);  // left of the panel, rows on it
+  c.fill({10, 70, 4, 4}, true);    // below the panel, columns on it
+  c.fill({-20, 70, 10, 4}, true);  // off in both
+  CHECK(c.pixels == 47);
+  CHECK(c.calls == before);
+}
+
+TEST_CASE("canvas: an empty rectangle on the panel writes nothing and calls no hook") {
+  Framebuffer fb{};
+  CountingCanvas c(fb, 0, 0);
+  c.fill({10, 10, 0, 5}, true);
+  c.fill({10, 10, 5, 0}, true);
+  CHECK(c.calls == 0);
+  CHECK(c.pixels == 0);
+}

@@ -28,6 +28,8 @@ add_executable(xbike_app_host_tests
   test_frame_convert.cpp
   test_reed_pullup_policy.cpp
   test_perf_replay.cpp
+  test_pulse_probe_edges.cpp
+  test_adapter_edges.cpp
   test_panel_control.cpp
   test_frame_regions.cpp
   test_event_pack.cpp
@@ -57,15 +59,16 @@ target_compile_definitions(xbike_app_host_tests PRIVATE
   XBIKE_BOARD_OVERLAY="${CMAKE_CURRENT_LIST_DIR}/../../boards/xiao_ble.overlay")
 add_test(NAME app_host COMMAND xbike_app_host_tests)
 
-# The files under test must stay Zephyr-free.
+# The files under test must stay Zephyr-free. grep exits 1 only when every file was read and none
+# matched: a missing file (exit 2) fails the test as well.
 add_test(NAME no_zephyr_includes COMMAND sh -c
-  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/pulse_probe_replay.h${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h ${APP_SRC}/adapters/reed/pullup_policy.h ${APP_SRC}/adapters/reed/pullup_policy.cpp ${APP_SRC}/event_pack.h")
+  "grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/pulse_probe_replay.h ${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h ${APP_SRC}/adapters/reed/pullup_policy.h ${APP_SRC}/adapters/reed/pullup_policy.cpp ${APP_SRC}/event_pack.h; test $? -eq 1")
 # The Apple-guideline checks and the Device Information / Battery Level Status values (R7) likewise.
 add_test(NAME ble_r7_no_zephyr_includes COMMAND sh -c
-  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/conn_params.h ${APP_SRC}/adapters/ble/adv_data.h ${APP_SRC}/adapters/ble/serial_number.h ${APP_SRC}/adapters/ble/battery_status.h")
+  "grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/conn_params.h ${APP_SRC}/adapters/ble/adv_data.h ${APP_SRC}/adapters/ble/serial_number.h ${APP_SRC}/adapters/ble/battery_status.h; test $? -eq 1")
 # The display adapter's pure parts (FW3.6) likewise.
 add_test(NAME display_no_zephyr_includes COMMAND sh -c
-  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/display/frame_convert.h ${APP_SRC}/adapters/display/display_device.h ${APP_SRC}/adapters/display/display_stats.h ${APP_SRC}/adapters/display/panel_control.h ${APP_SRC}/adapters/display/panel_control.cpp ${APP_SRC}/adapters/display/frame_regions.h")
+  "grep -nE '<zephyr/' ${APP_SRC}/adapters/display/frame_convert.h ${APP_SRC}/adapters/display/display_device.h ${APP_SRC}/adapters/display/display_stats.h ${APP_SRC}/adapters/display/panel_control.h ${APP_SRC}/adapters/display/panel_control.cpp ${APP_SRC}/adapters/display/frame_regions.h; test $? -eq 1")
 
 # The performance harness (firmware/scripts/perf_host.sh, docs/perf-ledger.md): the real core, the
 # adapter's frame conversion and the replayed sessions, optimised and without sanitizers so that its

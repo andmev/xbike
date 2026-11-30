@@ -26,6 +26,68 @@ jobs:
       - name: Adapter logic host tests (Zephyr-free parts of firmware/app)
         run: sh firmware/scripts/test_app_host.sh --inner
 
+  lint:
+    name: static analysis (clang-tidy, cppcheck)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang clang-tidy-18 cppcheck cmake ninja-build python3-pytest
+      - name: clang-tidy and cppcheck, zero findings
+        run: sh firmware/scripts/lint.sh --inner
+      # lint.sh itself: a planted finding, a crashing and a silently failing clang-tidy must all fail.
+      - name: The lint script fails when it should
+        run: python3 -m pytest tools/fw/tests/test_lint.py -q
+
+  fuzz:
+    name: fuzzing (libFuzzer, 60 s per target)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm libclang-rt-18-dev cmake ninja-build
+      # A failure keeps the input (artefact below). Commit it under firmware/core/test/data/fuzz/<target>/
+      # first (test_fuzz_regressions.cpp replays it and fails), then fix: CONTRIBUTING.md, "When a quality
+      # gate fails".
+      - name: Every target for 60 s; any crash fails
+        run: sh firmware/scripts/fuzz.sh --inner 60
+      - name: Keep the crashing inputs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: |
+            firmware/core/build/fuzz/artifacts/
+            firmware/core/build/fuzz/logs/
+
+  mutation:
+    name: mutation testing (sampled, score gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang llvm cmake ninja-build python3
+      # Deterministic sample (seed 1, 12 mutants per file). The gate is the score this sample reached
+      # when docs/mutation-report.md was written, minus a small margin; raise it as tests improve. A code
+      # change changes the sample: a new survivor is a missing test or a documented equivalent
+      # (CONTRIBUTING.md, "When a quality gate fails"); lower the gate only with that note.
+      - name: Sampled campaign over the host-tested code
+        run: python3 tools/fw/mutate.py --max-per-file 12 --seed 1 --jobs 4 --min-score 89.0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mutation-report
+          path: firmware/core/build/mutation/report.*
+
   tools:
     name: python tools (UF2 checker, generators)
     runs-on: ubuntu-24.04
@@ -54,7 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the firmware container image
-        run: docker build -t xbike-fw -f firmware/container/Containerfile firmware/container
+        run: docker build --build-arg ANALYSERS=0 -t xbike-fw -f firmware/container/Containerfile firmware/container
       - name: Fetch the pinned SDK
         run: |
           mkdir -p "$RUNNER_TEMP/ncs"

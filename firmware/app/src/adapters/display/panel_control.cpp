@@ -31,7 +31,7 @@ bool PanelControl::apply_power(UiBrightness target)
 	if (power_ == want) {
 		return true;
 	}
-	bool ok;
+	bool ok = false;
 	if (want == Power::Off) {
 		ok = check(device_.blanking_on(), "blank");
 	} else {

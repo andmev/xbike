@@ -30,7 +30,7 @@ class Canvas {
     if (x0 >= x1 || y0 >= y1) return;
     for (int y = y0; y < y1; ++y) {
       for (int x = x0; x < x1; ++x) {
-        std::uint8_t& byte = fb_[static_cast<std::size_t>(y * kBytesPerRow + x / 8)];
+        std::uint8_t& byte = fb_[static_cast<std::size_t>(y) * kBytesPerRow + static_cast<std::size_t>(x / 8)];
         const auto mask = static_cast<std::uint8_t>(0x80u >> (x % 8));
         byte = static_cast<std::uint8_t>(lit ? (byte | mask) : (byte & ~mask));
       }

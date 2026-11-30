@@ -1,4 +1,5 @@
 #include <cstdint>
+#include <initializer_list>
 
 #include "third_party/doctest.h"
 #include "xbike/activity.h"
@@ -147,4 +148,32 @@ TEST_CASE("activity: time going backwards never crashes or transitions") {
   // An earlier pulse must not move the deadline back.
   CHECK(a.ticks_until_deadline(kBase + sec(1)) == sec(600));
   CHECK(a.poll(kBase + sec(1) + sec(599)) == ActivityEvent::None);
+}
+
+// Mutation campaign (docs/mutation-report.md): a configuration whose start window is longer than the
+// idle timeout, so a pulse remembered from before the ride would still be "within the window".
+TEST_CASE("activity: restart after idle needs two fresh pulses, even with a start window longer than the timeout") {
+  ActivityConfig c;
+  c.start_window_ticks = sec(100);
+  c.idle_timeout_ticks = sec(5);
+  for (const bool by_poll : {true, false}) {
+    CAPTURE(by_poll);
+    Activity a(c);
+    a.on_pulse(kBase);
+    REQUIRE(a.on_pulse(kBase + sec(1)) == ActivityEvent::BecameActive);
+    if (by_poll) {
+      REQUIRE(a.poll(kBase + sec(7)) == ActivityEvent::BecameIdle);
+      CHECK(a.on_pulse(kBase + sec(8)) == ActivityEvent::None);  // a fresh first pulse
+    } else {
+      CHECK(a.on_pulse(kBase + sec(8)) == ActivityEvent::BecameIdle);  // too late: idle, pending
+    }
+    CHECK(a.state() == ActivityState::Idle);
+    CHECK(a.on_pulse(kBase + sec(9)) == ActivityEvent::BecameActive);
+  }
+}
+
+TEST_CASE("activity: two pulses with the same timestamp pair up (a pulse is never older than itself)") {
+  Activity a;
+  a.on_pulse(kBase);
+  CHECK(a.on_pulse(kBase) == ActivityEvent::BecameActive);
 }

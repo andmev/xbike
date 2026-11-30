@@ -7,7 +7,7 @@
 # The volume is a disk: only ONE container may mount it at a time. --no-ncs runs can be parallel.
 set -eu
 FW="$(cd "$(dirname "$0")/.." && pwd)"
-IMAGE="${XBIKE_FW_IMAGE:-xbike-fw:2}"
+IMAGE="${XBIKE_FW_IMAGE:-xbike-fw:3}"
 VOLUME="${XBIKE_FW_VOLUME:-xbike-ncs}"
 command -v container >/dev/null || { echo "Apple Container is required: brew install container" >&2; exit 1; }
 container image inspect "$IMAGE" >/dev/null 2>&1 || container build -t "$IMAGE" -f "$FW/container/Containerfile" "$FW/container"
