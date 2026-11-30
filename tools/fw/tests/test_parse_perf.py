@@ -79,9 +79,9 @@ def test_a_log_line_interleaved_into_a_perf_line_is_rejected():
 
 
 def test_another_format_version_is_dropped():
-    blocks, warnings = quiet(B1.replace(" v=1 ", " v=2 ") + B2)
+    blocks, warnings = quiet(B1.replace(" v=1 ", " v=3 ") + B2)
     assert [b["seq"] for b in blocks] == [2]
-    assert "v=2" in warnings[0]
+    assert "v=3" in warnings[0]
 
 
 def test_a_repeated_seq_after_a_reboot_starts_a_new_block():
@@ -148,3 +148,63 @@ def test_main_without_blocks_fails(tmp_path):
     p = tmp_path / "empty.txt"
     p.write_text("no blocks\n", encoding="utf-8")
     assert pp.main([str(p)]) == 1
+
+
+# ---- v=2 (R4: partial display updates) -----------------------------------------------------------
+
+def block2(seq, win_ms, wr, full, part, skip, tx, nbytes):
+    return block(seq, win_ms, 180, 60, 3, 0, "100/20/40", "50/800/1000", wr, 12, "1800/3072").replace(
+        " v=1 ", " v=2 ").replace(
+        " disp_bytes=51800 ",
+        f" disp_full={full} disp_part={part} disp_skip={skip} disp_tx={tx} disp_bytes={nbytes} ")
+
+
+# One minute riding: 2 whole-panel frames (4 writes of 2 pages each: 1072 B, 8 transactions) and
+# 50 rectangles of 67 B (2 transactions), with 150 us of driver time per transaction.
+WHOLE_US = (1072 * 9 + 8 * 2) / 0.4 + 8 * 150
+RECT_US = (67 * 9 + 2 * 2) / 0.4 + 2 * 150
+AVG_US = round((2 * WHOLE_US + 50 * RECT_US) / 52)
+V2 = block2(2, 60000, f"52/{round(RECT_US)}/{AVG_US}/{round(WHOLE_US)}",
+            f"2/{round(WHOLE_US)}/{round(WHOLE_US)}/{round(WHOLE_US)}", 50, 1, 2 * 8 + 50 * 2, 2 * 1072 + 50 * 67)
+
+
+def test_v2_blocks_parse_with_their_new_keys():
+    blocks, warnings = quiet(B1 + V2)
+    assert warnings == []
+    b = blocks[1]
+    assert b["v"] == 2
+    assert b["disp_full"][0] == 2 and len(b["disp_full"]) == 4
+    assert (b["disp_part"], b["disp_skip"], b["disp_tx"]) == (50, 1, 116)
+
+
+def test_disp_full_needs_four_parts():
+    blocks, warnings = quiet(V2.replace("disp_full=2/", "disp_full="))
+    assert blocks == [] and "disp_full" in warnings[0]
+
+
+def test_display_summary_derives_bus_time_and_the_time_per_transaction():
+    blocks, _ = quiet(V2)
+    d = pp.summarize(blocks)["display"]
+    assert (d["frames_sent"], d["full"], d["partial"], d["skipped"]) == (52, 2, 50, 1)
+    assert d["bytes_per_frame"] == pytest.approx((2 * 1072 + 50 * 67) / 52)
+    # The average is rounded to whole microseconds in the block: within 52 us over the window.
+    assert d["per_transaction_us"] == pytest.approx(150, abs=1)
+    assert d["bus_active_s_per_hour"] == pytest.approx((2 * WHOLE_US + 50 * RECT_US) / 1e6 * 60, rel=1e-3)
+    assert d["wire_s_per_hour"] < d["bus_active_s_per_hour"]
+
+
+def test_v1_blocks_have_no_display_summary_and_still_parse():
+    blocks, _ = quiet(CONSOLE)
+    assert "display" not in pp.summarize(blocks[1:])
+
+
+def test_table_and_ledger_show_the_display_summary(tmp_path, capsys):
+    p = tmp_path / "console.txt"
+    p.write_text(B1 + V2 + V2.replace("seq=2", "seq=3"), encoding="utf-8")
+    assert pp.main([str(p)]) == 0
+    out = capsys.readouterr().out
+    assert "driver time per I2C transaction" in out and "s/hour" in out
+    assert pp.main([str(p), "--ledger"]) == 0
+    rows = capsys.readouterr().out.splitlines()
+    assert any(r.startswith("| driver time per I2C transaction | 150 us") for r in rows)
+    assert all(r.count(" | ") == 3 for r in rows)

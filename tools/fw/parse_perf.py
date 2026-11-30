@@ -7,15 +7,24 @@ of lines 10 s after boot and then every 60 s:
     perf: seq=3 v=1 up=130 win_ms=60000 ev=271 cmd=109 tick_p=60 tick_d=5 wdt_wake=0 qhw=3 lost_total=0
     perf: seq=3 h_reed=182/21/40 h_tick=60/95/180 ... exec=271/12/300 hook_ns=270/900/1500
     perf: seq=3 reed_lat=182/35/61 btn_frame=1/120025/120025 render=60/800/950 frames=60 render_mismatch=0
-    perf: seq=3 disp_wr=60/23100/23300/24000 disp_wr_cpu=... disp_bytes=62160 ... stk_app=1800/3072 stk_disp=900/2048
+    perf: seq=3 disp_wr=60/290/1900/24100 disp_wr_cpu=... disp_full=2/24100/24100/24100 disp_part=57
+          disp_skip=1 disp_tx=78 disp_bytes=7700 ... stk_app=1800/3072 stk_disp=900/2048
 
 Values are integers or integers joined by '/': n/avg/max for timings (microseconds; hook_ns in
-nanoseconds), n/min/avg/max for disp_wr and disp_wr_cpu, used/size for stacks. Counters cover the
-window win_ms since the previous block, except *_total.
+nanoseconds), n/min/avg/max for disp_wr, disp_wr_cpu and disp_full, used/size for stacks. Counters
+cover the window win_ms since the previous block, except *_total.
+
+Format v=2 (R4, partial display updates): disp_wr is one frame sent (one or more device writes),
+disp_full the frames that rewrote the whole panel, disp_part the frames sent as a rectangle,
+disp_skip the frames identical to the panel (nothing sent), disp_tx the I2C transactions of the
+accepted writes, disp_bytes their bytes. v=1 blocks (every frame whole, no disp_full/part/skip/tx)
+still parse. From v=2 blocks the summary derives the display's bus-active time per hour and the
+driver's time per I2C transaction (the total write time minus the wire time of the bytes, at
+400 kHz and 9 bit times per byte, divided by the transactions).
 
 A block is used only when all four lines arrived complete (each ends with its known last key, every
-value has the right number of parts) and it says v=1; any other block is dropped with a warning
-on stderr (a USB console drops or cuts lines, and log output can interleave with a line).
+value has the right number of parts) and it says v=1 or v=2; any other block is dropped with a
+warning on stderr (a USB console drops or cuts lines, and log output can interleave with a line).
 
 Usage:
   parse_perf.py console.txt [--skip N] [--json] [--ledger] [--label TEXT]
@@ -31,13 +40,17 @@ import sys
 
 PREFIX = "perf: "
 TOKEN_RE = re.compile(r"^([a-z_][a-z0-9_]*)=(-?\d+(?:/-?\d+)*)$")
-FORMAT_VERSION = 1
+FORMAT_VERSIONS = (1, 2)
+SCL_HZ = 400000
+BITS_PER_BYTE = 9  # 8 data bits + ACK
+BITS_PER_TRANSACTION = 2  # START + STOP, about
 # The last key of each of the four lines: a line cut short lacks it.
 LINE_END_KEYS = ("lost_total", "hook_ns", "render_mismatch", "stk_disp")
 # Number of '/'-separated parts per key (others: timings 3, plain integers 1).
-ARITY = {"disp_wr": 4, "disp_wr_cpu": 4, "stk_app": 2, "stk_disp": 2}
+ARITY = {"disp_wr": 4, "disp_wr_cpu": 4, "disp_full": 4, "stk_app": 2, "stk_disp": 2}
 SCALARS = {"seq", "v", "up", "win_ms", "ev", "cmd", "tick_p", "tick_d", "wdt_wake", "qhw", "lost_total", "frames",
-           "render_mismatch", "disp_bytes", "disp_err", "panel_on_ms", "panel_off_ms", "cpu_pm"}
+           "render_mismatch", "disp_bytes", "disp_err", "panel_on_ms", "panel_off_ms", "cpu_pm", "disp_part",
+           "disp_skip", "disp_tx"}
 
 # Timings: (key, label). A value is n/avg/max (us); disp_wr is n/min/avg/max.
 TIMINGS = [
@@ -54,8 +67,9 @@ TIMINGS = [
     ("reed_lat", "reed edge (ISR stamp) -> handle"),
     ("btn_frame", "button press edge -> DisplayFrame"),
     ("render", "render() of the shown view"),
-    ("disp_wr", "display write, tick clock (one full frame)"),
+    ("disp_wr", "display write of a frame, tick clock"),
     ("disp_wr_cpu", "display write, DWT clock (cross-check)"),
+    ("disp_full", "display write of the whole panel, tick clock"),
 ]
 # Counters reported as a rate per minute of window.
 RATES = [
@@ -66,6 +80,9 @@ RATES = [
     ("wdt_wake", "watchdog-feed wake-ups (no event for 20 s)"),
     ("frames", "frames (DisplayFrame)"),
     ("disp_bytes", "bytes to the display"),
+    ("disp_part", "frames sent as a rectangle"),
+    ("disp_skip", "frames skipped as identical"),
+    ("disp_tx", "I2C transactions to the display"),
     ("disp_err", "display write errors"),
     ("render_mismatch", "render mismatches (must be 0)"),
 ]
@@ -134,8 +151,8 @@ def parse_text(text, warn=None):
         blk[3].extend(problems)
     blocks = []
     for seq, d, lines, problems in raw:
-        if d.get("v") != FORMAT_VERSION:
-            warn(f"block seq={seq} dropped: format v={d.get('v')}, expected v={FORMAT_VERSION}")
+        if d.get("v") not in FORMAT_VERSIONS:
+            warn(f"block seq={seq} dropped: format v={d.get('v')}, expected one of {FORMAT_VERSIONS}")
         elif lines != len(LINE_END_KEYS):
             warn(f"block seq={seq} dropped: {lines} of {len(LINE_END_KEYS)} lines")
         elif problems:
@@ -204,8 +221,40 @@ def stack_summary(blocks, key):
     return best
 
 
+def display_summary(blocks):
+    """From the v=2 blocks: frames sent / skipped, bytes per frame sent, bus-active seconds per hour
+    of window (the display thread's write time, which includes the driver's own time), the wire
+    time alone, and the driver's time per I2C transaction derived from the two. Failed writes
+    count in the time but not in the bytes and transactions (rare; disp_err says how rare)."""
+    use = [b for b in blocks if isinstance(b.get("disp_tx"), int) and isinstance(b.get("disp_wr"), list)]
+    win = sum(b.get("win_ms", 0) for b in use)
+    tx = sum(b["disp_tx"] for b in use)
+    if not use or win <= 0 or tx == 0:
+        return None
+    sent = sum(b["disp_wr"][0] for b in use)
+    write_us = sum(b["disp_wr"][0] * b["disp_wr"][2] for b in use)
+    nbytes = sum(b.get("disp_bytes", 0) for b in use)
+    wire_us = (nbytes * BITS_PER_BYTE + tx * BITS_PER_TRANSACTION) * 1e6 / SCL_HZ
+    per_hour = 3600000.0 / win
+    full = sum(b["disp_full"][0] for b in use if isinstance(b.get("disp_full"), list))
+    return {
+        "blocks": len(use),
+        "frames_sent": sent,
+        "full": full,
+        "partial": sum(b.get("disp_part", 0) for b in use),
+        "skipped": sum(b.get("disp_skip", 0) for b in use),
+        "bytes_per_frame": nbytes / sent if sent else 0.0,
+        "bus_active_s_per_hour": write_us / 1e6 * per_hour,
+        "wire_s_per_hour": wire_us / 1e6 * per_hour,
+        "per_transaction_us": (write_us - wire_us) / tx,
+    }
+
+
 def summarize(blocks):
     s = {"blocks": len(blocks), "timings": {}, "rates": {}, "levels": {}, "stacks": {}}
+    disp = display_summary(blocks)
+    if disp:
+        s["display"] = disp
     for key, _ in TIMINGS:
         t = timing_summary(blocks, key)
         if t:
@@ -252,6 +301,13 @@ def table(s):
             lines.append(f"  {ll[key]:40s} {fmt(lv['median'])}  ({fmt(lv['min'])}..{fmt(lv['max'])})")
     for key, (used, size) in s["stacks"].items():
         lines.append(f"  {('stack high-water ' + key):40s} {used} / {size} B")
+    d = s.get("display")
+    if d:
+        lines.append(f"  {'display frames sent / full / rect / skip':40s} {d['frames_sent']} / {d['full']} / "
+                     f"{d['partial']} / {d['skipped']}  ({fmt(d['bytes_per_frame'])} B per frame sent)")
+        lines.append(f"  {'display bus-active time':40s} {d['bus_active_s_per_hour']:.2f} s/hour "
+                     f"(wire alone {d['wire_s_per_hour']:.2f})")
+        lines.append(f"  {'driver time per I2C transaction':40s} {fmt(d['per_transaction_us'])} us")
     return "\n".join(lines)
 
 
@@ -275,6 +331,13 @@ def ledger_rows(s, label):
             rows.append(f"| {ll[key]} | {fmt(lv['median'])} | {fmt(lv['min'])}..{fmt(lv['max'])} | {src} |")
     for key, (used, size) in s["stacks"].items():
         rows.append(f"| stack high-water {key} | {used} / {size} B | - | {src} |")
+    d = s.get("display")
+    if d:
+        rows.append(f"| display bus-active time | {d['bus_active_s_per_hour']:.2f} s/hour (wire "
+                    f"{d['wire_s_per_hour']:.2f}) | - | {src} |")
+        rows.append(f"| driver time per I2C transaction | {fmt(d['per_transaction_us'])} us | - | {src} |")
+        rows.append(f"| display frames sent / full / rectangle / skipped | {d['frames_sent']} / {d['full']} / "
+                    f"{d['partial']} / {d['skipped']} ({fmt(d['bytes_per_frame'])} B per frame sent) | - | {src} |")
     return rows
 
 

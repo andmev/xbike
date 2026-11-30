@@ -110,7 +110,8 @@ void DisplayEngine::thread_main()
 	// D22: asleep and cleared before the first request (panel_control.h).
 	const perf::Stamp clear_start = perf::begin();
 	panel_.bring_up();
-	perf::display_write(clear_start, panel_.consecutive_errors() == 0, panel_.traffic().bus_bytes);
+	perf::display_write(clear_start, panel_.content_known(), true, panel_.traffic().bus_bytes,
+			    panel_.traffic().writes);
 	if (panel_.power() == PanelControl::Power::Off) {
 		perf::panel_power(false);
 	} else {
@@ -199,9 +200,11 @@ void DisplayEngine::pass()
 			}
 			if (shown == Shown::Skipped) {
 				atomic_inc(&skipped_);
+				perf::display_skip();
 			} else {
 				const bool written = shown != Shown::Failed;
-				perf::display_write(write_start, written, panel_.traffic().bus_bytes);
+				perf::display_write(write_start, written, shown == Shown::Full,
+						    panel_.traffic().bus_bytes, panel_.traffic().writes);
 				atomic_inc(written ? &written_ : &dropped_);
 			}
 		}
@@ -211,7 +214,7 @@ void DisplayEngine::pass()
 		// rewrite the whole panel with what it should show.
 		const perf::Stamp write_start = perf::begin();
 		const bool ok = panel_.repair(k_uptime_get()) == Shown::Full;
-		perf::display_write(write_start, ok, panel_.traffic().bus_bytes);
+		perf::display_write(write_start, ok, true, panel_.traffic().bus_bytes, panel_.traffic().writes);
 		if (ok) {
 			atomic_inc(&full_);
 		}

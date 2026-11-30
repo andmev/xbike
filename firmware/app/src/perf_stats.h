@@ -26,7 +26,8 @@
 // Output format (stable; parsed by tools/fw/parse_perf.py): every line starts with "perf: ", then
 // space-separated key=value pairs. All lines of one block carry the same seq=. A value is an integer
 // or a list of integers joined by '/': "n/avg/max" for timings (microseconds unless the key says
-// otherwise), "n/min/avg/max" for the display write time. Counters cover the window since the
+// otherwise), "n/min/avg/max" for the display write times (disp_wr, disp_wr_cpu, disp_full). v=2
+// since R4 (disp_full, disp_part, disp_skip, disp_tx added). Counters cover the window since the
 // previous block (win_ms) unless named *_total.
 #include <cstddef>
 #include <cstdint>
@@ -47,9 +48,10 @@ class EventQueue;
 
 namespace xbike::app::perf {
 
-// Bytes on the I2C bus for one full frame today: the SSD1306 driver (NCS v3.4.2) sends 8 addressing
-// command bytes and the 1024 data bytes, each transaction with its address and control byte:
-// (1 + 1 + 8) + (1 + 1 + 1024). See firmware/app/tests/host/perf/frame_diff.h.
+// Bytes on the I2C bus for the whole panel in one write: the SSD1306 driver (NCS v3.4.2) sends 8
+// addressing command bytes and the 1024 data bytes, each transaction with its address and control
+// byte: (1 + 1 + 8) + (1 + 1 + 1024). Since R4 the adapter sends rectangles and splits the whole
+// panel into bands (display/panel_control.h); this stays the reference size.
 inline constexpr std::uint32_t kFullFrameBusBytes = 1036;
 
 // One timing: count, total and extremes in microseconds.
@@ -92,9 +94,15 @@ struct Snapshot {
 	std::uint32_t render_mismatch = 0;  // the timing render differed from the core's frame (bug)
 	std::uint32_t frames = 0;           // DisplayFrame commands executed
 	// Display thread.
-	Timing display_write;      // one device write (two I2C transactions today), kernel ticks
-	Timing display_write_cpu;  // the same write on the DWT counter (stops in WFI on some parts)
-	std::uint32_t display_bytes = 0;
+	// One frame sent: all its device writes (2 I2C transactions each), kernel ticks.
+	Timing display_write;
+	Timing display_write_cpu;  // the same on the DWT counter (stops in WFI on some parts)
+	Timing display_full;       // the frames that rewrote the whole panel (clear, wake, refresh,
+				   // repair, failure), kernel ticks: their bytes are known
+	std::uint32_t display_partial = 0;       // frames sent as a rectangle
+	std::uint32_t display_skipped = 0;       // frames identical to the panel: nothing sent
+	std::uint32_t display_transactions = 0;  // I2C transactions of accepted frame writes
+	std::uint32_t display_bytes = 0;         // their bytes on the bus
 	std::uint32_t display_write_errors = 0;
 	std::uint32_t panel_on_ms = 0;
 	std::uint32_t panel_off_ms = 0;
@@ -137,8 +145,11 @@ void executed(const Stamp &s);
 void frame(const AppCore &core);
 // The app thread's take() timed out: it woke only to feed the watchdog.
 void feed_wake();
-// Display thread: one device write began at `s`; `ok` = accepted; `bytes` on the bus.
-void display_write(const Stamp &s, bool ok, std::uint32_t bytes);
+// Display thread: a frame (or a repair) went to the panel, starting at `s`, in `writes` device
+// writes and `bytes` on the bus; `ok` = all accepted; `whole` = the whole panel.
+void display_write(const Stamp &s, bool ok, bool whole, std::uint32_t bytes, std::uint32_t writes);
+// Display thread: a frame identical to what the panel shows was not sent.
+void display_skip();
 // Display thread: the panel is now lit (Dim/Full) or blanked.
 void panel_power(bool on);
 // Threads whose stack high-water mark the block reports.
@@ -163,7 +174,8 @@ inline void handled(const Event &, const Stamp &, std::size_t) {}
 inline void executed(const Stamp &) {}
 inline void frame(const AppCore &) {}
 inline void feed_wake() {}
-inline void display_write(const Stamp &, bool, std::uint32_t) {}
+inline void display_write(const Stamp &, bool, bool, std::uint32_t, std::uint32_t) {}
+inline void display_skip() {}
 inline void panel_power(bool) {}
 template <typename Tid>
 inline void watch_app_thread(Tid, std::size_t) {}

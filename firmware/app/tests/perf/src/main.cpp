@@ -147,9 +147,20 @@ ZTEST(perf_stats, test_counters_are_sane_after_a_bench_ride)
 	zassert_equal(s.render.n, s.frames);
 	zassert_equal(s.render_mismatch, 0u);
 	zassert_true(s.display_write.n > 1 && s.display_write.n <= s.frames + 1);
-	// Every device write is counted (the clear at start-up too); one may be on the bus right now.
+	// Every frame sent is counted (the clear at start-up too), each in one device write here (the
+	// engine's default cap is a whole frame); one may be on the bus right now. Since R4 a frame
+	// identical to the panel is not sent but counted as skipped.
 	zassert_true(g_panel.writes - s.display_write.n <= 1u, "writes %u, counted %u", g_panel.writes,
 		     s.display_write.n);
+	zassert_true(s.display_write.n + s.display_skipped <= s.frames + 1, "sent %u + skipped %u, frames %u",
+		     s.display_write.n, s.display_skipped, s.frames);
+	zassert_equal(s.display_full.n + s.display_partial, s.display_write.n, "full %u + partial %u",
+		      s.display_full.n, s.display_partial);
+	zassert_true(s.display_partial >= 1, "no partial frame");
+	// The clear, and the first frame after the wake: whole panel, 1036 bytes, 23.3 ms of wire time.
+	zassert_true(s.display_full.n >= 2 && s.display_full.min_us >= 22000, "full %u, min %u us",
+		     s.display_full.n, s.display_full.min_us);
+	zassert_equal(s.display_transactions, 2u * s.display_write.n);
 	// Bytes as the panel saw them (partial writes since R4: fewer than a full frame each).
 	zassert_true(g_panel.bus_bytes - s.display_bytes <= perf::kFullFrameBusBytes, "bytes %u, counted %u",
 		     g_panel.bus_bytes, s.display_bytes);
@@ -175,12 +186,18 @@ ZTEST(perf_stats, test_counters_are_sane_after_a_bench_ride)
 
 	// The block: every line starts with "perf: seq=<n>" and carries its keys.
 	char line[400];
-	const char *const must[perf::kLines] = {" wdt_wake=", " hook_ns=", " render=", " disp_wr_cpu="};
+	const char *const must[perf::kLines] = {" v=2 ", " hook_ns=", " render=", " disp_skip="};
 	for (int part = 0; part < perf::kLines; ++part) {
 		const int n = perf::format_line(s, part, line, sizeof(line));
 		zassert_true(n > 0 && static_cast<std::size_t>(n) < sizeof(line));
 		zassert_equal(std::strncmp(line, "perf: seq=", 10), 0, "%s", line);
 		zassert_not_null(std::strstr(line, must[part]), "%s", line);
+		if (part == 3) {
+			for (const char *key : {" disp_wr=", " disp_wr_cpu=", " disp_full=", " disp_part=", " disp_tx=",
+						" disp_bytes=", " stk_disp="}) {
+				zassert_not_null(std::strstr(line, key), "%s missing: %s", key, line);
+			}
+		}
 	}
 	// A line never runs past its buffer.
 	char tiny[24];
