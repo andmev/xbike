@@ -154,6 +154,11 @@ class Sim {
   bool bg_close_next = true;
   bool bg_stopping = false;
 
+  // The coast fit's work per handled Tick (AppCore::coast(), counted, not timed): the step bound.
+  std::uint32_t coast_max_ops = 0;
+  std::uint16_t coast_max_evals = 0;
+  std::uint32_t coast_step_ticks = 0;  // Ticks that did fit work
+
   // Cadence-never-blocked checker.
   std::uint32_t ticks_needing_csc = 0;
   std::uint32_t csc_missing = 0;    // a periodic Tick while ACTIVE and subscribed without NotifyCsc
@@ -426,6 +431,11 @@ class Sim {
         e.type == EventType::Tick && e.tick.kind == TickKind::Periodic && subscribed_and_active();
     q.clear();
     core.handle(e, q);
+    if (e.type == EventType::Tick) {
+      if (core.coast().last_poll_ops() > coast_max_ops) coast_max_ops = core.coast().last_poll_ops();
+      if (core.coast().last_poll_evals() > coast_max_evals) coast_max_evals = core.coast().last_poll_evals();
+      coast_step_ticks += core.coast().last_poll_evals() > 0 ? 1U : 0U;
+    }
     // A Tick that ends ACTIVE (10 min timeout) or powers off owes no notification.
     const bool needs_csc = was_active && core.state() == DeviceState::Active;
     std::vector<Event> replies;

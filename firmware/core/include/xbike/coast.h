@@ -13,6 +13,12 @@
 // observed pulse times is compared with the observed angles (n * 2pi / pulses_per_rev);
 // "the crank stopped before the next pulse" is a constraint too. The level with the least
 // squared relative error wins.
+//
+// The fit is resumable (docs/firmware-architecture.md 5.3, "the coast check in steps"): when the
+// stop is found, poll() captures the coast intervals into a buffer of their own (immutable from
+// then on), forgets the pulse history, and fits the 16 levels in bounded steps of at most
+// `max_evals` evaluations of the model cost, one step per poll() call. The result is
+// bit-identical to fitting in one go (max_evals = 0); only the call that returns it is later.
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -63,18 +69,78 @@ class CoastDetector {
   static constexpr float kBracketCost = 4.0F; // levels within this cost of the best are "as good"
   static constexpr float kMaxQuality = 0.2F;  // refuse when best cost per observation exceeds it
 
+  // Work of the fit, counted, never timed. One evaluation of the model cost integrates kSpeedSteps
+  // speed steps and visits each coast interval once: kSpeedSteps + intervals + 1 operations.
+  static constexpr std::uint16_t kLevelsFitted = 16;  // power_table.h kNumLevels (checked)
+  static constexpr std::uint16_t kSpeedSteps = 256;
+  static constexpr std::uint16_t kEvalsPerLevel = 26;  // golden-section search: 2 + 24 iterations
+  static constexpr std::uint16_t kEvalsPerAnalysis = kLevelsFitted * kEvalsPerLevel;  // 416
+  static constexpr std::uint32_t kMaxOpsPerEval = kSpeedSteps + kMaxIntervals;  // 384
+  // Capturing a stop (finding the run, trimming it, copying it: at most kMaxIntervals each) and
+  // the final bracket over the levels (2 x kLevelsFitted).
+  static constexpr std::uint32_t kMaxOpsOverhead = 3U * kMaxIntervals + 2U * kLevelsFitted;
+  // The most work one poll(now, max_evals) does: the bound the step-cost test checks.
+  static constexpr std::uint32_t max_ops_per_poll(std::uint16_t max_evals) {
+    return static_cast<std::uint32_t>(max_evals == 0 ? kEvalsPerAnalysis : max_evals) * kMaxOpsPerEval +
+           kMaxOpsOverhead;
+  }
+
   explicit CoastDetector(const CoastConfig& config = CoastConfig{});
+
+  // As constructed with `config` (history and any unfinished analysis dropped), in place: the
+  // detector is over 1 kB, too large to assign from a temporary on a 3 kB stack.
+  void reset(const CoastConfig& config);
+  void reset() { reset(config_); }
+  // Forgets the pulse history (a coast in progress) but lets a fit already captured finish: its
+  // coast ended before whatever calls this.
+  void forget_history() {
+    clear();
+    has_last_ = false;
+  }
 
   // One accepted (debounced) reed pulse. Pulses at or before the previous one are ignored. A
   // gap of at least the stop timeout without a poll() in between starts a fresh history.
+  // During an analysis the pulse starts the next history; the captured coast is not touched.
   void on_pulse(std::uint64_t ticks);
 
-  // Returns a result exactly once per stop, when now - last pulse >= stop timeout; otherwise
-  // (also when now is earlier than the last pulse) nothing.
-  std::optional<CoastResult> poll(std::uint64_t now_ticks);
+  // Returns a result exactly once per stop. A stop is found when now - last pulse >= stop timeout
+  // (not when now is earlier than the last pulse). With max_evals = 0 the fit runs to completion
+  // and the result comes from the same call. Otherwise each call does at most max_evals cost
+  // evaluations of an analysis in progress (whatever `now` is) and returns the result from the
+  // call that completes it; busy() is true in between. A stop found while an analysis is still in
+  // progress is captured by the first call after that analysis has returned its result.
+  std::optional<CoastResult> poll(std::uint64_t now_ticks, std::uint16_t max_evals = 0);
+
+  // An analysis is captured and unfinished: poll() again soon to complete it.
+  bool busy() const { return fitting_; }
+
+  // Work done by the last poll(): operations (see kMaxOpsPerEval) and cost evaluations.
+  std::uint32_t last_poll_ops() const { return ops_; }
+  std::uint16_t last_poll_evals() const { return evals_; }
 
  private:
-  CoastResult analyse() const;
+  // The captured coast, as the fit sees it.
+  struct Captured {
+    std::array<std::uint32_t, kMaxIntervals> intervals{};  // coast intervals only, from index 0
+    int k = 0;                // coast intervals
+    float w0_ref = 0.0F;      // reference speed, rad/s
+    bool steady = false;      // steady_reference() of the run start, taken at capture
+  };
+  // Golden-section search of one level, resumable after every cost evaluation.
+  struct Search {
+    float lo = 0.0F;
+    float hi = 0.0F;
+    float x1 = 0.0F;
+    float x2 = 0.0F;
+    float f1 = 0.0F;
+    float f2 = 0.0F;
+    std::uint16_t eval = 0;  // evaluations done for this level, 0..kEvalsPerLevel
+  };
+
+  std::optional<CoastResult> capture();
+  std::optional<CoastResult> fit(std::uint16_t max_evals);
+  void eval_once();
+  CoastResult finish();
   bool steady_reference(int m) const;
   void clear();
 
@@ -85,6 +151,16 @@ class CoastDetector {
   std::uint16_t count_ = 0;  // intervals stored
   std::uint64_t last_ = 0;
   bool has_last_ = false;
+
+  // The analysis in progress (fitting_).
+  bool fitting_ = false;
+  Captured cap_{};
+  Search search_{};
+  std::array<float, kLevelsFitted> costs_{};
+  std::uint8_t level_ = 0;  // index of the level being fitted
+  std::uint8_t best_ = 0;   // index of the best level so far
+  std::uint32_t ops_ = 0;
+  std::uint16_t evals_ = 0;
 };
 
 }  // namespace xbike

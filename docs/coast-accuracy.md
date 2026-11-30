@@ -1,6 +1,7 @@
 # Coast-down level check: what it can and cannot tell (FW1.7)
 
-Module: `firmware/core/include/xbike/coast.h`, `src/coast.cpp`; tests `test/test_coast.cpp`.
+Module: `firmware/core/include/xbike/coast.h`, `src/coast.cpp`; tests `test/test_coast.cpp`,
+`test/test_coast_steps.cpp` (the fit in steps).
 Study: `test_coast.cpp` "accuracy study" (1 pulse/rev, runs in every `firmware/scripts/test.sh`,
 writes `firmware/core/build/coast_accuracy.csv`) and `firmware/core/test/tools/coast_ppr_study.sh`
 (2, 4, 8 pulses/rev, generated with `tools/fw/gen_golden.py --out <tmp>`, nothing committed).
@@ -25,8 +26,12 @@ writes `firmware/core/build/coast_accuracy.csv`) and `firmware/core/test/tools/c
   the best is >= 12, and the reference interval is within 10 % of the one before it (the rider
   was pedalling steadily, not giving one push). In words: the crank stopped within a revolution
   or two of a known, steady cadence, which only a strong brake does.
-- Cost: 16 levels x 26 model runs x (256 + k) steps, about 0.1 M float operations per stop; a few
-  ms on the nRF52840 FPU (estimate, not measured). RAM: 512 B ring of 128 intervals.
+- Cost: 16 levels x 26 model runs x (256 + k) steps, about 0.1 M float operations per stop: **128 ms
+  measured** on the board (one `h_tick`, 2026-11-30), not the "few ms" first estimated. So the fit runs
+  in steps of 8 model runs, one per Tick 7.8 ms apart (about 2.5 ms each, an estimate), and the result
+  comes about 0.4 s after the stop is found, bit-identical to the fit in one go
+  (`docs/firmware-architecture.md` 5.3, "the coast check in steps"; tests `test/test_coast_steps.cpp`).
+  RAM: 512 B ring of 128 intervals, plus 512 B for the captured coast and the search state.
 
 Replay of a recording: 10 pulses of steady pedalling at the record's start cadence, then the
 recorded pulses, then a poll at the stop timeout. This assumes the rider stops pushing exactly on a

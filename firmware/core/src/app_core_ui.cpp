@@ -67,7 +67,7 @@ void AppCore::ui_step(const UiResult& r, std::uint64_t now, CommandQueue& out) {
 // while flash writes are allowed (E6). The one path for every origin.
 TrustChange AppCore::rider_level(std::uint8_t level, LevelSetOrigin origin, std::uint64_t now, CommandQueue& out) {
   // P11, U22: the rider may have turned the knob, so a coast in progress no longer tells the level.
-  coast_ = CoastDetector(coast_cfg_);
+  coast_.reset();  // also drops a fit in progress
   const TrustChange c = trust_.on_level_set(level, LevelSource::Rider, now);
   if (c.level_changed) schedule_level_persist(level, now + cfg_.level_persist_delay_ticks);
   if (origin == LevelSetOrigin::Button) {
@@ -91,8 +91,10 @@ void AppCore::confirm_level(std::uint64_t now, CommandQueue& out) {
   }
   // DECISION: confirming a level that is already trusted leaves level_trust alone, so a VERIFIED
   // level stays VERIFIED at every ride start. It still counts as a rider decision for the coast
-  // check (the knob may have been turned to match the screen) and for the journal.
-  coast_ = CoastDetector(coast_cfg_);
+  // check (the knob may have been turned to match the screen) and for the journal: a coast in
+  // progress is discarded (P11). DECISION: a fit already running is not: its coast ended before the
+  // press, and with level and trust unchanged it counts as it did when the fit ran in one Tick (P13).
+  coast_.forget_history();
   log(JournalType::LevelSet, trust_.level(), static_cast<std::uint16_t>(LevelSetOrigin::Confirm), now, out);
 }
 

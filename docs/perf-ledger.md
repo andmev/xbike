@@ -445,6 +445,7 @@ why it was worth it.
 | Core timer ticks, button held / stuck after 60 s | <= 250 / 0 per minute | - | 240 / 0 |
 | Button press -> frame (tap) | <= 250 ms | <= 200 ms | design 20 + 150 ms; board _ |
 | Reed ISR -> handle latency | <= 5 ms max | <= 1 ms max | board _ |
+| One `AppCore::handle`, any event (`h_*` max) | <= 5 ms | - | coast fit step: 3 488 operations at most (core test), about 2.5 ms estimated; board _ (was 128 104 us in one `h_tick` before the fit ran in steps, section 10) |
 | Lost events | 0 | - | 0 (host and simulator) |
 | Queue high-water mark | <= 50 % of depth (16) | - | board _ |
 | Stack high-water mark, each thread | <= 85 % | <= 75 % | board _ |
@@ -718,3 +719,42 @@ Cost of the motion (bounded, never while idle; the model's `ticks_until_deadline
 
 The ride sessions subscribe the Watch before the display is on, so they contain no confirmation; the session numbers
 above are therefore the steady-state cost. Kept.
+
+## 10. The coast fit in steps (2026-11-30)
+
+Measured on the board (bench image, `perf:` `h_tick` max): one `AppCore::handle(Tick)` took **128 104 us**, every
+other Tick about 0.1 ms. Cause, by code reading: `CoastDetector::analyse` ran to completion inside the first Tick 4 s
+after the last reed pulse, after every stop of 4 s or more: 16 levels x 26 cost evaluations x (256 + k) integration
+steps. While it ran the cooperative app thread handled nothing, and nothing below it ran (Bluetooth host RX, the
+system work queue, the display thread).
+
+Change (`docs/firmware-architecture.md` 5.3, "the coast check in steps"): the fit is resumable; each handled Tick does
+at most `AppConfig::coast_evals_per_step` = 8 cost evaluations, and while a fit is in progress the core asks for a
+`Tick{Deadline}` 256 ticks (7.8 ms) after each step. Results bit-identical to the fit in one go (core tests
+`test_coast_steps.cpp`, `test_app_coast_steps.cpp`; `fuzz_coast`).
+
+The cost is counted, not timed (`CoastDetector::last_poll_ops()`: one per integration step, coast interval visited,
+capture loop pass and bracket pass), so the bound is deterministic and is a core test:
+
+| Measure | Before | After | How known |
+|---|---|---|---|
+| Cost evaluations in one handled event | 416 (the whole fit) | at most 8 | core test, every Tick of whole rides (`test_app_coast_steps.cpp`) |
+| Operations in one handled event, worst case | 416 x 384 + 416 = 160 160 | at most 8 x 384 + 416 = 3 488 (`max_ops_per_poll(8)`), checked on every step, also of the longest possible coast (126 intervals) | core test (`test_coast_steps.cpp`, "longest coast") |
+| Time of that event on the board | 128 104 us measured (`h_tick` max) | about 2.5 ms **estimated** (8/416 of 128 ms, plus the ~0.1 ms of a normal Tick); to be confirmed with `h_tick` max on the bench after a stop | estimate; board _ |
+| Stop found -> result | 0 (same Tick) | 51 gaps of 7.8 ms = 0.398 s in core time (test); on the board each gap starts after its step: about 51 x (7.8 + 2.5) ms = 0.53 s | core test; board estimate |
+| Core timer wake-ups per stop | 0 extra | +51 one-shot Ticks (52 steps, the first in the Tick that finds the stop), only after a stop; the 1 Hz Tick may take one of them | core test (`test_app_coast_steps.cpp`) |
+| Release image (`build.sh ble_only release -p`): flash / RAM | 180 780 B / 51 132 B | 181 280 B / 51 769 B | +500 B flash; +637 B RAM (512 B captured coast, the search state and the 16 level costs) |
+
+The sessions of section 2.4 have no stop inside their windows (the ride ends with the window), so their numbers do
+not change: `test_perf_replay.cpp` pins them and passes unchanged. A ride with a stop every few minutes adds about
+51 one-shot Ticks per stop, for example 10 stops per hour: 0.14 per minute on top of 62.4 (budget <= 65).
+
+Other work in a single event, by code reading (not changed here): the render of a changed view (at most 4 000 pixel
+writes, section 2.2, tens to a few hundred us), the buttons' catch-up after a late wake (at most about 240 repeat steps
+of a held button, well under 1 ms), the UI model's walk over its few timed transitions, and constant-time power,
+cadence, trust, battery and journal updates; at boot only, the 64-record journal deserialisation. None comes near
+5 ms. The list with bounds is in `docs/firmware-architecture.md` 3.3, "time per event".
+
+Bench check (to add to the integrator's list when the bench is next run): ride, stop for 5 s, and read `h_tick` max in
+the next `perf:` block: expected about 2.5 ms (it was 128 ms), and `tick_d` up by about 51 per stop.
+
