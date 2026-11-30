@@ -94,8 +94,9 @@ TEST_CASE("app_buttons: level changed by buttons mid-ride, power follows from th
 TEST_CASE("app_buttons: ride start with a stored level: power from the first second, LEVEL? is the frame") {
   Sim s;
   s.boot(product_boot(8));
+  s.idle(2 * kSec);  // the boot mark: its frames, then dark
   CHECK(s.display == UiBrightness::Off);
-  CHECK(s.frames == 0);
+  CHECK(s.frames == kBootSteps);
   s.start_pedalling(80);
   s.idle(1600 * kMs);
   REQUIRE(s.core.state() == DeviceState::Active);
@@ -149,6 +150,7 @@ TEST_CASE("app_buttons: first boot with no level: no power until a press, then l
 TEST_CASE("app_buttons: a press while the display is off only wakes it") {
   Sim s;
   s.boot(product_boot(8));
+  s.idle(2 * kSec);  // after the boot mark
   const std::size_t m = s.mark();
   s.press(ButtonId::Up);
   CHECK(s.core.trust().level() == 8);
@@ -183,9 +185,11 @@ TEST_CASE("app_buttons: a press while the display is off only wakes it") {
 TEST_CASE("app_buttons: the buttons' and the display's deadlines arm the timer, nothing polls") {
   Sim s;
   s.boot(product_boot(8));
+  s.idle(2 * kSec);  // after the boot mark
   // IDLE, display off: only the hourly battery sample is armed.
   REQUIRE(s.last(CommandType::ArmTimer) != nullptr);
-  CHECK(s.last(CommandType::ArmTimer)->c.arm_timer.delay_ticks == 3600 * kSec);
+  const Logged* hourly = s.last(CommandType::ArmTimer);
+  CHECK(hourly->t + hourly->c.arm_timer.delay_ticks == 3600 * kSec);
   // A press arms the debounce / chord deadlines, then the dim deadline 30 s after the press.
   s.press(ButtonId::Up);
   REQUIRE(s.last(CommandType::ArmTimer) != nullptr);
@@ -710,13 +714,15 @@ TEST_CASE("app_buttons: a Matter factory reset drops a pending button LevelSet r
 TEST_CASE("app_buttons: the first pulse wakes the display at once; pulses then never redraw it") {
   Sim s;
   s.boot(product_boot(8));
+  s.idle(2 * kSec);  // after the boot mark
+  const std::size_t m = s.mark();
   const std::uint64_t t = 5 * kSec;
   s.pulse(t, false);
-  REQUIRE(s.first(CommandType::DisplayPower) != nullptr);
-  CHECK(s.first(CommandType::DisplayPower)->t == t);
-  CHECK(s.first(CommandType::DisplayPower)->c.display_power.level == UiBrightness::Dim);
-  REQUIRE(s.first(CommandType::DisplayFrame) != nullptr);
-  CHECK(s.first(CommandType::DisplayFrame)->t == t);
+  REQUIRE(s.first(CommandType::DisplayPower, m) != nullptr);
+  CHECK(s.first(CommandType::DisplayPower, m)->t == t);
+  CHECK(s.first(CommandType::DisplayPower, m)->c.display_power.level == UiBrightness::Dim);
+  REQUIRE(s.first(CommandType::DisplayFrame, m) != nullptr);
+  CHECK(s.first(CommandType::DisplayFrame, m)->t == t);
   CHECK(frame_is(s, s.core.ui_view()));
   // Riding: at most one frame per Tick (the numbers refresh once a second), never one per pulse
   // (here 2 pulses a second).
@@ -760,5 +766,51 @@ TEST_CASE("app_buttons: bootloader when the hold ends on a full 1 Hz Tick: dark 
   s.idle(t0 + 11 * kSec - s.now);
   REQUIRE(s.bootloader);
   CHECK(s.display == UiBrightness::Off);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
+
+TEST_CASE("app_buttons: the boot mark: the name, dimmed, a few frames, then dark; never at a low-battery boot") {
+  Sim s;
+  s.boot(product_boot(8));
+  CHECK(s.core.ui_view().screen == UiScreen::Boot);
+  CHECK(s.display == UiBrightness::Dim);
+  REQUIRE(s.frames == 1);
+  CHECK(frame_is(s, s.core.ui_view()));
+  s.idle(2 * kSec);
+  CHECK(s.frames == kBootSteps);  // the off frame is not drawn: the panel is told Off instead
+  CHECK(s.display == UiBrightness::Off);
+  CHECK(s.frames_while_off == 0);
+  CHECK(s.deadline_ticks == kBootSteps);  // three wipe steps and the end: the core's own timer, nothing polls
+  const std::uint32_t wakes = s.deadline_ticks;
+  s.idle(3000 * kSec);
+  CHECK(s.deadline_ticks == wakes);  // and then nothing moves while idle
+
+  Sim low;
+  Boot b = product_boot(8);
+  b.battery_mv = 3250;
+  low.boot(b);
+  CHECK(low.frames == 0);
+  CHECK(low.count(CommandType::DisplayPower) == 0);
+}
+
+TEST_CASE("app_buttons: a Watch subscribing on a lit display: a short confirmation, the level unaffected") {
+  Sim s;
+  s.boot(product_boot(8));
+  s.start_pedalling(80);  // no Watch yet
+  s.idle(20 * kSec);
+  REQUIRE(s.core.ui_view().screen == UiScreen::Ride);
+  REQUIRE_FALSE(s.core.ui_view().ble_connected);
+  s.connect(1);
+  CHECK(s.core.ui_view().ble_connected);
+  CHECK(s.core.ui_view().connected_step == 1);
+  CHECK(frame_is(s, s.core.ui_view()));
+  // A press mid-confirmation steps the level at once.
+  s.press(ButtonId::Up);
+  CHECK(s.core.trust().level() == 9);
+  CHECK(s.core.ui_view().level == 9);
+  CHECK(frame_is(s, s.core.ui_view()));
+  s.idle(3 * kSec);
+  CHECK(s.core.ui_view().connected_step == 0);
+  CHECK(frame_is(s, s.core.ui_view()));
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }

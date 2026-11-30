@@ -22,7 +22,12 @@ enum class UiScreen : std::uint8_t {
   Info,         // firmware version, battery voltage, reset reason, address tail
   LowBattery,   // "LOW BATTERY"
   CheckLevel,   // "CHECK LEVEL": the trust machine is in CONFLICT
+  Boot,         // the boot mark: the product name, briefly, after power-on (dimmed)
 };
+
+// Frames of the two short animations (UiView::boot_step, UiView::connected_step).
+inline constexpr std::uint8_t kBootSteps = 4;
+inline constexpr std::uint8_t kConnectedSteps = 2;
 
 enum class UiBrightness : std::uint8_t { Off, Dim, Full };
 
@@ -40,6 +45,11 @@ struct UiView {
   std::uint8_t battery_percent = 0;  // 0..100
   bool charging = false;
   bool ble_connected = false;
+
+  // Motion (a few frames, each a real frame): the step of the boot mark (Boot only, 0..kBootSteps - 1) and of
+  // the "connected" confirmation (0 = not shown, 1..kConnectedSteps; on the screens with the status strip).
+  std::uint8_t boot_step = 0;
+  std::uint8_t connected_step = 0;
 
   // Burn-in protection: the whole picture is moved by this offset (each 0 or 1).
   std::uint8_t shift_x = 0;

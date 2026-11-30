@@ -23,6 +23,7 @@ void AppCore::ui_boot(const Boot& b) {
   }
   address_tail_ = b.address_tail;
   reset_reason_ = static_cast<std::uint8_t>(b.reset_reason);
+  display_.note(ui_.on_boot(now_));  // the boot mark
 }
 
 void AppCore::on_button(const ButtonEdge& b, std::uint64_t now, CommandQueue& out) {
@@ -117,6 +118,7 @@ UiStatus AppCore::ui_status() const {
   s.battery_percent = static_cast<std::uint8_t>(std::clamp(battery_.percent(), 0, 100));
   s.charging = battery_.is_charging();
   s.ble_connected = any_link();
+  s.ble_subscribed = any_subscriber(false) || any_subscriber(true);
   s.cadence_rpm = ride_rpm_;
   s.power_w = ride_watts_;
   s.power_valid = !safe_mode_ && trust_.watts_allowed();

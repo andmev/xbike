@@ -1,6 +1,7 @@
 #include "xbike/ui_model.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <tuple>
 
 namespace xbike {
@@ -30,7 +31,7 @@ auto fields(const UiView& v) {
   return std::tie(v.screen, v.brightness, v.level, v.cadence_rpm, v.power_w, v.power_valid,
                   v.safe_mode, v.battery_percent, v.charging, v.ble_connected, v.shift_x,
                   v.shift_y, v.fw_version, v.battery_mv, v.reset_reason, v.address_tail,
-                  v.bootloader_countdown_s);
+                  v.bootloader_countdown_s, v.boot_step, v.connected_step);
 }
 
 // Nothing is drawn while the display stays off.
@@ -39,10 +40,31 @@ bool redraw_needed(const UiView& before, const UiView& after) {
   return fields(before) != fields(after);
 }
 
+// The screens that carry the status marks, and so the "connected" confirmation.
+bool shows_status(UiScreen s) {
+  return s == UiScreen::Ride || s == UiScreen::LevelPrompt || s == UiScreen::CheckLevel;
+}
+
+// Frame `step` (0-based) of an animation that started at `start`, frames `period` apart, `steps` frames in all.
+std::uint8_t motion_step(std::uint64_t start, std::uint64_t period, std::uint8_t steps, std::uint64_t at) {
+  return static_cast<std::uint8_t>(std::min<std::uint64_t>((at - start) / period, steps - 1u));
+}
+
+// When the frame after the one shown at `at` starts, or kNoDeadline after the last frame.
+std::uint64_t next_step_at(std::uint64_t start, std::uint64_t period, std::uint8_t steps, std::uint64_t at) {
+  const std::uint64_t next = (at - start) / period + 1;
+  if (next >= steps || period > kNoDeadline / next) return kNoDeadline;
+  return add_sat(start, next * period);
+}
+
 }  // namespace
 
 UiModel::UiModel(const UiConfig& config) : cfg_(config) {
   cfg_.shift_ticks = std::max<std::uint64_t>(cfg_.shift_ticks, 1);
+  // A step is at least one tick (its deadlines never repeat) and at most the whole animation.
+  cfg_.boot_step_ticks = std::clamp<std::uint64_t>(cfg_.boot_step_ticks, 1, std::max<std::uint64_t>(cfg_.boot_ticks, 1));
+  cfg_.connected_step_ticks =
+      std::clamp<std::uint64_t>(cfg_.connected_step_ticks, 1, std::max<std::uint64_t>(cfg_.connected_ticks, 1));
 }
 
 // --- Inputs -------------------------------------------------------------------------------------
@@ -109,10 +131,26 @@ UiResult UiModel::on_pulse(std::uint64_t ticks) {
   return finish(before, UiResult{});
 }
 
+UiResult UiModel::on_boot(std::uint64_t ticks) {
+  const UiView before = view_;
+  const std::uint64_t t = advance(ticks);
+  if (!on_) {
+    boot_at_ = t;
+    boot_until_ = add_sat(t, cfg_.boot_ticks);
+  }
+  return finish(before, UiResult{});
+}
+
 UiResult UiModel::set_status(const UiStatus& raw, std::uint64_t ticks) {
   const UiView before = view_;
-  advance(ticks);
+  const std::uint64_t t = advance(ticks);
   const UiStatus status = sanitized(raw);
+  if (!status.ble_subscribed) {
+    connected_until_ = 0;
+  } else if (!status_.ble_subscribed && on_) {
+    connected_at_ = t;
+    connected_until_ = add_sat(t, cfg_.connected_ticks);
+  }
   // DECISION: "LOW BATTERY below 3.50 V" means any state other than OK (WARNING and below).
   // Raised while the display is off it waits; the wake raises it afresh anyway.
   if (!battery_low(status.battery)) {
@@ -138,7 +176,7 @@ UiResult UiModel::poll(std::uint64_t now_ticks) {
 }
 
 std::uint64_t UiModel::ticks_until_deadline(std::uint64_t now_ticks) const {
-  std::uint64_t due = std::min(next_transition(), countdown_due(now_));
+  std::uint64_t due = std::min({next_transition(), countdown_due(now_), motion_due(now_)});
   if (brightness(now_) == UiBrightness::Full) due = std::min(due, full_until_);  // Full -> Dim
   if (due == kNoDeadline) return kNoDeadline;
   return due > now_ticks ? due - now_ticks : 0;
@@ -197,13 +235,15 @@ bool UiModel::keep_on(std::uint64_t at, std::uint64_t keep) {
 
 void UiModel::wake(std::uint64_t at) {
   on_ = true;
+  boot_until_ = 0;       // a wake ends the boot mark
+  connected_until_ = 0;  // and never continues a confirmation from an earlier wake
   // DECISION: the offset carries on where it stopped, so short wakes do not all wear offset 0.
   next_shift_at_ = add_sat(at, cfg_.shift_ticks);
   if (battery_low(status_.battery)) raise(kLowBattery);
 }
 
 UiBrightness UiModel::brightness(std::uint64_t at) const {
-  if (!on_) return UiBrightness::Off;
+  if (!on_) return booting(at) ? UiBrightness::Dim : UiBrightness::Off;
   return at < full_until_ ? UiBrightness::Full : UiBrightness::Dim;
 }
 
@@ -293,7 +333,7 @@ void UiModel::compose(std::uint64_t at) {
                                                       UiScreen::CheckLevel, UiScreen::LevelPrompt};
   const std::size_t m = top();
   if (!on_) {
-    view_.screen = UiScreen::Off;
+    view_.screen = booting(at) ? UiScreen::Boot : UiScreen::Off;
   } else {
     view_.screen = m == kMessageCount ? UiScreen::Ride : kMessageScreen[m];
   }
@@ -313,6 +353,25 @@ void UiModel::compose(std::uint64_t at) {
   view_.reset_reason = status_.reset_reason;
   view_.address_tail = status_.address_tail;
   view_.bootloader_countdown_s = view_.screen == UiScreen::Info ? countdown_s(at) : 0;
+  view_.boot_step =
+      view_.screen == UiScreen::Boot ? motion_step(boot_at_, cfg_.boot_step_ticks, kBootSteps, at) : std::uint8_t{0};
+  view_.connected_step =
+      shows_status(view_.screen) && confirming(at)
+          ? static_cast<std::uint8_t>(1 + motion_step(connected_at_, cfg_.connected_step_ticks, kConnectedSteps, at))
+          : std::uint8_t{0};
+}
+
+// The next tick at which the boot mark or the confirmation shows its next frame or ends.
+std::uint64_t UiModel::motion_due(std::uint64_t at) const {
+  std::uint64_t due = kNoDeadline;
+  if (booting(at)) {
+    due = std::min(next_step_at(boot_at_, cfg_.boot_step_ticks, kBootSteps, at), boot_until_);
+  }
+  if (shows_status(view_.screen) && confirming(at)) {
+    due = std::min({due, next_step_at(connected_at_, cfg_.connected_step_ticks, kConnectedSteps, at),
+                    connected_until_});
+  }
+  return due;
 }
 
 // Whole seconds left before BothHeld10s, rounded up, during the last `countdown_ticks`; else 0.

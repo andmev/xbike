@@ -77,9 +77,11 @@ TEST_CASE("app_core: normal boot starts BLE side first, then Matter, and restore
   CHECK(s.count(CommandType::PersistLevel) == 0);
   CHECK(s.journal_count(JournalType::Boot) == 1);
   CHECK(s.core.journal().at(0).arg8 == static_cast<std::uint8_t>(ResetReason::PowerOn));
-  // IDLE needs a timer for the next battery sample.
+  // IDLE needs a timer for the next battery sample (once the boot mark is over).
+  s.idle(2 * kSec);
   REQUIRE(s.last(CommandType::ArmTimer) != nullptr);
-  CHECK(s.last(CommandType::ArmTimer)->c.arm_timer.delay_ticks == 3600 * kSec);
+  const Logged* arm = s.last(CommandType::ArmTimer);
+  CHECK(arm->t + arm->c.arm_timer.delay_ticks == 3600 * kSec);
   CHECK(s.core.next_deadline() == 3600 * kSec);
   // Without a stored level there is nothing to report to Home.
   Sim n;
