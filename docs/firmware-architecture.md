@@ -43,7 +43,7 @@ working sensor that the rider cannot see. Everything else degrades step by step:
 | Pin absolute maximum VDD + 0.3 V [P]; the reed line carried 3.055 V from the console's pull-up (wiring Variant A) [M]; the console is removed (plan section 1) | 1 kΩ series resistor on D0; the device provides the pull-up itself and parks it while the magnet rests on the reed (`CONFIG_XBIKE_REED_PULLUP=y`, 5.1); `=n` remains for a bike that keeps its console |
 | P0.14 HIGH puts the full battery voltage on AIN7 [P] | P0.14 is an output LOW from the first line of `main`, held by a devicetree gpio-hog, enforced by `tools/fw/check_p014.py` in CI (E1) |
 | The display and both buttons share the board's **3V3 and GND**. The 3V3 rail comes from the board's SGM2040 regulator (250 mA) [P]; the display module has its own 3.3 V regulator (marking 662K) and 4.7 kΩ bus pull-ups to that regulator's output (plan section 3) | the display cannot be switched off electrically: it is put to sleep by command and its sleep current counts in the battery budget (X8); VCC never from 5V or BAT |
-| The display is on **I2C `i2c1`, SDA P0.04 (D4), SCL P0.05 (D5)**, 400 kHz, address `0x3C` (plan 4.1) [H: confirm the pinctrl of the `xiao_ble` board in FW3.6] | no internal pull-ups on these pins (the module has them) |
+| The display is on **I2C `i2c1`, SDA P0.04 (D4), SCL P0.05 (D5)**, 400 kHz, address `0x3C` (plan 4.1) [H: confirm the pinctrl of the `xiao_ble` board in FW3.6] | internal pull-ups (about 13 kΩ) on both pins while the bus is active, none while it sleeps; the module's own 4.7 kΩ pull-ups are still expected for 400 kHz (5.4) |
 | The reed (P0.02), button UP (P0.03), button DOWN (P0.28) and the reserved third button (P0.29) are all on **GPIO port 0** | one `sense-edge-mask` on `gpio0` gives low-power wake-up for all of them through the PORT event (5.1, 5.4) |
 | Apple Watch shows the device name only when it is in the advertising packet itself [M] | the name "Xbike" is in both the advertising data and the scan response (5.2) |
 | Zephyr's `native_sim` tests do not run on macOS [P]; nothing is installed on the Mac (owner's rule) | every build and test runs in a Linux container (`firmware/scripts/*.sh`); all logic lives in a Zephyr-free core |
@@ -417,7 +417,13 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   Known limit: at level 16 the model gives 330 W at 90 rpm and about 512 W at 120 rpm (`docs/findings.md`), so a
   rider above about 118 rpm at level 16 trips it legitimately (P12); one press confirms the level.
 - **Coast-down check, shadow mode.** When the rider stops pedalling and the flywheel coasts to a stop, `coast` fits
-  the deceleration to the brake model. With **one pulse per revolution** this is weak (`docs/coast-accuracy.md`):
+  the deceleration to the brake model. Cost (measured 2026-11-30, `docs/perf-ledger.md` 2.5.1): the fit runs inside
+  `AppCore::handle` of the first tick 4 s after the last pulse (16 levels × 26 cost evaluations × 256 integration
+  steps) and took **128 ms** on the board, on the cooperative app thread. No pulse is lost (the ISR stamps the edges,
+  the 32-deep queue holds them), but it runs after every stop of 4 s or more, also in the middle of a ride, and the
+  CSC notification of that tick goes out up to about 128 ms late (risk K22). Flash writes on the app thread
+  (journal records, a level change) can also fall in a ride: tens of ms while connected, up to about 1 s on the rare
+  NVS garbage collection (5.3, `store_settings.cpp`). With **one pulse per revolution** this is weak (`docs/coast-accuracy.md`):
   of 95 recorded coasts only 18 give a level, all at levels 1–8 coasted from about 70–100+ rpm (≥ 4 pulses), all
   exact; 9 more give "heavy (≥ 12)" at levels 14–16; levels 9–13 and slow coasts give nothing. Feet resting on the
   pedals over-estimate (+1.4 levels at +30 % friction). So the check starts in **shadow mode**
@@ -437,13 +443,24 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 - Driver: Zephyr's SSD1306 display driver (`drivers/display/display_ssd1306.c`, compatible `solomon,ssd1306`) through
   the display API (write, set contrast, blanking on/off) [P: read in the NCS v3.4.2 sources]. Its init sequence
   (display off, clock, precharge, VCOMH, multiplex, COM pins, segment remap and COM scan direction, charge pump
-  `8D 14`, then `33`, contrast, display on) runs once: the node is `zephyr,deferred-init` and the display thread calls
-  `device_init()`, so boot never waits for the bus. The driver has no re-initialisation entry point. The `33` after
+  `8D 14`, then `33`, contrast, display on) runs on the display thread: the node is `zephyr,deferred-init` and the
+  display thread calls `device_init()`, so boot never waits for the bus. It first waits until 100 ms of uptime
+  (`ready-time-ms = <100>`, binding default 10 ms) for the module's regulator and the panel to power up. The driver
+  has no re-initialisation entry point (no deinit function, so `device_deinit()` returns `-ENOTSUP`), and the kernel
+  refuses a second `device_init()` (`-EALREADY`) even after a failed one. So a failed start-up is retried by clearing
+  the kernel's record of the failed init (`dev->state->initialized`, `init_res`; only for a device whose init
+  failed) and calling `device_init()` again, which runs the driver's whole init again (`zephyr_panel.cpp`,
+  DECISION with the source lines; proven on `native_sim` with a deferred device whose init fails twice). The `33` after
   `8D 14` is the driver's `SSD1306_SET_PUMP_VOLTAGE_90` (pump voltage 9.0 V); that command (`30`–`33`) exists in the
   SH1106 datasheet, not in the SSD1306 command table, where `8D` takes only the one argument `14`. An SSD1306 should
   ignore it [H: confirm at first light on this module, FW3.8].
   Orientation is set in the devicetree (`segment-remap` + `com-invdir`; delete both to turn the picture 180°).
-- Bus: `i2c1`, SDA P0.04 (D4), SCL P0.05 (D5), 400 kHz, no internal pull-ups. Nothing else is on this bus. (The Sense
+- Bus: `i2c1`, SDA P0.04 (D4), SCL P0.05 (D5), 400 kHz. The overlay adds the internal pull-ups (about 13 kΩ,
+  `bias-pull-up` in `i2c1_default`; the sleep state stays input-disconnected without pull) so that a module without
+  pull-ups is not silently "no display" and an empty bus idles high (a bring-up attempt then ends with a quick
+  address NAK). They are too weak for 400 kHz on their own (rise time ≈ 0.55 µs at 50 pF against the 0.30 µs
+  fast-mode limit; 0.15 µs together with the module's 4.7 kΩ): **the module's own pull-ups are still expected**.
+  Nothing else is on this bus. (The Sense
   variant's IMU is on another bus and stays off [H].) The board file selects the legacy TWI driver; the overlay
   switches `i2c1` to TWIM (EasyDMA, one interrupt per transaction, no interrupt lock during a transfer) with a
   257-byte concatenation buffer: the driver sends the control byte and the data as two messages that TWIM joins
@@ -486,7 +503,8 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   Datasheet sleep current of the controller is at most 10 µA [datasheet]; the module's regulator adds its quiescent
   current; the whole module is measured in X8 [H]. Before System OFF and the bootloader restart the core sends
   `DisplayPower{off}`, and the dispatcher waits up to 300 ms (`Display::wait_idle`) until the panel is blank and the
-  bus asleep (D14). The power and bootloader adapters know nothing of the display.
+  bus asleep (D14). That wait never sits out a back-off pause: a wanted Off gets one attempt inside the pause.
+  The power and bootloader adapters know nothing of the display.
 - Error handling: every call is bounded in time; an error is counted and the frame dropped; the next frame is tried
   normally, as the whole panel (see partial updates). After 3 failures in a row the adapter recovers the bus
   (`i2c_recover_bus`) and leaves it alone for 5 s (`XBIKE_DISPLAY_BACKOFF_MS`), then one attempt per pause until a
@@ -494,9 +512,17 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   or after 5 s; a wake that finds the panel content unknown rewrites it at once, one attempt, without waiting for
   those 5 s (no stale picture at the moment the rider looks). The panel is not re-initialised (the driver cannot): the whole-panel writes above and the contrast
   sent at every wake repair a corrupted picture or brightness, but a panel that lost its configuration
-  (a reset by a loose wire, D11, D19) stays wrong until the device restarts. An absent display disables the adapter;
-  the device works without it (D1). Counters (frames written, skipped, dropped, whole-panel writes, errors, pauses,
-  disabled) are read with `display_stats()` for diagnostics.
+  (a reset by a loose wire, D11, D19) stays wrong until the device restarts. A display that does not come up at
+  start-up (absent, a loose wire, a slow power-up, a NAK) disables the adapter's bus traffic, not the search: the
+  display thread tries the bring-up again every 5 s (`XBIKE_DISPLAY_BACKOFF_MS`) for as long as it fails, with the
+  bus asleep in between, and a panel that answers later comes up asleep and cleared as at boot and then shows the
+  newest request (D1). Requests meanwhile cost the app thread a mailbox copy and nothing else, and
+  `wait_idle()` does not wait (except for an attempt in progress). Cost with no panel fitted: 12 wake-ups per
+  minute of well under 1 ms each (`docs/perf-ledger.md` section 2.7). Counters (frames written, skipped, dropped,
+  whole-panel writes, errors, pauses, start-up retries, disabled / searching) are read with `display_stats()` and
+  printed in the repeated boot summary of debug-class builds (`main.cpp`).
+- Power-on: the panel RAM holds random data at power-up and the driver's init ends with the display on, so a brief
+  flash of random pixels before the display thread blanks and clears the panel is possible and harmless.
 - Burn-in: dim while riding (default Q10), off when idle, the one-pixel shift once per minute, the inverted prompt
   only for 15 s, few static pixels (small icons and labels).
 
@@ -774,7 +800,7 @@ unchanged. The product build never posts Home events and never executes Home com
 ### 7.8 Display (family D, implemented FW3.3, FW3.6)
 | # | Case | Expected behavior | Level |
 |---|---|---|---|
-| D1 | Display absent at boot (not fitted, wrong address, broken wire) | the adapter disables itself and counts it; the device works blind (cadence, power with the remembered level, buttons still change the level) | S, HW |
+| D1 | Display absent at boot (not fitted, wrong address, broken wire, slow power-up) | the adapter sends nothing to the bus and counts it; the device works blind (cadence, power with the remembered level, buttons still change the level); the bring-up is retried every 5 s for ever, so a panel that answers later comes up without a reboot, with the newest frame | S, HW |
 | D2 | I2C NACK on one write | the frame is dropped and counted; the next frame is written normally; the app thread never waits | S |
 | D3 | NACK on every call (display removed while running) | after 3 failures in a row: recovery, then one attempt per 60 s (proposed); no effect on cadence or the radio | S |
 | D4 | SDA or SCL stuck low | each transfer ends at its timeout [H: TWIM timeout in NCS v3.4.2]; bus recovery tried, then back-off; reed timestamps and notifications on time | S, HW |
@@ -787,7 +813,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | D11 | Garbage on the screen after a glitch (ESD, the panel lost its init) | full frames only, re-initialised at every wake and after errors: the glitch lasts at most until then | S, HW |
 | D12 | The contrast command fails | the brightness stays as it was; counted; retried with the next state change, never in a loop | S |
 | D13 | The blank (sleep) command fails | retried at the next state change and every 60 s while the display should be off (proposed); counted (battery cost) | S |
-| D14 | System OFF with the panel lit | `DisplayPower{off}` is sent before `EnterLowBattery` and `EnterBootloader`; the dispatcher (`AppThread::execute`) waits up to 300 ms for the display thread (`Display::wait_idle`) and then shuts down whatever the result; also at boot while the panel is still being brought up; an absent display costs no wait | U, S |
+| D14 | System OFF with the panel lit | `DisplayPower{off}` is sent before `EnterLowBattery` and `EnterBootloader`; the dispatcher (`AppThread::execute`) waits up to 300 ms for the display thread (`Display::wait_idle`) and then shuts down whatever the result; also at boot while the panel is still being brought up; during a back-off pause the Off gets one attempt (no waiting out the pause); an absent display costs no wait (only a bring-up attempt in progress is waited for) | U, S |
 | D15 | Burn-in from static content | dim, pixel shift, off when idle, short prompts; inspected after months of use | U, HW |
 | D16 | Sleep current of the display higher than expected | measured in X8 / FW5.3; fallback: switch the display's VCC with a transistor (K13) | HW |
 | D17 | The display thread hangs in the driver | cadence, power and the watchdog unaffected; a frame-age counter shows it (planned) | S |
@@ -920,6 +946,7 @@ is the reed-switch case family).
 | K19 | The Watch does not reconnect after the device slept | medium | a pause longer than 10 min mid-workout is a FW4.4 test | R9 |
 | K20 | The charger's safety timer ends before the cell is full | low | documented; replug USB or 100 mA (option exists, off today; Q14 pending) | R11 |
 | K21 | The display is the cause of a crash loop, and safe mode keeps it running | low | safe mode shows a notice (FW3.4); if a display fault is ever seen to cause resets, safe mode leaves the display off (not decided in FW3.4: no display fault has been seen; revisit with FW3.6 / FW3.8) | — |
+| K22 | The coast analysis (128 ms of CPU on the app thread, after any stop of 4 s or more) or a flash write / NVS garbage collection (up to about 1 s) during a ride delays a cadence notification and the Bluetooth host thread | low to medium: one late notification (data cumulative and correct, nothing lost); not yet observed with a Watch | measured on the board without a Watch (perf ledger 2.5.1); if it shows: a cheaper fit (fewer steps or iterations) or the analysis off the app thread | — |
 
 Risks of the old main line that now belong to the optional track: K1 (Matter and Bluetooth do not fit or coexist),
 K2 (the Home look, settled by X1), K7 (Apple hubs slow to recover) — appendix A.6.

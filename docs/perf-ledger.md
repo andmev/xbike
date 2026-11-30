@@ -262,30 +262,82 @@ in a thread switch); it cannot count wake-ups, and interrupts handled without le
 thread (most controller events) are charged to idle. Those need a current trace or a logic
 analyser.
 
-### 2.5 On the board (blanks: to be filled by the integrator, section 6)
+### 2.5 On the board (bench image of `develop` 4751ce2, no panel fitted; details in 2.5.1)
+
+"-" = not measured yet: everything on the I2C bus needs a panel, and the stack marks must be taken again with one.
 
 | Metric | Baseline | Spread | Needs the display? |
 |---|---|---|---|
-| `AppCore::handle`, reed edge (`h_reed`) avg / max | _ | _ | no |
-| `AppCore::handle`, 1 Hz tick incl. render (`h_tick`) avg / max | _ | _ | no |
-| `AppCore::handle`, button edge (`h_btn`) avg / max | _ | _ | no |
-| executing one event's commands (`exec`) avg / max | _ | _ | no (with the panel: plus the 1 kB mailbox copy only) |
-| `render()` of the shown view (`render`) avg / max | _ | _ | no |
-| reed ISR stamp -> handle (`reed_lat`) avg / max | _ | _ | no |
-| button press -> DisplayFrame (`btn_frame`) avg / max | _ | _ | no |
-| event queue high-water mark (`qhw`), lost events (`lost_total`) | _ | _ | no |
-| CPU busy (`cpu_pm`), riding / idle | _ | _ | no |
-| stack high-water app / display (`stk_app`, `stk_disp`) | _ | _ | display: yes (its stack is used by the I2C path) |
-| display write of one frame, tick clock (`disp_wr`) min / avg / max | _ | _ | **yes** |
-| display write of the whole panel (`disp_full`) min / avg / max | _ | _ | **yes** |
-| frames sent as a rectangle / skipped as identical per minute (`disp_part`, `disp_skip`) | _ | _ | **yes** |
-| display bus-active s/hour and driver time per I2C transaction (`parse_perf.py`, from `disp_wr`, `disp_bytes`, `disp_tx`) | _ | _ | **yes** |
-| the same on the DWT clock (`disp_wr_cpu`), cross-check | _ | _ | **yes** |
-| watchdog-feed wake-ups (`wdt_wake`) per minute, idle | _ | _ | no |
-| cost of the perf hook itself (`hook_ns`) | _ | _ | no |
-| bytes to the display per minute (`disp_bytes`) | _ | _ | **yes** (without a panel the adapter disables itself: 0) |
-| panel lit / blanked time (`panel_on_ms`, `panel_off_ms`) | _ | _ | **yes** |
-| average current, idle / riding | _ | _ | needs a current meter (not in this package) |
+| `AppCore::handle`, reed edge (`h_reed`) avg / max | 87.3 / 2 842 us (n 1 481) | - | no |
+| `AppCore::handle`, 1 Hz tick incl. render (`h_tick`) avg / max | 868 / 128 104 us (n 720) | block averages 79 .. 2 351 us (the 128 ms tick: 2.5.1) | no |
+| `AppCore::handle`, button edge (`h_btn`) avg / max | - (no press in the capture) | - | no |
+| executing one event's commands (`exec`) avg / max | 6.4 / 3 021 us | - | no (with the panel: plus the 1 kB mailbox copy only) |
+| `render()` of the shown view (`render`) avg / max | 2 249 / 3 068 us (n 37) | - | no |
+| reed ISR stamp -> handle (`reed_lat`) avg / max | 133 / 213 us | - | no |
+| button press -> DisplayFrame (`btn_frame`) avg / max | - (no press) | - | no |
+| event queue high-water mark (`qhw`), lost events (`lost_total`) | 2, 0 | - | no |
+| CPU busy (`cpu_pm`), riding / idle | 3 permille over the fake-reed cycle | 3 .. 6 | no |
+| stack high-water app / display (`stk_app`, `stk_disp`) | 1 052 / 3 072 B, 456 / 2 048 B | - | display: yes (no panel: the display thread was idle; re-measure with a panel before sizing) |
+| display write of one frame, tick clock (`disp_wr`) min / avg / max | - | - | **yes** |
+| display write of the whole panel (`disp_full`) min / avg / max | - | - | **yes** |
+| frames sent as a rectangle / skipped as identical per minute (`disp_part`, `disp_skip`) | - | - | **yes** |
+| display bus-active s/hour and driver time per I2C transaction (`parse_perf.py`, from `disp_wr`, `disp_bytes`, `disp_tx`) | - | - | **yes** |
+| the same on the DWT clock (`disp_wr_cpu`), cross-check | - | - | **yes** |
+| watchdog-feed wake-ups (`wdt_wake`) per minute, idle | 0/min | - | no |
+| cost of the perf hook itself (`hook_ns`) | 6 683 ns avg | - | no |
+| bytes to the display per minute (`disp_bytes`) | 0 (no panel) | - | **yes** (without a panel nothing reaches the bus: 0) |
+| panel lit / blanked time (`panel_on_ms`, `panel_off_ms`) | - | - | **yes** |
+| average current, idle / riding | - | - | needs a current meter (not in this package) |
+
+#### 2.5.1 On-board capture, 2026-11-30, no panel fitted
+
+Bench build of `develop` 4751ce2 on the real XIAO nRF52840 Sense, no display fitted, 12 one-minute blocks, parsed
+with `tools/fw/parse_perf.py`. The fake reed ran its 305 s cycle. Measured values:
+
+- `AppCore::handle`: reed edge n 1 481, avg 87.3 us, max 2 842 us; tick n 720, avg 868 us, max 128 104 us (block
+  averages 79 .. 2 351 us); battery sample n 3, avg 2 356 us, max 2 799 us.
+- Executing one event's commands: avg 6.4 us, max 3 021 us. Perf hook cost: avg 6 683 ns.
+- Reed edge ISR stamp -> handle: avg 133 us, max 213 us.
+- `render()` of the shown view: n 37, avg 2 249 us, max 3 068 us.
+- Rates: events 185/min (127 .. 231); commands 6.0/min; 1 Hz ticks 60/min; watchdog-feed wake-ups 0/min; frames
+  3.0/min; display bytes / transactions 0 (no panel); display write errors 0; render mismatches 0.
+- Event queue high-water 2; events lost 0; CPU busy 3 permille (3 .. 6).
+- Stack high-water: `stk_app` 1 052 / 3 072 B, `stk_disp` 456 / 2 048 B. The display thread was idle because no
+  panel answered: **re-measure with a panel before sizing any stack**.
+
+Still unmeasured: everything on the I2C bus (frame write times, bus-active time, the per-transaction time), the
+stack marks with a panel, the button rows, the average current.
+
+**The single 128 ms tick (window around uptime 250-310 s).** It is not flash. `h_tick` times `AppCore::handle`
+alone (`app_thread.cpp`: the stamps around `core_.handle()`; the commands, a store write among them, are timed
+separately by `exec`, max 3 ms). The window contains the fake reed's switch to "phase idle" at 305 s: the pulses
+stop, and 4 s after the last one (`CoastConfig::stop_timeout_ticks`) the next tick's `AppCore::on_tick` ->
+`poll_coast` -> `CoastDetector::poll` runs the **coast analysis** (`core/src/coast.cpp` `analyse()`): for each of the
+16 levels a golden-section search of 24 iterations (26 cost evaluations), each integrating the spin-down model over
+256 speed steps with two float divisions per step: 16 x 26 x 256 = 106 496 steps, about 75 cycles each at 64 MHz,
+about 125 ms. It runs once per stop of 4 s or more, whatever the activity state. Its result is journaled
+(`CoastEstimate`, a `JournalPersist` command: a flash write, inside `exec`, not inside this 128 ms).
+- **No reed pulse can be lost.** The reed ISR stamps each edge with its own time (`ReedEdge` carries it), and only
+  the ISR and the higher-priority threads run while the app thread computes (it is cooperative, `K_PRIO_COOP(7)`).
+  The fastest real cadence is 250 rpm = 4.2 pulses per second, i.e. at most 1 pulse (2 edges) in 128 ms, plus the
+  1 Hz tick; the event queue is 32 deep (high-water 2 in this capture). Cadence and the CSC revolution data stay
+  exact; only their processing waits.
+- **It can coincide with a ride.** The analysis does not wait for the ride to end: any pause of 4 s or more while
+  ACTIVE (a coast to a stop, a red light) triggers it, and pedalling may resume during it. On that tick the CSC
+  notification is pushed first (`on_tick`: `notify()` before `poll_coast()`), but it is executed only after
+  `handle()` returns, so **that cadence notification goes out up to about 128 ms late**; the Bluetooth host RX
+  thread (`K_PRIO_COOP(8)`) and the system work queue also wait that long. The data stay correct (cumulative
+  revolutions and event time, B1), and the controller keeps the connection; the Watch sees one late
+  notification. **Open risk** (not explained away): not measured with a Watch connected; if it shows on the Watch,
+  the fix is a cheaper search (fewer speed steps or iterations) or running the analysis off the app thread.
+- **Flash writes during pedalling also happen**, separately from this tick: a `CoastEstimate` record after every such
+  stop, `TrustStateChanged`, `PowerClampHigh`, and `PersistLevel` after a level change by the buttons, all executed
+  on the app thread while ACTIVE. Each is a few MPSL flash operations that wait for radio gaps: tens of ms while
+  connected (measured here without a connection: `exec` max 3 ms); the rare NVS garbage collection (about once per
+  1-2 weeks) can take up to about 1 s of wall time (`store_settings.cpp`), and every notification due meanwhile
+  waits for it. With `CONFIG_SOC_FLASH_NRF_PARTIAL_ERASE` the CPU itself stalls at most about 3 ms per slice. **Open
+  risk**: worst-case added delay to a cadence notification about 1 s on a garbage collection during a ride
+  (queue 32 deep: about 7 s of pulses and ticks, so nothing is lost); not measured on the board.
 
 ### 2.6 After R4: display efficiency (host; `perf_host.sh`, deterministic; release sizes from `build.sh`)
 
@@ -330,6 +382,27 @@ Cost elsewhere (deterministic or host):
   minute riding after R4" assumed fewer I2C interrupts per frame; partial updates cut bytes, not
   transactions, so it is not met (reed 163 + core timers 62 dominate anyway).
 
+### 2.7 Start-up retry with no panel fitted (review A, 2026-11-30)
+
+A panel that does not answer at start-up is tried again every `XBIKE_DISPLAY_BACKOFF_MS` = 5 s for ever
+(`display_engine.cpp` `search()`). Idle cost with **no panel fitted** (estimate from the code path, not measured):
+- **Wake-ups: 12 per minute** (one display-thread wake-up per attempt; app-thread requests do not wake it).
+- **Per attempt**: TWIM resume (pinctrl default state, internal pull-ups on), `device_init()` -> `ssd1306_init()`:
+  the ready-time wait is an absolute 100 ms of uptime, long past; the first command (display off, 2 bytes) is
+  NAKed at the address byte: start + 9 clocks + stop at 400 kHz = **about 25 us of bus time**; the driver returns
+  -EIO; TWIM suspended again. CPU awake roughly 0.1 ms per attempt (two context switches, the PM calls, the
+  driver's error path) -> about **1.2 ms of CPU and 0.3 ms of bus time per minute**, < 0.03 permille CPU. The
+  internal pull-ups draw current only while a line is low, i.e. during those 25 us.
+- Without the internal pull-ups an empty bus could float low and each attempt would wait out the 100 ms transfer
+  timeout instead (still on the display thread only); review B removes that case.
+- Verdict: negligible next to the 1 Hz core tick and the radio, so the fixed 5 s interval stays (no growing
+  interval). Cadence and Bluetooth are unaffected: the attempts run on the display thread (preemptible priority 10,
+  below the app, Bluetooth and work-queue threads), and the simulator test `test_an_absent_panel_costs_one_attempt_per_backoff` shows that a
+  minute of requests and `wait_idle()` calls never waits.
+- Release size: flash 180 780 -> 181 068 B (+288 B: the retry loop, the Off attempt during a pause, the device
+  state reset), RAM unchanged (51 132 B). Board check: the boot summary's `retries` grows by 12 per minute with no
+  panel fitted.
+
 ## 3. Attempts
 
 One row per optimization tried, kept or reverted. Numbers against section 2 (or the last kept row),
@@ -349,6 +422,7 @@ same command, same session.
 | 2026-11-30 | R4 | - (harness only) | Step 4 alternatives: cap 512 / 128 | release RAM; ride s/hour | host | 3 | 512: -512 B, 6.65 / 7.61 / 8.56; 128: -896 B, 6.82 / 7.96 / 9.10 | not adopted | 512 saves less RAM; 128 doubles the transactions of the shift frame for 128 B more |
 | 2026-11-30 | R4 | - (not built) | Drop a 1 kB buffer of the display engine (two mailbox slots + the page frame) | release RAM | design review | - | - | not done | the page frame is now the shadow the diff needs; of the two slots, the app thread fills one while the display thread converts the other, so one slot would make the app thread wait for a conversion (the mailbox's rule: it never waits). The converted slot already serves as the repack buffer |
 | 2026-11-30 | R4 | 1b91f9b | Step 5: bench counters for the display (block v=2: `disp_full`, `disp_part`, `disp_skip`, `disp_tx`); `parse_perf.py` derives bus s/hour and the per-transaction time | release size | `build.sh` | 1 | release unchanged (178 240 / 51 563) | kept | needed to confirm the result on the board (section 6) |
+| 2026-11-30 | review A-C | 2d64ae0 | Retry a failed display start-up every 5 s (no reboot needed), one Off attempt inside a back-off pause, internal I2C pull-ups, `ready-time-ms` 100 | idle wake-ups and bus time with no panel; release size | estimate from the code path (2.7); `build.sh` | 1 | +12 wake-ups/min, about 0.3 ms bus and 1.2 ms CPU per minute; flash 180 780 -> 181 068 (+288), RAM 0 | kept (robustness) | a loose wire or slow power-up at boot no longer costs the display until reboot |
 
 ## 4. Budgets
 
@@ -459,7 +533,7 @@ advance while code runs); only counts and sleeps are meaningful there.
    hand-off to the adapter), `tick_p`, `tick_d`, `qhw`, `lost_total`, `cpu_pm`, `stk_app`.
    Need the display: `disp_wr`, `disp_full`, `disp_part`, `disp_skip`, `disp_tx`, `disp_bytes`,
    `panel_on_ms`/`panel_off_ms` and `stk_disp` (without a panel the adapter's `start()` fails and it
-   disables itself, so these read 0).
+   sends nothing to the bus and only retries the bring-up every 5 s, so these read 0).
 6. With the panel fitted, check the display (R4). `parse_perf.py` prints "driver time per I2C
    transaction" (total `disp_wr` time minus the wire time of `disp_bytes` and `disp_tx` at 400 kHz,
    divided by `disp_tx`): record it; it selects the column of the sensitivity tables in 2.3 and

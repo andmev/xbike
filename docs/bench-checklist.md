@@ -163,7 +163,7 @@ mouse double-click** (the window is about half a second; a slow second press onl
 it waits:
 
 ```
-firmware/scripts/flash.sh --wait 30 firmware/out/ble_only-release.uf2
+firmware/scripts/flash.sh --wait 30 firmware/out/ble_only-bench.uf2
 ```
 
 **See**: "Copied ... The board reboots by itself." and the drive disappears. **If not**: see section 8
@@ -179,6 +179,23 @@ firmware/scripts/flash.sh --wait 30 firmware/out/ble_only-release.uf2
 | INFO screen firmware line (`FW ...`) | shows the version | the same text: the **screen does not tell bench from release**; the USB port does |
 
 To read the console of the bench image: `cat /dev/cu.usbmodemXXXX` in a terminal (the name differs; use `ls`).
+
+**Read the boot summary, not the start-up lines.** The Mac opens the USB console a moment after the board starts,
+so the lines printed in the first fraction of a second (`ble: ready ...`, `display: not found ...`,
+`display: panel found`) are usually lost. The bench and debug images therefore print a **boot summary** of two lines
+5 s after boot and again every 60 s; every check below reads its fields:
+
+```
+boot summary: fw <version>, reset <reason>, ..., battery <mV> mV usb <0|1> charging <0|1>, ble <address> (random), up <s> s
+boot summary: display <found|not found|disabled>, errors <n>, retries <n>, frames <n>; serial <16 hex>; tx power controller <n> dBm, advertised <n> dBm
+```
+
+`display found`: the panel answered. `display not found`: no panel answered yet; the firmware tries again every 5 s
+(`retries` counts the attempts), so a panel connected later comes up by itself within 5 s. `display disabled`: an
+image built without the display. `errors` counts every failed display call (each failed attempt too).
+
+**At power-on** a brief flash of random pixels on the panel is possible (its memory holds noise until the
+firmware clears it, a fraction of a second later): harmless.
 The firmware version is also readable over Bluetooth (Device Information "Firmware Revision" and the Diagnostics
 service, `diagnostics.md`).
 
@@ -246,10 +263,10 @@ Run these in order. Use the stopwatch. "Level" is the large number.
 | 9 | Dim after 30 s | press a button, watch | full brightness; after **30 s** without a press it dims (while pedalling it stays on, dimmed) | [ ] |
 | 10 | Off after 60 s (**release** image) | release image, nothing pedalling: press a button, then leave it | full, dim after 30 s, **off 60 s** after the last press | [ ] |
 | 11 | Pixel shift each minute | look at a fixed spot (a corner of the level digit) for 3 minutes | the whole picture moves by one pixel about once per minute | [ ] |
-| 12 | Both held 10 s = bootloader | hold both buttons; INFO appears at 2 s; `UPDATE IN 5 ... 1` counts the last 5 s | the display goes off, the board restarts, the drive `XIAO-SENSE` appears on the Mac | [ ] |
+| 12 | Both held 10 s = bootloader | hold both buttons; INFO appears at 2 s; `UPDATE IN 5 ... 1` counts the last 5 s | the display goes off, the board restarts, the drive `XIAO-SENSE` appears on the Mac. **To get back:** press RESET once (the bootloader starts the installed firmware again), or copy an image with `flash.sh` (3.2) | [ ] |
 | 13 | Buttons held at boot do nothing | hold both buttons while plugging in USB | no bootloader; normal boot (U16) | [ ] |
 | 14 | Cadence stays steady while pressing | pair the Watch (section 5) or use nRF Connect on CSC, then press fast for 20 s | one CSC notification per second, no gap in the revolution counter | [ ] |
-| 15 | Console shows no display errors (bench) | `cat /dev/cu.usbmodemXXXX` for 2 minutes while pressing | a line `display: panel found`; **no** `display: ... failed` or `display: ... errors in a row` lines | [ ] |
+| 15 | Console shows no display errors (bench) | `cat /dev/cu.usbmodemXXXX` for 2 minutes while pressing; read the boot summary (3.3) at the start and at the end | both summaries say `display found, errors 0, retries 0`; **no** `display: ... failed` or `display: ... errors in a row` lines | [ ] |
 
 Important about the bench image and the 60 s rule: the fake reed script leaves only **50 s** without a pulse
 between cycles (30 s closing idle + 20 s opening idle), which is **less than 60 s**, so with the bench image the
@@ -350,8 +367,8 @@ On the bench image the device is ACTIVE (advertising) whenever the fake reed ped
 
 | # | Check | How | Pass | Result |
 |---|---|---|---|---|
-| H1 | TX Power Level on air is 0 dBm | run XbikeCheck; read the console | `found` line has `"tx_power":0`; console `ble: controller advertising TX power 0 dBm (as advertised)`; no `WRN ... advertised 0 dBm` | |
-| H2 | New Device Information fields | XbikeCheck `device_info` lines, run twice across a reflash | `serial` 16 hex digits (same as console `ble: ready, ... serial <S>`), `hardware` `xiao_ble/nrf52840`, `software` `NCS 3.4.2`; serial unchanged after reflash | |
+| H1 | TX Power Level on air is 0 dBm | run XbikeCheck; read the boot summary (3.3) | `found` line has `"tx_power":0`; boot summary `tx power controller 0 dBm, advertised 0 dBm` (the two equal; `controller unread` = the read failed: report it) | |
+| H2 | New Device Information fields | XbikeCheck `device_info` lines, run twice across a reflash | `serial` 16 hex digits (same as `serial <S>` in the boot summary, 3.3), `hardware` `xiao_ble/nrf52840`, `software` `NCS 3.4.2`; serial unchanged after reflash | |
 | H3 | Battery Level Status | the `2BED` line at connect | on USB: `"wired_power":"yes"`, and `charge_state` `charging` or `discharging_inactive`, `charge_level` `unknown` (on the battery: `discharging_active`, `good`). Plug or unplug USB during the run: a new `2BED` line, and no `2A19` line unless the percent changed. **No battery is fitted today: do the on-the-battery half after stage C.** | |
 | H4 | What the central grants | console about 5 s after connecting | line `ble: link <n> params <i> x 1.25 ms, latency <l>, timeout <t>0 ms`; with the Mac expect `<i>` 72 to 96 (90 to 120 ms); **repeat with the Watch in a workout and write what it grants** | |
 | H5 | Data length before the MTU exchange | console, per connection | `data length request 69 octets (0)` (or `(-120)`), then `data length tx 69 rx 69 octets`, then `ATT MTU tx <x> rx <y>`; no `latency mode not set` warning. If the MTU line comes first: write it down, not a failure | |
@@ -359,11 +376,10 @@ On the bench image the device is ACTIVE (advertising) whenever the fake reed ped
 | H7 | Battery shown on the Watch / iPhone | after a ride: Watch Settings, Bluetooth, Health Devices, Xbike; iPhone Batteries widget | write what appears (the report could not verify it) | |
 | H8 | DIS strings in Health | Health app, a cycling sample, Source/Device | write which of serial, hardware, firmware, software appear | |
 | H9 | Latency 4 (R6) | build with `CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4=y` (`Kconfig.xbike`, default n); no `latency mode not set`; CSC lines still arrive once a second with no growing delay; current with a Watch (needs a current meter, owner has none: Q4); repeat H4 and a reconnect | **optional tomorrow**: needs a rebuild with that option and a current meter; write "not done" | |
-| RNG | **Advertising, connecting and the static address still work after the RNG peripheral was disabled in the overlay (entropy comes from CryptoCell)** | release image (R6-3 uses release). Do this three times: power-cycle (unplug and plug USB), wait for advertising, connect the Watch or nRF Connect, open INFO (hold both buttons 2 s) and write the `ADDR` four digits | the device **advertises**, the Watch **connects**, and the `ADDR` shown on INFO is the **same on all three power cycles** | 1: ____ 2: ____ 3: ____ |
+| RNG | **Advertising, connecting and the static address still work after the RNG peripheral was disabled in the overlay (entropy comes from CryptoCell)** | **bench** image (the same overlay as release, and it has the console). Do this three times: power-cycle (unplug and plug USB), wait for advertising, connect the Watch or nRF Connect, read the boot summary (3.3) and write the `ble <address>` | the device **advertises**, the Watch **connects**, and the `ble <address>` in the boot summary is **identical across three power cycles** | 1: ____ 2: ____ 3: ____ |
 
-(For the release image there is no pedalling: touch D0 to GND twice within 10 s to start advertising, see the build guide A6.
-Or run the RNG row on the bench image, which has the same overlay; write which image you used. The address comes from the
-chip's factory ID, not from the RNG.)
+(The INFO screen's `ADDR` is computed from the chip's factory ID by the firmware, not read from the Bluetooth stack,
+so it cannot change and proves nothing here; the boot summary's address is the one the stack actually uses.)
 
 ### 6.2 Display checks a to h
 
@@ -391,7 +407,7 @@ Source: `perf-ledger.md` section 8.4. **Most need a current meter (PPK2) or a ba
 |---|---|---|---|---|
 | R6-1 | Idle current of the release image | PPK2 on the battery input, release image, display asleep, no Watch, 5 min after boot | within the budget of plan 5.6 (10 to 30 uA plus the display's sleep current) | |
 | R6-2 | Event queue with 16-byte entries | bench image, perf blocks over two cycles (section 7) | `lost_total` 0, `qhw` at most 16, `reed_lat` as before, cadence on the Watch as before | |
-| R6-3 | RNG disabled | release image, connect the Watch and nRF Connect | advertising and connections as before; the address unchanged (see the RNG row in 6.1) | |
+| R6-3 | RNG disabled | bench image (same overlay as release; it has the boot summary), connect the Watch and nRF Connect | advertising and connections as before; the boot summary's `ble <address>` unchanged (see the RNG row in 6.1) | |
 | R6-4 | Charge current option | USB current meter, partly empty cell, default then `CONFIG_XBIKE_CHARGE_CURRENT_100MA=y` | about 50 mA, then about 100 mA (95.6 to 107.4); needs a battery and a meter | |
 | R6-5 | Sense IMU and microphone stay off | voltmeter on P1.08 and P1.10 | about 0 V (these are small pads on the Sense variant; only if you can reach them) | |
 | R6-6 | Stack high-water marks | bench image, 11 min capture with the thread analyzer lines (section 7), display fitted, a Watch connected | every stack at most 75 % | |
@@ -428,13 +444,15 @@ Sanity limits (from the budgets table): `lost_total` 0; `render_mismatch` 0; `di
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| **No display** (dark, but the LED flashes green at boot and the Watch sees Xbike) | the adapter found no panel: `display: not found (...), running without it` in the console; power or wiring | USB unplugged: VCC wire to 3V3 and GND to GND beep; SDA on **D4**, SCL on **D5** (not swapped); display pins in order GND, VCC, SCL, SDA seen from the front; female wires pushed fully. With USB: 3.3 V between the 3V3 and GND pads. The firmware runs fine without the display by design. A module sold as SSD1306 may be an SH1106: tell the developer |
+| **No display** (dark, but the LED flashes green at boot and the Watch sees Xbike) | the adapter found no panel: the boot summary (3.3) says `display not found` with `retries` growing every 5 s; power or wiring. The firmware keeps trying: fix the wiring with USB unplugged, and after plugging in the panel should come up within 5 s, or after RESET | USB unplugged: VCC wire to 3V3 and GND to GND beep; SDA on **D4**, SCL on **D5** (not swapped); display pins in order GND, VCC, SCL, SDA seen from the front; female wires pushed fully. With USB: 3.3 V between the 3V3 and GND pads. The firmware runs fine without the display by design. A module sold as SSD1306 may be an SH1106: tell the developer |
 | **Garbage or a frozen picture** | almost always SDA and SCL swapped, a loose wire, or wires longer than about 15 cm; sometimes a different controller | re-check A2 and the wire length; power-cycle; send a photo. A picture that stays wrong until restart means the panel lost its configuration (loose wire); the firmware cannot re-initialise it |
+| **Picture shifted sideways by 2 columns, garbage in a thin stripe at one edge** | the module is an SH1106 (132 columns) sold as SSD1306 (open unknown, see "Unknowns" below) | not a wiring fault; send a photo; the developer switches the devicetree to `sinowealth,sh1106` with `segment-offset = <2>` |
 | **Upside down or mirrored** | orientation is set in the devicetree | not a fault; report which way |
 | **A button does nothing** | cold joint, wrong legs (same side), wrong pin, or the display was off (first press only wakes) | USB unplugged: pin to GND beeps **only while pressed**? Always beeps: wrong legs. Never: cold joint. UP is D1, DOWN is D2 |
 | **A button steps twice** | contact problem; debounce is 20 ms in the firmware | check the joint and the diagonal legs; report how fast you pressed |
 | **Watch does not see "Xbike"** | the device is not advertising: it advertises only while ACTIVE (two reed pulses within 10 s) | the **bench** image pedals by itself about 20 s after boot: wait, then re-open Health Devices. On the release image nothing pedals: touch D0 to GND twice (build guide A6). Make sure no phone or Mac is holding the connection (two links max, the Watch needs a free one); try `XbikeCheck` or nRF Connect to see if it advertises at all |
 | **Cannot enter the bootloader** | Mac locked; a release image (no 1200-baud touch); two `usbmodem` ports; a charge-only cable; double press too slow | unlock the Mac; use the double RESET (fast, about 0.5 s apart); or hold **both buttons 10 s**; or `flash.sh --wait 30 <file>` and press RESET twice while it waits; `--port` if two ports. The drive is `XIAO-SENSE` or `XIAO-BOOT` |
+| **Buttons do not wake a board that switched itself off** (low battery) | by design: System OFF clears every pin wake source (`power_hw_nrf.cpp`); only **RESET** or **plugging in USB** wakes it | press RESET or plug in USB |
 | **Board resets in a loop** | a short circuit, power sag, or the firmware's safe mode after five quick abnormal resets | unplug; check A5 shorts; read the journal (below); after five quick abnormal resets the ride screen shows `SAFE` |
 
 **Reading the journal and diagnostics** (works with the **bench or release** image; no cable needed):
@@ -465,7 +483,7 @@ Photos and files (put them in one folder):
    symbol, the screens' look).
 5. Section 5: what the Watch showed (power, level changes, no level, outside a workout), plus Watch screenshots, and
    the connection parameters (H4).
-6. The tables of section 6 with the Result column filled in, including the three `ADDR` values of the RNG row.
+6. The tables of section 6 with the Result column filled in, including the three `ble <address>` values of the RNG row.
 7. `firmware/out/bench-perf.txt`, the output of `parse_perf.py` (with `--ledger`), and the console log of any
    failure (`cat /dev/cu.usbmodemXXXX`).
 8. For any failure: the hex of Status and Journal (section 8), the firmware image used (bench or release) and its
@@ -490,6 +508,16 @@ INFO content, `ble_only` sends power since FW3.4, 50 button presses, the display
 
 Not derivable from the repository: how the Watch looks for the power field and what the Watch grants as
 connection parameters (both are the point of FW3.9 and H4); how long a full build takes (it is not stated).
+
+## Unknowns to observe on the bench
+
+1. **Does the Seeed UF2 bootloader sample D0, D1 or D2 at power-on?** The firmware ignores buttons held at boot
+   (test 13), but the bootloader runs first and its pin use on this board is not documented. Observation: with USB
+   unplugged, hold **UP** and plug in USB: does the `XIAO-SENSE` drive appear (instead of a normal boot)? Repeat
+   holding **DOWN**, then with D0 touched to GND. Write down yes or no for each. A "yes" means a held button at
+   power-on enters the bootloader (press RESET once to get back).
+2. **SSD1306 or SH1106?** Modules sold as SSD1306 are sometimes SH1106 (132-column RAM). Symptom: the picture is
+   shifted by 2 columns with garbage at one edge (section 8). Report it with a photo.
 
 ## Plan vs firmware
 

@@ -15,6 +15,16 @@ All notable changes to this project are documented here. The format follows
   last. See `docs/findings.md`.
 
 ### Added
+- Display hardening before first light (review A-E): a panel that does not answer at start-up (absent, loose wire,
+  slow power-up) is tried again every 5 s instead of being given up until reboot, and comes up with the current
+  screen; the panel gets 100 ms after power-up (`ready-time-ms`); internal pull-ups on SDA and SCL while the bus
+  is active (the module's pull-ups are still expected for 400 kHz); a pending power-off reaches the panel even
+  during the 5 s back-off, so System OFF never leaves it lit. Debug and bench images print a second boot-summary
+  line every 60 s (display found / not found / disabled with error and retry counts, the serial number, the
+  controller's TX power; the Bluetooth address is read from the stack). Bench checklist corrected (fallback flash
+  command, checks that relied on lost start-up lines, the RNG address check, the way back from the bootloader,
+  power-on pixels, buttons do not wake from System OFF, two hardware unknowns). Perf ledger: the first on-board
+  capture (no panel) and what the one 128 ms tick is (the coast analysis after a 4 s stop, an open risk).
 - Firmware core library (`firmware/core`): debounce, crank counters, cadence estimator, CSC and Cycling Power
   codecs, power model, Home level mapping, battery state, coast-down level estimator, level trust state
   machine, activity and advertising policy, diagnostic journal, and `AppCore` with full-ride scenario tests.
