@@ -43,6 +43,7 @@ struct Traffic {
 
 enum class Shown : std::uint8_t {
 	Full,     // the whole panel was written
+	Skipped,  // the panel already shows exactly this frame: nothing was sent
 	Failed,   // a write failed: the panel may show anything (see content_known())
 };
 
@@ -61,8 +62,15 @@ class PanelControl {
 	// (a wake never flashes at the wrong brightness). false = a call failed; the power state is
 	// then Unknown and the next apply_power() retries.
 	bool apply_power(UiBrightness target);
-	// Converts `frame` to page layout and writes it. `frame` is clobbered (scratch space).
+	// Converts `frame` to page layout and writes it, unless the panel is known to show exactly
+	// this picture already (identical-frame skip). `frame` is clobbered (scratch space).
 	Shown show(Framebuffer &frame, std::int64_t now_ms);
+	// Forget what the panel shows: the next show() writes the whole panel. The engine calls it
+	// after a bus recovery; this class calls it after every failed device call and every unblank.
+	void invalidate() { content_known_ = false; }
+	// The panel RAM is known to hold shadow(): the last write of the whole panel, and every write
+	// since, succeeded, no device call failed since, and the panel was not woken since.
+	bool content_known() const { return content_known_; }
 
 	Power power() const { return power_; }
 	// Counted over every device call. consecutive_errors() is 0 after any success.
@@ -82,6 +90,7 @@ class PanelControl {
 	ControlConfig config_;
 	Power power_ = Power::Unknown;
 	PageFrame shadow_{};
+	bool content_known_ = false;
 	Traffic traffic_{};
 	std::uint32_t errors_ = 0;
 	std::uint32_t consecutive_errors_ = 0;

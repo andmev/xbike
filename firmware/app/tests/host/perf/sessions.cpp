@@ -219,6 +219,7 @@ SessionResult run_session(Session s) {
     }
     switch (shown) {
       case app::display::Shown::Full: ++et.full; break;
+      case app::display::Shown::Skipped: ++et.skipped; break;
       case app::display::Shown::Failed: ++et.failed; break;
     }
   });

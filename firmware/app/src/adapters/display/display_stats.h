@@ -6,7 +6,8 @@
 namespace xbike::app {
 
 struct DisplayStats {
-	std::uint32_t frames_written = 0;  // full frames the panel accepted
+	std::uint32_t frames_written = 0;  // frames the panel accepted (sent to it)
+	std::uint32_t frames_skipped = 0;  // identical to what the panel showed: nothing sent
 	std::uint32_t frames_dropped = 0;  // replaced in the mailbox, discarded by Off, or failed
 	std::uint32_t errors = 0;          // failed device calls (start, write, blank, contrast)
 	std::uint32_t backoffs = 0;        // times the adapter paused after repeated errors

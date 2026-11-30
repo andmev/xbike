@@ -14,7 +14,8 @@
 //   2. apply the power state if it differs from the panel's: Off = blanking on; Dim/Full = contrast,
 //      then blanking off (so a wake never flashes at the wrong brightness);
 //   3. write the frame (converted to page layout here, not on the app thread), unless the panel
-//      is to be Off.
+//      is to be Off, or the panel is known to show exactly this picture already (skipped: no bus
+//      traffic at all; see PanelControl::content_known() for when the panel is "known").
 // Order: the power state goes first, so a frame queued before Off is never written to the blanked
 // panel (it is dropped), and a frame sent after a wake is written after the unblank. A frame already
 // on the bus when Off arrives finishes first (a transfer cannot be aborted). Off and on again before
@@ -105,6 +106,7 @@ class DisplayEngine final : public Display {
 
 	// Any thread.
 	atomic_t written_ = ATOMIC_INIT(0);
+	atomic_t skipped_ = ATOMIC_INIT(0);
 	atomic_t dropped_ = ATOMIC_INIT(0);
 	atomic_t errors_ = ATOMIC_INIT(0);
 	atomic_t backoffs_ = ATOMIC_INIT(0);

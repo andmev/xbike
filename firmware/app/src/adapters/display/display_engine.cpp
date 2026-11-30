@@ -63,6 +63,7 @@ DisplayStats DisplayEngine::stats() const
 {
 	DisplayStats s;
 	s.frames_written = static_cast<std::uint32_t>(atomic_get(&written_));
+	s.frames_skipped = static_cast<std::uint32_t>(atomic_get(&skipped_));
 	s.frames_dropped = static_cast<std::uint32_t>(atomic_get(&dropped_));
 	s.errors = static_cast<std::uint32_t>(atomic_get(&errors_));
 	s.backoffs = static_cast<std::uint32_t>(atomic_get(&backoffs_));
@@ -185,12 +186,12 @@ void DisplayEngine::pass()
 			// work_ is the display thread's until the next swap: show() may use it as scratch.
 			const perf::Stamp write_start = perf::begin();
 			const Shown shown = panel_.show(*work_, k_uptime_get());
-			const bool written = shown != Shown::Failed;
-			perf::display_write(write_start, written, panel_.traffic().bus_bytes);
-			if (written) {
-				atomic_inc(&written_);
+			if (shown == Shown::Skipped) {
+				atomic_inc(&skipped_);
 			} else {
-				atomic_inc(&dropped_);
+				const bool written = shown != Shown::Failed;
+				perf::display_write(write_start, written, panel_.traffic().bus_bytes);
+				atomic_inc(written ? &written_ : &dropped_);
 			}
 		}
 	}
@@ -208,6 +209,7 @@ void DisplayEngine::pass()
 				in_a_row, config_.backoff_ms);
 		}
 		device_.recover();
+		panel_.invalidate();  // a recovered bus: the panel may show anything
 		backoff_until_ = k_uptime_get() + config_.backoff_ms;
 	}
 }

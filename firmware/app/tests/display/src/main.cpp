@@ -132,7 +132,7 @@ constexpr EngineConfig kConfig{kFull, kDim, CONFIG_XBIKE_DISPLAY_BACKOFF_MS,
 			       CONFIG_XBIKE_DISPLAY_ERRORS_BEFORE_BACKOFF,
 			       CONFIG_XBIKE_DISPLAY_THREAD_PRIORITY};
 
-constexpr int kEngines = 20;
+constexpr int kEngines = 40;
 K_THREAD_STACK_ARRAY_DEFINE(g_stacks, kEngines, 4096);
 alignas(DisplayEngine) unsigned char g_engine_mem[kEngines][sizeof(DisplayEngine)];
 int g_engines;
@@ -353,6 +353,72 @@ ZTEST(display, test_one_failed_write_drops_only_that_frame)
 	zassert_equal(s.frames_written, 1u);
 	zassert_equal(s.backoffs, 0u);
 	zassert_true(same(dev.last_frame(), pages_of(pattern(2))));
+}
+
+// R4: a frame identical to what the panel shows produces no bus traffic at all; a changed one does.
+ZTEST(display, test_identical_frames_produce_no_bus_traffic)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	e.write_frame(pattern(1));
+	zassert_true(e.wait_idle(1000));
+	const int n = dev.count();
+	for (int i = 0; i < 10; ++i) {
+		e.write_frame(pattern(1));
+		zassert_true(e.wait_idle(1000));
+	}
+	zassert_equal(dev.count(), n, "an identical frame reached the bus");
+	zassert_equal(e.stats().frames_skipped, 10u);
+	zassert_equal(e.stats().frames_written, 1u);
+	e.write_frame(pattern(2));
+	zassert_true(e.wait_idle(1000));
+	expect_ops(dev, n, {Op::Write});
+	zassert_true(same(dev.ram, pages_of(pattern(2))));
+}
+
+// R4: the first frame after the panel was off is always written over the whole panel, even when it
+// is the picture the panel showed before it was blanked (no reset pin: the safe choice).
+ZTEST(display, test_a_wake_rewrites_the_whole_panel)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	e.write_frame(pattern(1));
+	zassert_true(e.wait_idle(1000));
+	e.set_power(UiBrightness::Off);
+	zassert_true(e.wait_idle(1000));
+	const int n = dev.count();
+	e.set_power(UiBrightness::Full);
+	e.write_frame(pattern(1));
+	zassert_true(e.wait_idle(1000));
+	expect_ops(dev, n, {Op::Contrast, Op::BlankOff, Op::Write});
+	zassert_true(dev.calls[n + 2].region == kWholePanel);
+	zassert_true(same(dev.ram, pages_of(pattern(1))));
+	zassert_equal(e.stats().frames_skipped, 0u);
+}
+
+// R4: a failed write leaves the panel unknown; the same frame sent again is written, not skipped.
+ZTEST(display, test_a_failed_write_is_never_followed_by_a_skip)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	zassert_true(e.wait_idle(1000));
+	dev.fail_next = 1;
+	e.write_frame(pattern(1));
+	zassert_true(e.wait_idle(1000));
+	zassert_false(same(dev.ram, pages_of(pattern(1))), "the fake did not garble the region");
+	const int n = dev.count();
+	e.write_frame(pattern(1));
+	zassert_true(e.wait_idle(1000));
+	expect_ops(dev, n, {Op::Write});
+	zassert_true(dev.calls[n].region == kWholePanel);
+	zassert_true(same(dev.ram, pages_of(pattern(1))));
+	zassert_equal(e.stats().frames_skipped, 0u);
 }
 
 // D3, D4: every call fails. After 3 failures in a row the bus is recovered and left alone for the

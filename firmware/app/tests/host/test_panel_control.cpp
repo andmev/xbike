@@ -124,3 +124,108 @@ TEST_CASE("panel: a failed write is counted with its name") {
   CHECK(d.shows(pages_of(pattern(2))));
   CHECK(c.consecutive_errors() == 0);
 }
+
+// ---- identical-frame skip (R4 step 1) ----------------------------------------------------------
+
+namespace {
+
+// Brought up and lit, showing `f`.
+void lit_with(RecordingPanel& d, PanelControl& c, const Framebuffer& f) {
+  c.bring_up();
+  REQUIRE(c.apply_power(UiBrightness::Dim));
+  REQUIRE(show(c, f) != Shown::Failed);
+  REQUIRE(c.content_known());
+  REQUIRE(d.shows(pages_of(f)));
+}
+
+}  // namespace
+
+TEST_CASE("panel: an identical frame sends nothing; a one-pixel change does") {
+  RecordingPanel d;
+  PanelControl c(d, kConfig);
+  lit_with(d, c, pattern(1));
+  const std::size_t n = d.calls.size();
+  CHECK(show(c, pattern(1)) == Shown::Skipped);
+  CHECK(d.calls.size() == n);
+  CHECK(c.traffic().writes == 0);
+  CHECK(c.traffic().bus_bytes == 0);
+  Framebuffer f = pattern(1);
+  f[kFramebufferBytes - 1] ^= 0x01;  // (127, 63)
+  CHECK(show(c, f) != Shown::Skipped);
+  CHECK(d.calls.size() == n + 1);
+  CHECK(d.shows(pages_of(f)));
+}
+
+TEST_CASE("panel: after bring_up the RAM is known clear, but a wake forgets it (safe choice)") {
+  RecordingPanel d;
+  PanelControl c(d, kConfig);
+  c.bring_up();
+  CHECK(c.content_known());
+  REQUIRE(c.apply_power(UiBrightness::Dim));
+  CHECK_FALSE(c.content_known());
+  CHECK(show(c, Framebuffer{}) == Shown::Full);  // even a dark frame is written after the wake
+  CHECK(show(c, Framebuffer{}) == Shown::Skipped);
+}
+
+TEST_CASE("panel: the clear failing at bring_up leaves the content unknown") {
+  RecordingPanel d;
+  PanelControl c(d, kConfig);
+  d.fail_next = 2;  // blank and clear
+  c.bring_up();
+  CHECK_FALSE(c.content_known());
+  REQUIRE(c.apply_power(UiBrightness::Dim));
+  CHECK(show(c, Framebuffer{}) == Shown::Full);
+  CHECK(d.shows(PageFrame{}));
+}
+
+TEST_CASE("panel: after a failed write the same frame is written again, not skipped") {
+  RecordingPanel d;
+  PanelControl c(d, kConfig);
+  lit_with(d, c, pattern(1));
+  d.fail_next = 1;
+  CHECK(show(c, pattern(2)) == Shown::Failed);
+  CHECK_FALSE(c.content_known());
+  CHECK_FALSE(d.shows(pages_of(pattern(2))));  // garbage where the transfer was cut
+  CHECK(show(c, pattern(2)) == Shown::Full);
+  CHECK(d.shows(pages_of(pattern(2))));
+  CHECK(show(c, pattern(2)) == Shown::Skipped);
+}
+
+TEST_CASE("panel: any failed call, even a power command, forgets the content") {
+  for (const UiBrightness to : {UiBrightness::Full, UiBrightness::Off}) {
+    RecordingPanel d;
+    PanelControl c(d, kConfig);
+    lit_with(d, c, pattern(1));
+    d.fail_next = 1;
+    CHECK_FALSE(c.apply_power(to));
+    CHECK_FALSE(c.content_known());
+    REQUIRE(c.apply_power(UiBrightness::Dim));
+    CHECK(show(c, pattern(1)) == Shown::Full);
+  }
+}
+
+TEST_CASE("panel: a wake from Off writes the whole panel even for the same picture") {
+  RecordingPanel d;
+  PanelControl c(d, kConfig);
+  lit_with(d, c, pattern(1));
+  REQUIRE(c.apply_power(UiBrightness::Off));
+  CHECK(c.content_known());  // blanking keeps the RAM
+  REQUIRE(c.apply_power(UiBrightness::Full));
+  CHECK_FALSE(c.content_known());
+  const std::size_t n = d.calls.size();
+  CHECK(show(c, pattern(1)) == Shown::Full);
+  CHECK(d.calls.size() == n + 1);
+  CHECK(d.calls[n].region == kWholePanel);
+  // Dim <-> Full keeps the panel lit: the content stays known.
+  REQUIRE(c.apply_power(UiBrightness::Dim));
+  CHECK(show(c, pattern(1)) == Shown::Skipped);
+}
+
+TEST_CASE("panel: invalidate() (the engine after a bus recovery) forces the next frame out") {
+  RecordingPanel d;
+  PanelControl c(d, kConfig);
+  lit_with(d, c, pattern(1));
+  c.invalidate();
+  CHECK(show(c, pattern(1)) == Shown::Full);
+  CHECK(show(c, pattern(1)) == Shown::Skipped);
+}

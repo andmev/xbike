@@ -1,5 +1,7 @@
 #include "panel_control.h"
 
+#include <cstring>
+
 namespace xbike::app::display {
 
 PanelControl::PanelControl(DisplayDevice &device, const ControlConfig &config)
@@ -31,6 +33,12 @@ bool PanelControl::apply_power(UiBrightness target)
 			want == Power::Full ? config_.contrast_full : config_.contrast_dim;
 		ok = check(device_.set_contrast(contrast), "contrast");
 		if (ok && (power_ == Power::Off || power_ == Power::Unknown)) {
+			// DECISION: a wake rewrites the whole panel. The SSD1306 keeps its RAM while
+			// blanked (0xAE is sleep, VDD stays on: no supply switch on this board), so the
+			// shadow is very likely still right; but the panel has no reset pin and a
+			// brown-out or ESD event while dark would go unnoticed, and a wake is rare (one
+			// per press after the timeout) while a full frame costs 23 ms. Safe choice.
+			invalidate();
 			ok = check(device_.blanking_off(), "unblank");
 		}
 	}
@@ -41,7 +49,20 @@ bool PanelControl::apply_power(UiBrightness target)
 Shown PanelControl::show(Framebuffer &frame, std::int64_t)
 {
 	traffic_ = Traffic{};
-	to_pages(frame, shadow_);
+	// Convert page by page into the shadow, noting whether anything changed.
+	bool changed = false;
+	for (int page = 0; page < kPages; ++page) {
+		std::uint8_t row[kDisplayWidth];
+		to_page(frame, page, row);
+		std::uint8_t *const dst = &shadow_.bytes[static_cast<std::size_t>(page * kDisplayWidth)];
+		if (std::memcmp(dst, row, sizeof(row)) != 0) {
+			std::memcpy(dst, row, sizeof(row));
+			changed = true;
+		}
+	}
+	if (!changed && content_known_) {
+		return Shown::Skipped;
+	}
 	return write(kWholePanel, shadow_.bytes) ? Shown::Full : Shown::Failed;
 }
 
@@ -49,7 +70,11 @@ bool PanelControl::write(const Region &r, const std::uint8_t *data)
 {
 	++traffic_.writes;
 	traffic_.bus_bytes += write_bus_bytes(r.bytes());
-	return check(device_.write(r, data), "write");
+	const bool ok = check(device_.write(r, data), "write");
+	if (ok && r == kWholePanel) {
+		content_known_ = true;
+	}
+	return ok;
 }
 
 bool PanelControl::check(int rc, const char *what)
@@ -58,6 +83,9 @@ bool PanelControl::check(int rc, const char *what)
 		consecutive_errors_ = 0;
 		return true;
 	}
+	// The panel may have taken part of the transfer, or a command byte as data: whatever it
+	// shows now is unknown.
+	invalidate();
 	++errors_;
 	++consecutive_errors_;
 	last_failure_ = what;
