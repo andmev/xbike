@@ -285,6 +285,8 @@ std::uint64_t UiModel::visible_until() const {
 
 UiResult UiModel::on_press(ButtonId id, std::uint64_t at) {
   hold_consumed_ = true;      // unless it turns out to be a level step
+  // DECISION (R5, to confirm with the owner): during the boot mark the display is lit but not "on", so a press
+  // then is a wake like any press on a dark display and does not change the level (U7). Pinned by tests.
   if (!touch(at)) return {};  // the display was off: this press only wakes it (U7, U8)
   const std::size_t m = top();
   if (m != kMessageCount) {

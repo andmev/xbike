@@ -769,7 +769,7 @@ TEST_CASE("app_buttons: bootloader when the hold ends on a full 1 Hz Tick: dark 
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
 
-TEST_CASE("app_buttons: the boot mark: the name, dimmed, a few frames, then dark; never at a low-battery boot") {
+TEST_CASE("app_buttons: the boot mark: the name, dimmed, a few frames, then dark; none at a shutdown boot (< 3.30 V)") {
   Sim s;
   s.boot(product_boot(8));
   CHECK(s.core.ui_view().screen == UiScreen::Boot);
@@ -813,4 +813,66 @@ TEST_CASE("app_buttons: a Watch subscribing on a lit display: a short confirmati
   CHECK(s.core.ui_view().connected_step == 0);
   CHECK(frame_is(s, s.core.ui_view()));
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
+
+TEST_CASE("app_buttons: a boot at 3.30-3.50 V shows the boot mark, then LOW BATTERY at the first wake") {
+  Sim s;
+  Boot b = product_boot(8);
+  b.battery_mv = 3400;
+  s.battery_mv = 3400;
+  s.boot(b);
+  REQUIRE(s.core.state() == DeviceState::Idle);
+  CHECK(s.core.ui_view().screen == UiScreen::Boot);  // the message waits for a wake; the mark is no wake
+  s.idle(2 * kSec);
+  CHECK(s.display == UiBrightness::Off);
+  s.press(ButtonId::Up);
+  CHECK(s.core.ui_view().screen == UiScreen::LowBattery);
+  CHECK(s.core.trust().level() == 8);
+  CHECK(frame_is(s, s.core.ui_view()));
+}
+
+TEST_CASE("app_buttons: pedalling during the boot mark: the mark ends at once, LEVEL? its full 15 s, cadence at once") {
+  Sim s;
+  s.boot(product_boot(8));
+  REQUIRE(s.core.ui_view().screen == UiScreen::Boot);
+  const std::size_t m = s.mark();
+  s.start_pedalling(80);  // the first pulse comes during the mark (80 rpm: within 750 ms)
+  s.idle(1000 * kMs);
+  // The first pulse ended the mark: the ride picture, dimmed, well before the mark's 1.5 s.
+  CHECK(s.core.ui_view().screen != UiScreen::Boot);
+  REQUIRE(s.first(CommandType::DisplayFrame, m) != nullptr);
+  CHECK(s.first(CommandType::DisplayFrame, m)->t < 1500 * kMs);
+  // Find the start of LEVEL?, then hold it to its full 15 s.
+  std::uint64_t prompt_at = 0;
+  while (s.now < 10 * kSec) {
+    s.idle(10 * kMs);
+    if (s.core.ui_view().screen == UiScreen::LevelPrompt) {
+      prompt_at = s.now;
+      break;
+    }
+  }
+  REQUIRE(prompt_at > 0);
+  CHECK(prompt_at < 3 * kSec);
+  // Cadence is on the screen from the first seconds, not held back by the mark.
+  s.idle(1500 * kMs);
+  CHECK(s.core.ui_view().cadence_rpm == 80);
+  CHECK(frame_is(s, s.core.ui_view()));
+  s.idle(prompt_at + 15 * kSec - 20 * kMs - s.now);
+  CHECK(s.core.ui_view().screen == UiScreen::LevelPrompt);
+  s.idle(40 * kMs);
+  CHECK(s.core.ui_view().screen == UiScreen::Ride);
+  CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+}
+
+TEST_CASE("app_buttons: a press during the lit boot mark only wakes the display (pinned; DECISION in ui_model)") {
+  Sim s;
+  s.boot(product_boot(8));
+  s.idle(300 * kMs);
+  REQUIRE(s.core.ui_view().screen == UiScreen::Boot);
+  s.press(ButtonId::Up);
+  CHECK(s.core.trust().level() == 8);  // swallowed as a wake, as with a dark display (U7)
+  CHECK(s.core.ui_view().screen == UiScreen::Ride);
+  CHECK(s.display == UiBrightness::Full);
+  s.press(ButtonId::Up);
+  CHECK(s.core.trust().level() == 9);
 }
