@@ -340,9 +340,17 @@ Apple Watch "Indoor Cycle" workout. Protocol: hold 2 min at rest, 20 squats, hol
 - **The FitShow module does not measure either.** In three holds its value started at 52, 98 and 76, rose by exactly
   26–27 every few seconds and stopped at 150–160 until the hands came off. The second hold, after the squats, gave the
   same 150–158 as the first at rest. The `FEE4` value mirrors it.
-- Conclusion: with the decoding approaches tried (beats as zero groups, intervals, folding, autocorrelation), the
-  stock board's output does not give the heart rate, and the stock decoder shows a fixed ramp. This supports H0 in
-  `tasks/pulse-re.md`.
+- First conclusion (H0, no usable heart rate) was **too early**: it relied on the module's BLE value. The console's own
+  display shows a different, plausible number (owner: display 72 / Watch 83, later display 78–80 / Watch 73–74),
+  updated every 2–5 s at irregular moments, and it follows jumps in the pulse.
+- Live comparison by the owner: the number of zero groups per minute over 10 s, and 480 / mean group interval (in
+  slots), roughly follow the display; 480 / median interval does not (it can only take a few values).
+- The spectrum of the zero-slot series has fixed lines at about 119/min and 160/min (and 59.5) in every hold, at rest
+  and after squats. 50 Hz mains sampled at 8 slots/s aliases to about 2 Hz (120/min), so these are most likely mains
+  pickup (the `E` input also showed clean 50 Hz when floating). Unplugging our device from the Mac did not make the
+  display good, so the pickup is not only from our rig.
+- **Owner's decision:** the grip pulse is too poor to send to the Watch or Health; show it on our own display as it
+  is, as a rough number.
 
 ## Firmware with display and button support on the board, nothing soldered yet (2026-11-29, evening)
 

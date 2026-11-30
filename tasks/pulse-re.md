@@ -22,9 +22,10 @@ console", "What the pulse board looks like").
 ## Result so far (2026-11-30)
 
 Recorded against the Watch with the board on the FitShow module (`docs/findings.md`, "Pulse board on the FitShow
-module, against the Watch"). `O` is an 8 slot/s stream; no measure of it followed the Watch (76 at rest, 109 → 85 after
-squats), and the FitShow module's own value is a fixed ramp to ~155. H1–H4 as tried did not match; **H0 is the likely
-answer.** Next: the owner chooses between an ECG front-end (AD8232 or similar) and no grip heart rate.
+module, against the Watch"). `O` is an 8 slot/s stream. The module's BLE value is a fixed ramp to ~155, but the console display
+shows a rough, plausible pulse, and zero groups per minute (or 480 / mean interval) roughly follow it. Strong fixed
+lines at ~119 and ~160/min look like aliased 50 Hz mains pickup. **Owner's decision (2026-11-30):** never send the grip
+pulse over BLE; show it on our display as a rough number. Next: match the display's formula closely enough for that.
 
 ## Hypotheses (what could carry the beat)
 
