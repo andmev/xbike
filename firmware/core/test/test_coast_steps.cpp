@@ -529,6 +529,21 @@ TEST_CASE("coast steps: reset drops a fit in progress; the steps do not depend o
   REQUIRE(got4.has_value());
   CHECK(same(*want4, *got4));
 
+  // 0 pulses per revolution after a reset count as 1, as in the constructor.
+  CoastConfig zero;
+  zero.pulses_per_rev = 0;
+  m.reset(zero);
+  MonolithicCoast ref5(zero);
+  feed_record(m, recs[5], 1, 0.0, t0);
+  feed_record(ref5, recs[5], 1, 0.0, t0);
+  const auto want5 = ref5.poll(stop);
+  const auto got5 = m.poll(stop, 0);
+  REQUIRE(want5.has_value());
+  REQUIRE(got5.has_value());
+  CHECK(got5->level != 0);
+  CHECK(std::isfinite(got5->start_rpm));
+  CHECK(same(*want5, *got5));
+
   // reset(config) also takes a new configuration: 2 pulses per revolution halves the step angle.
   CoastConfig two;
   two.pulses_per_rev = 2;
