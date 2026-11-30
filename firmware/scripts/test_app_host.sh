@@ -31,3 +31,19 @@ FILES="$(find "$FW/app/src" -type f \( -name '*.cpp' -o -name '*.h' \) | sort)"
 # shellcheck disable=SC2086
 "$COV" export -summary-only "$BIN" -instr-profile="$BUILD/app.profdata" $FILES > "$BUILD/coverage.json"
 python3 "$FW/scripts/coverage_gate.py" "$BUILD/coverage.json" --line "$LINE_MIN" --branch "$BRANCH_MIN"
+
+# llvm-cov silently leaves out a file the tests never compile, so a new Zephyr-free file without a host
+# test would not lower the totals. Every file the no-Zephyr checks declare must be in the report, except
+# these, which hold no code (declarations, plain structs, an interface whose defaults are empty):
+NO_CODE="adapters/ble/diagnostics.h adapters/display/display_stats.h adapters/display/display_device.h"
+missing=0
+for f in $(sh "$FW/scripts/zephyr_free_files.sh"); do
+  rel="${f#"$FW/app/src/"}"
+  case " $NO_CODE " in *" $rel "*) continue ;; esac
+  if ! grep -q "\"filename\":\"$f\"" "$BUILD/coverage.json"; then
+    echo "FAIL: $rel is Zephyr-free but no host test covers it (not in the coverage report)" >&2
+    missing=1
+  fi
+done
+[ "$missing" -eq 0 ] || exit 1
+echo "coverage: every Zephyr-free app file is in the report"

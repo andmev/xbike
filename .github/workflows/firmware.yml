@@ -35,9 +35,12 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends clang clang-tidy-18 cppcheck cmake ninja-build
+          sudo apt-get install -y --no-install-recommends clang clang-tidy-18 cppcheck cmake ninja-build python3-pytest
       - name: clang-tidy and cppcheck, zero findings
         run: sh firmware/scripts/lint.sh --inner
+      # lint.sh itself: a planted finding, a crashing and a silently failing clang-tidy must all fail.
+      - name: The lint script fails when it should
+        run: python3 -m pytest tools/fw/tests/test_lint.py -q
 
   fuzz:
     name: fuzzing (libFuzzer, 60 s per target)
