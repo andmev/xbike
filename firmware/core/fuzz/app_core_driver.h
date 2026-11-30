@@ -100,9 +100,19 @@ inline std::string run_app_core(const std::uint8_t* data, std::size_t size) {
         s.battery(static_cast<std::uint16_t>(3200U + in.u16() % 1100U));
         break;
       }
-      default:  // a raw button edge at an arbitrary sub-second offset (chatter, U30)
-        s.idle(in.u8());
-        s.send(ButtonEdge{id, (kind & 0x20U) != 0});
+      default:
+        if ((kind & 0xC0U) == 0xC0U) {  // the grips (FW3.14): a train of up to 40 pulses 0.25..130 ms apart
+          const int pulses = static_cast<int>(in.u8() % 41U);
+          const std::uint64_t spacing = 8U + static_cast<std::uint64_t>(in.u16()) % 4260U;
+          s.grip_train(pulses, spacing);
+          break;
+        }
+        s.idle(in.u8());  // a raw button or grip edge at an arbitrary sub-second offset (chatter, U30)
+        if ((kind & 0x40U) != 0) {
+          s.send(GripEdge{(kind & 0x20U) != 0});
+        } else {
+          s.send(ButtonEdge{id, (kind & 0x20U) != 0});
+        }
         break;
     }
     bad = check_app_core(s, op);
@@ -111,6 +121,9 @@ inline std::string run_app_core(const std::uint8_t* data, std::size_t size) {
     s.stop_pedalling();
     s.idle(2ULL * scn::kMin);
     bad = check_app_core(s, 1000);
+  }
+  if (bad.empty() && !s.off && s.core.state() == DeviceState::Idle && s.core.grip_powered()) {
+    bad = "the grip board is still powered while IDLE";
   }
   return bad;
 }

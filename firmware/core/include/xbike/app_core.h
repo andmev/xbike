@@ -11,6 +11,11 @@
 //   app_core.cpp       dispatch, boot, reed, ticks and notifications, BLE, battery, flash, timer
 //   app_core_ui.cpp    buttons -> UiModel -> level decisions; the display (3.4.1, 5.3, 5.4)
 //   app_core_home.cpp  the optional Apple Home track (appendix A)
+//
+// The grips (FW3.14): while ACTIVE the board is powered (GripPower) and its edges go to GripTouch; a celebration it
+// calls for goes to the UI model, which shows it only on the ride screen. Nothing about the grips leaves the device:
+// no Bluetooth field, no journal record. Edges while not ACTIVE are ignored; the ride's end resets GripTouch (its
+// cooldown is kept).
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -25,6 +30,7 @@
 #include "xbike/crank.h"
 #include "xbike/debounce.h"
 #include "xbike/display_link.h"
+#include "xbike/grip_touch.h"
 #include "xbike/journal.h"
 #include "xbike/level_trust.h"
 #include "xbike/ticks.h"
@@ -54,6 +60,7 @@ struct AppConfig {
   std::uint16_t coast_evals_per_step = 8;
   std::uint64_t coast_step_gap_ticks = kTicksPerSecond / 128;  // 7.8 ms: the app thread blocks in between
   ButtonConfig buttons{};                                                   // 3.4.1, 5.4
+  GripConfig grip{};                                                        // FW3.13, FW3.14
   UiConfig ui{};                                                            // 3.4.1
   std::uint64_t level_persist_delay_ticks = 10ULL * kTicksPerSecond;        // 5.3, M5
   std::uint64_t battery_period_active_ticks = 300ULL * kTicksPerSecond;     // 3.4
@@ -92,14 +99,17 @@ class AppCore {
   const Crank& crank() const { return crank_; }
   const CoastDetector& coast() const { return coast_; }
   const CrashLoop& crash_loop() const { return crash_; }
+  const GripTouch& grip() const { return grip_; }
+  bool grip_powered() const { return grip_told_; }  // the board was last told on
   std::uint8_t persisted_level() const { return persisted_level_; }
   bool level_persist_pending() const { return level_pending_; }
   std::uint32_t events_before_boot() const { return pre_boot_events_; }
   std::uint32_t accepted_pulses() const { return accepted_pulses_; }
 
   // Absolute time of the next deadline that needs a Tick{Deadline}, as of the last event handled:
-  // the buttons' and the display's own deadlines, the next step of a coast fit in progress, and
-  // while IDLE also the battery sample and a due level write (while ACTIVE the 1 Hz Tick serves those).
+  // the buttons' and the display's own deadlines, the next step of a coast fit in progress, the grips' release
+  // while ACTIVE with the display on, and while IDLE also the battery sample and a due level write (while ACTIVE
+  // the 1 Hz Tick serves those).
   std::uint64_t next_deadline() const;
 
  private:
@@ -118,6 +128,8 @@ class AppCore {
   void on_connected(const BleConnected& c, std::uint64_t now, CommandQueue& out);
   void on_disconnected(const BleDisconnected& d, std::uint64_t now, CommandQueue& out);
   void on_subscribed(const BleSubscribed& s);
+  void on_grip(const GripEdge& g, std::uint64_t now);
+  void sync_grip_power(CommandQueue& out);
   void on_battery(const BatterySample& b, std::uint64_t now, CommandQueue& out);
   // SetBatteryStatus when the power state differs from the last one sent (always at boot).
   void report_battery_status(bool usb_present, bool charging, CommandQueue& out);
@@ -169,6 +181,8 @@ class AppCore {
   Journal journal_;
   JournalBudget budget_;
   CrashLoop crash_;
+  GripTouch grip_;
+  bool grip_told_ = false;  // the last GripPower sent said on (the adapter starts with the board off)
   Link links_[kMaxLinks] = {};
 
   DeviceState state_ = DeviceState::Booting;

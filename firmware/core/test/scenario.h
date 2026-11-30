@@ -146,6 +146,15 @@ class Sim {
   std::uint32_t frames = 0;
   std::uint32_t frames_while_off = 0;  // DisplayFrame while the display was last told Off: a bug
   std::size_t max_frames_per_event = 0;
+  std::uint32_t grip_frames = 0;  // DisplayFrames sent while handling a GripEdge (FW3.14 budget)
+  struct FrameSeen {
+    std::uint64_t t;
+    UiScreen screen;
+    std::uint8_t celebrate_step;
+  };
+  std::vector<FrameSeen> frames_seen;  // every DisplayFrame: when, and what it showed
+  bool grip_power = false;        // the grip board, as the last GripPower left it
+  std::uint32_t grip_power_commands = 0;
   Framebuffer last_frame{};
 
   // Background pedalling (start_pedalling): the next reed edge and its kind.
@@ -304,6 +313,20 @@ class Sim {
     idle(200 * kMs);
   }
 
+  // ---- the grips (FW3.14): the board's output O, low for about 2 ms every 100 ms while both hands are on --------
+  // A train of `pulses` falling edges, `spacing` apart, from one spacing on; each low for 2 ms. Interleaved in time
+  // with everything else (pedalling, Ticks). Returns the time of the last falling edge.
+  std::uint64_t grip_train(int pulses, std::uint64_t spacing = 100 * kMs) {
+    std::uint64_t t = now;
+    for (int i = 0; i < pulses; ++i) {
+      t += spacing;
+      at(t, GripEdge{true});
+      at(t + 2 * kMs, GripEdge{false});
+    }
+    advance_to(t + 2 * kMs);
+    return t;
+  }
+
   void connect(std::uint16_t conn, bool csc = true, bool cps = true) {
     send(BleConnected{conn});
     if (csc) send(BleSubscribed{conn, BleCharacteristic::Csc, true});
@@ -448,6 +471,7 @@ class Sim {
       execute(c, e.ticks, replies, saw_csc);
     }
     if (frames_here > max_frames_per_event) max_frames_per_event = frames_here;
+    if (e.type == EventType::GripEdge) grip_frames += static_cast<std::uint32_t>(frames_here);
     if (needs_csc) {
       ++ticks_needing_csc;
       if (!saw_csc) ++csc_missing;
@@ -489,6 +513,7 @@ class Sim {
         ++frames;
         if (display == UiBrightness::Off) ++frames_while_off;
         last_frame = core.framebuffer();
+        frames_seen.push_back({t, core.ui_view().screen, core.ui_view().celebrate_step});
         break;
       case CommandType::NotifyCsc:
         saw_csc = true;
@@ -496,6 +521,10 @@ class Sim {
         break;
       case CommandType::NotifyCps:
         on_cps(c.cps, t);
+        break;
+      case CommandType::GripPower:
+        grip_power = c.grip_power.on;
+        ++grip_power_commands;
         break;
       default:
         break;

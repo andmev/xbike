@@ -54,6 +54,11 @@ enum class TickKind : std::uint8_t {
 struct Tick {
   TickKind kind;  // Tick{} is Periodic (no initializer: the payloads of the union stay trivial)
 };
+// The grip board's output `O` on D6 changed (FW3.14): `low` is the level read in the ISR. Only seen while the
+// board is powered (GripPower); the core ignores it unless ACTIVE. Never leaves the device.
+struct GripEdge {
+  bool low;
+};
 // A raw edge of one button, as the pin changed (no debouncing: the core does it, 3.4.1).
 struct ButtonEdge {
   ButtonId button;
@@ -132,6 +137,7 @@ enum class EventType : std::uint8_t {
   MatterState,
   Boot,
   ButtonEdge,
+  GripEdge,  // appended (FW3.14): the values above stay as they were
 };
 
 struct Event {
@@ -150,6 +156,7 @@ struct Event {
     MatterState matter;
     Boot boot;
     ButtonEdge button;
+    GripEdge grip;
   };
 
   static Event of(std::uint64_t t, const ReedEdge& p) { Event e = make(EventType::ReedEdge, t); e.reed = p; return e; }
@@ -164,6 +171,7 @@ struct Event {
   static Event of(std::uint64_t t, const MatterState& p) { Event e = make(EventType::MatterState, t); e.matter = p; return e; }
   static Event of(std::uint64_t t, const Boot& p) { Event e = make(EventType::Boot, t); e.boot = p; return e; }
   static Event of(std::uint64_t t, const ButtonEdge& p) { Event e = make(EventType::ButtonEdge, t); e.button = p; return e; }
+  static Event of(std::uint64_t t, const GripEdge& p) { Event e = make(EventType::GripEdge, t); e.grip = p; return e; }
 
  private:
   static Event make(EventType type, std::uint64_t t) {
@@ -246,6 +254,11 @@ struct DisplayPower {
 };
 // Restart into the UF2 bootloader (both buttons held 10 s). Comes after DisplayPower{Off}.
 struct EnterBootloader {};
+// The grip board (FW3.14): on = E (D7) high and the pull-up on D6, while ACTIVE; off otherwise. Sent when the
+// wanted state differs from the last one sent (a command that met a full queue is sent again with the next event).
+struct GripPower {
+  bool on;
+};
 
 enum class CommandType : std::uint8_t {
   NotifyCsc,
@@ -270,6 +283,7 @@ enum class CommandType : std::uint8_t {
   DisplayPower,
   EnterBootloader,
   SetBatteryStatus,  // appended (R7): the values above stay as they were
+  GripPower,         // appended (FW3.14)
 };
 
 struct Command {
@@ -297,6 +311,7 @@ struct Command {
     DisplayPower display_power;
     EnterBootloader enter_bootloader;
     SetBatteryStatus battery_status;
+    GripPower grip_power;
   };
 
   static Command of(const NotifyCsc& p) { Command c = make(CommandType::NotifyCsc); c.csc = p; return c; }
@@ -321,6 +336,7 @@ struct Command {
   static Command of(const DisplayPower& p) { Command c = make(CommandType::DisplayPower); c.display_power = p; return c; }
   static Command of(const EnterBootloader& p) { Command c = make(CommandType::EnterBootloader); c.enter_bootloader = p; return c; }
   static Command of(const SetBatteryStatus& p) { Command c = make(CommandType::SetBatteryStatus); c.battery_status = p; return c; }
+  static Command of(const GripPower& p) { Command c = make(CommandType::GripPower); c.grip_power = p; return c; }
 
  private:
   static Command make(CommandType type) {

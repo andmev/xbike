@@ -31,7 +31,7 @@ struct Rig {
   UiStatus status{};
   std::unique_ptr<Framebuffer> fb = std::make_unique<Framebuffer>();
   bool was_off = true;
-  bool reached[7] = {};             // the screens a run has shown (fuzz_ui_reach below)
+  bool reached[8] = {};             // the screens a run has shown (fuzz_ui_reach below)
   bool reached_confirmation = false;
 
   void check_result(const UiResult& r) {
@@ -56,6 +56,9 @@ struct Rig {
     FUZZ_CHECK(v.fw_version.back() == '\0');
     FUZZ_CHECK2(v.screen != UiScreen::Boot || v.boot_step < kBootSteps, v.boot_step, 0);
     FUZZ_CHECK2(v.connected_step <= kConnectedSteps, v.connected_step, 0);
+    FUZZ_CHECK2(v.celebrate_step < kCelebrateSteps, v.celebrate_step, 0);
+    FUZZ_CHECK2(v.screen == UiScreen::Celebrate || v.celebrate_step == 0, static_cast<unsigned>(v.screen),
+                v.celebrate_step);
     reached[static_cast<std::size_t>(v.screen)] = true;
     if (v.connected_step != 0) reached_confirmation = true;
     if (draw) render(v, *fb);
@@ -92,11 +95,11 @@ struct Rig {
 namespace {
 // How many inputs reached the boot mark and the CONNECTED confirmation (printed at exit: the run's log
 // shows that the fuzzer gets there).
-std::uint64_t g_inputs = 0, g_boot = 0, g_confirmation = 0;
+std::uint64_t g_inputs = 0, g_boot = 0, g_confirmation = 0, g_celebration = 0;
 void report_reach() {
-  std::fprintf(stderr, "fuzz_ui reach: %llu inputs, boot mark %llu, connected confirmation %llu\n",
+  std::fprintf(stderr, "fuzz_ui reach: %llu inputs, boot mark %llu, connected confirmation %llu, celebration %llu\n",
                static_cast<unsigned long long>(g_inputs), static_cast<unsigned long long>(g_boot),
-               static_cast<unsigned long long>(g_confirmation));
+               static_cast<unsigned long long>(g_confirmation), static_cast<unsigned long long>(g_celebration));
 }
 }  // namespace
 
@@ -128,6 +131,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         rig->check_result(rig->ui.on_activity(static_cast<ActivityEvent>(in.u8() % 3U), now));
         break;
       case 4:
+        if ((op & 0xC0U) == 0xC0U) {  // a celebration is due (FW3.14): shown on the ride screen only
+          const bool was_off = rig->ui.view().screen == UiScreen::Off;
+          rig->check_result(rig->ui.on_celebrate(now));
+          FUZZ_CHECK(!was_off || rig->ui.view().screen == UiScreen::Off);  // it never wakes the display
+          break;
+        }
         if ((op & 0x40U) != 0) {  // power-on: the boot mark (also while the display is already on)
           rig->check_result(rig->ui.on_boot(now));
           break;
@@ -164,7 +173,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if ((op & 0xC0U) == 0xC0U) {
       // U29 directly: any screen, any values, any pixel offset, drawn inside the frame only.
       UiView v{};
-      v.screen = static_cast<UiScreen>(in.u8() % 7U);
+      v.screen = static_cast<UiScreen>(in.u8() % 9U);  // every screen, and one value outside the enum
       v.brightness = static_cast<UiBrightness>(in.u8() % 3U);
       v.level = in.u8();
       v.cadence_rpm = in.u16();
@@ -183,6 +192,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
       v.bootloader_countdown_s = in.u8();
       v.boot_step = in.u8();
       v.connected_step = in.u8();
+      v.celebrate_step = in.u8();
       render(v, *rig->fb);
     }
   }
@@ -190,5 +200,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
   ++g_inputs;
   if (rig->reached[static_cast<std::size_t>(UiScreen::Boot)]) ++g_boot;
   if (rig->reached_confirmation) ++g_confirmation;
+  if (rig->reached[static_cast<std::size_t>(UiScreen::Celebrate)]) ++g_celebration;
   return 0;
 }

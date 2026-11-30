@@ -42,6 +42,7 @@ AppCore::AppCore(const AppConfig& config)
       activity_(config.activity),
       adv_(config.adv),
       trust_(config.trust),
+      grip_(config.grip),
       buttons_(config.buttons),
       ui_(config.ui) {}
 
@@ -65,6 +66,7 @@ void AppCore::handle(const Event& e, CommandQueue& out) {
   refresh_ui(now, out);
   if (request_bootloader(out)) return;  // last of all: the chip resets, no timer needed
   update_timer(out);
+  sync_grip_power(out);
   display_.flush(ui_.view(), out);  // during a restart request_bootloader() darkens it again
 }
 
@@ -78,6 +80,9 @@ void AppCore::dispatch(const Event& e, std::uint64_t now, CommandQueue& out) {
       break;
     case EventType::ButtonEdge:
       on_button(e.button, now, out);
+      break;
+    case EventType::GripEdge:
+      on_grip(e.grip, now);
       break;
     case EventType::HomeSetpointWritten:
       on_setpoint(e.setpoint, now, out);
@@ -212,6 +217,7 @@ void AppCore::became_idle(std::uint64_t now, CommandQueue& out) {
   battery_due_ = now + cfg_.battery_period_idle_ticks;
   ride_rpm_ = 0;
   ride_watts_ = 0;
+  grip_.reset();  // the board goes off (sync_grip_power): the hold is forgotten, the cooldown kept
   display_.note(ui_.on_activity(ActivityEvent::BecameIdle, now));
 }
 
@@ -228,6 +234,7 @@ void AppCore::apply_adv(const AdvUpdate& u, CommandQueue& out) {
 
 void AppCore::on_tick(const Tick& t, std::uint64_t now, CommandQueue& out) {
   if (activity_.poll(now) == ActivityEvent::BecameIdle) became_idle(now, out);
+  grip_.poll(now);  // a release: nothing to show (a celebration only ever comes from an edge)
   // Only the 1 Hz Tick notifies: a deadline Tick (buttons, display) in between must not add one.
   if (state_ == DeviceState::Active && t.kind == TickKind::Periodic) {
     notify(now, out);
@@ -353,6 +360,21 @@ void AppCore::on_subscribed(const BleSubscribed& s) {
   if (s.which == BleCharacteristic::Cps) l->cps = s.enabled;
 }
 
+// ---- grips (FW3.14) -------------------------------------------------------------------------
+
+// Only while ACTIVE: the board is powered then, and an edge from before the power went off, or a line floating
+// with the board off, is no touch. Nothing here is journaled or sent.
+void AppCore::on_grip(const GripEdge& g, std::uint64_t now) {
+  if (state_ != DeviceState::Active) return;
+  if (grip_.on_edge(g.low, now).celebrate) display_.note(ui_.on_celebrate(now));
+}
+
+// The board is powered exactly while ACTIVE. A command that did not fit the queue is sent again with the next event.
+void AppCore::sync_grip_power(CommandQueue& out) {
+  const bool want = state_ == DeviceState::Active;
+  if (want != grip_told_ && out.push(Command::of(GripPower{want}))) grip_told_ = want;
+}
+
 // ---- battery --------------------------------------------------------------------------------
 
 void AppCore::on_battery(const BatterySample& b, std::uint64_t now, CommandQueue& out) {
@@ -396,6 +418,7 @@ void AppCore::shut_down(std::uint64_t now, CommandQueue& out) {
   if (adv_.mode() != AdvMode::Off) out.push(Command::of(AdvStop{}));
   log(JournalType::LowBatteryShutdown, 0, battery_.millivolts(), now, out);
   if (state_ == DeviceState::Active) out.push(Command::of(ArmTick{false}));
+  if (grip_told_ && out.push(Command::of(GripPower{false}))) grip_told_ = false;  // the board draws from 3V3 too
   display_.power_off(out);  // E11, D14: the panel must not stay lit from the 3V3 rail
   out.push(Command::of(EnterLowBattery{}));
   state_ = DeviceState::LowBattery;
@@ -474,6 +497,12 @@ std::uint64_t AppCore::next_deadline() const {
   if (bootloader_pending_) return now_;
   std::uint64_t d = ui_deadline();
   if (coast_.busy()) d = std::min(d, add_sat(now_, cfg_.coast_step_gap_ticks));
+  // The grips' release, only while a celebration could be shown: never while IDLE (the board is off and GripTouch
+  // reset) or with the display off. GripTouch works out a missed release at the next edge anyway.
+  if (state_ == DeviceState::Active && ui_.view().screen != UiScreen::Off) {
+    const std::uint64_t g = grip_.ticks_until_deadline(now_);
+    if (g != kNoDeadline) d = std::min(d, add_sat(now_, g));
+  }
   if (state_ != DeviceState::Idle) return d;  // ACTIVE: the 1 Hz Tick serves battery and flash
   if (battery_due_ < d) d = battery_due_;
   // A level write that is due but blocked waits for a battery sample, not for a timer.
