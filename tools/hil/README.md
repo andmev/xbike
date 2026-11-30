@@ -142,7 +142,9 @@ PASS when:
   on the Mac), and `2A5B` lines arrive once per second; `revs` grows by the revolutions you made. After you stop, the
   lines keep coming once per second with unchanged `revs` and `evt` (`cadence_rpm` null): that is how a receiver
   sees 0 rpm.
-- `2A63` (power) lines appear only in builds that send power; `ble_only` does not by default (architecture 5.2).
+- `2A63` (power) lines appear when the central subscribed to Cycling Power **and** the level is known: `ble_only`
+  sends power since FW3.4 (architecture 5.2; `app_core.cpp`). A board with no stored level (first start, level `--`)
+  sends none until a level is set with the buttons, so a bridge that never had a level shows no `2A63` lines.
 
 Further checks, one at a time:
 

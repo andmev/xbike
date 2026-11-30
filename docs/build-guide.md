@@ -18,9 +18,11 @@ Wiring diagram (open it and keep it next to you at every soldering step): [`wiri
 
 Bringing up the release-candidate firmware at the desk, step by step: [`bench-checklist.md`](bench-checklist.md).
 
-Some firmware parts are not written yet. Where a step says "from firmware stage FW3.x", that part of the program
-arrives with that stage of [`tasks/todo.md`](../tasks/todo.md). Until then, that check cannot be done: skip it, and
-do the electrical checks only.
+Firmware state today: the display and the two buttons are implemented and covered by simulator tests, in every
+build (`bench`, `debug`, `release`; the product line is `ble_only`). They have not been run on a board yet:
+the desk run is stage FW3.7 to FW3.9 of [`tasks/todo.md`](../tasks/todo.md), described in
+[`bench-checklist.md`](bench-checklist.md). If a check does not behave as written, report it (see "What to report"
+in A6). Steps marked FW4 or FW5 (the bike, the battery) are still ahead.
 
 ---
 
@@ -83,15 +85,18 @@ This was already done once on your board, so this section is a reminder.
      `firmware/scripts/flash.sh <file.uf2>`. The script restarts the board into the update mode by itself and
      copies the file. It does **not** work with the factory program or with a release build: use the double press
      then, or run the script with `--wait 30` and double-press RESET while it waits.
-   - **Both buttons held for 10 seconds** (release build, **from firmware stage FW3.x**). This is for the
-     finished box, where RESET is hard to reach. It exists only after the buttons are soldered and the program
-     that reads them is flashed.
+   - **Both buttons held for 10 seconds** (any current build, after the buttons are soldered). This is for the
+     finished box, where RESET is hard to reach. The display counts down the last 5 seconds (`UPDATE IN 5` to
+     `1`). It is implemented but its first run on a board is stage FW3.8.
 3. Copy the file `firmware/out/ble_only-bench.uf2` (the "bench" build, made with
    `firmware/scripts/build.sh ble_only bench`) onto the drive, or flash it with the script. The board restarts
    by itself.
 
-The bench build produces **simulated pedalling**, so you can test everything on the desk without the bike. It is
-never for use on the bike.
+The bench build produces **simulated pedalling**, so you can test almost everything on the desk without the bike.
+It is never for use on the bike. **One limit:** its fake reed pauses only 50 seconds between cycles (30 s + 20 s
+without pulses), but the display turns off 60 seconds after the last pulse, so on the bench build **the display
+never turns off**. To see the display turn off and wake again, flash the **release build** (nothing pedals
+there) or the debug build.
 
 **Check:** the board restarts and, on the Apple Watch, "Xbike" appears under Health Devices.
 
@@ -238,9 +243,9 @@ diagram.
 
 ## A6. First light with the bench firmware
 
-1. Flash the bench build (A1). The display firmware is **from firmware stages FW3.x**: until it is written, the
-   display stays dark, and this is expected. In that case do only check 1 below, and come back when FW3 is
-   announced.
+1. Flash the bench build (A1). It contains the display and the button program (all current builds do). If the
+   display stays dark, see the troubleshooting table at the end: wiring first. The LED still flashes green once
+   at boot (red blinks instead if the battery is below 3.50 V; no battery is fitted yet).
 2. Connect USB-C to the Mac, with the display and buttons soldered and checks A5 passed.
 
 What you should see with the finished bench firmware (specification in [`tasks/plan.md`](../tasks/plan.md),
@@ -259,7 +264,20 @@ section 5):
   stops, and a button wakes it again.
 - The Apple Watch still lists "Xbike" and shows cadence while you press buttons quickly.
 
-**Check:** press each button 20 times: the level changes by exactly one per press, never twice.
+**Check:** press each button 50 times (the acceptance of stage FW3.8 in [`tasks/todo.md`](../tasks/todo.md)): the
+level changes by exactly one per press, never twice.
+
+**Faking a pedal turn with a wire (optional, only for starting a ride without pedalling, for example on the
+release build where nothing pedals).** Touch a wire, bare at both ends, between pad **D0** and the **GND pad**
+(or the ground bus) for about half a second, release, and do it again within 10 seconds. Safe: D0 is an input
+that the firmware holds high with its own pull-up (`CONFIG_XBIKE_REED_PULLUP=y`, the default); touching it to
+GND is exactly what the reed switch does, and draws about 0.23 mA only while the wire touches. Never touch D0 to
+3V3 or 5V, do not do it while the Y adapter is connected to the bike, and keep the other end of the wire away from
+D1 and D2 (the buttons). What happens: each touch is one accepted pulse (the firmware ignores a second closing
+within 100 ms and needs the line to open between pulses, so contact chatter counts once, and a touch longer than
+5 s parks the input until it opens). Two accepted pulses within 10 s make the device ACTIVE: it starts
+advertising, and the display wakes for the ride. The cadence this gives is meaningless (two pulses seconds apart); it
+is a way to wake the device, not to measure anything.
 
 **What to report if it does not work:**
 - what you see on the display (nothing, a faint glow, garbage, a frozen picture), with a photo;
@@ -418,10 +436,10 @@ Charge indoors only.
 
 | Symptom | Check in this order |
 |---|---|
-| **Display dark** | 1. Is the bench or debug firmware that already has the display part (from firmware stage FW3.x) flashed? 2. VCC wire end ↔ 3V3 pad beeps, GND wire end ↔ GND pad beeps (USB unplugged). 3. SDA is on **D4** and SCL on **D5**, not swapped. 4. Display pins in the right order: GND, VCC, SCL, SDA seen from the front. 5. Wires from female ends pushed fully onto the header pins. 6. Measure 3.3 V between the 3V3 pad and the GND pad with USB connected. |
+| **Display dark** | 1. Is a current bench, debug or release build flashed (all contain the display program)? 2. VCC wire end ↔ 3V3 pad beeps, GND wire end ↔ GND pad beeps (USB unplugged). 3. SDA is on **D4** and SCL on **D5**, not swapped. 4. Display pins in the right order: GND, VCC, SCL, SDA seen from the front. 5. Wires from female ends pushed fully onto the header pins. 6. Measure 3.3 V between the 3V3 pad and the GND pad with USB connected. |
 | **Display shows garbage or a frozen picture** | Almost always SDA and SCL swapped, or a loose wire; re-check A2. A long wire (over about 15 cm) can also disturb it: shorten. Report with a photo. |
 | **A button does nothing** | USB unplugged: does the pin ↔ GND pad beep **only while pressed**? If it beeps always, you used legs of the same side (A3). If it never beeps, a joint is cold: re-solder. Is the right button on D1 (UP) and D2 (DOWN)? The first press with the display off only wakes it. |
-| **A button acts twice** | Contact bounce is handled by the firmware (from firmware stage FW3.1). Report it with how fast you pressed; check the joint is firm and the leg pair is correct. |
+| **A button acts twice** | Contact bounce is handled by the firmware (20 ms debounce, implemented in FW3.1). Report it with how fast you pressed; check the joint is firm and the leg pair is correct. |
 | **The Watch does not list "Xbike"** | Is the board running (display or LED)? Open Health Devices on the Watch and look again. Is another phone or Mac connected to it? Reflash the bench build (A1). |
 | **No cadence on the bike** | USB connected and the debug build flashed? Black jumper on the **marked GND pin**? D0 ↔ GND must not beep with the pedals still, and must beep once per turn when the magnet passes (B3 check). Repeat the B3 and B4 checks. Is the 1 kΩ resistor in the SIGNAL wire? |
 

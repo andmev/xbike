@@ -16,7 +16,7 @@ Sources: [`build-guide.md`](build-guide.md) (soldering stage A), [`wiring.svg`](
 [`firmware-architecture.md`](firmware-architecture.md).
 
 Contents: 0 Desk, 1 Safety and shorts, 2 Solder, 3 Flash, 4 First light, 5 Watch with power, 6 Hardware checks,
-7 Performance capture, 8 If something goes wrong, 9 What to send back, Discrepancies found.
+7 Performance capture, 8 If something goes wrong, 9 What to send back, Discrepancies still open, Plan vs firmware.
 
 ---
 
@@ -31,7 +31,7 @@ Contents: 0 Desk, 1 Safety and shorts, 2 Solder, 3 Flash, 4 First light, 5 Watch
 | USB-C cable (data cable, not charge-only) to the Mac | power and flashing |
 | Apple Watch with Health Devices (Settings, Bluetooth), and the iPhone it belongs to | section 5 |
 | Optional: LightBlue (Mac App Store) or nRF Connect (iPhone) | sections 6 and 8 (diagnostics) |
-| A short loose wire with bare ends | optional: touching D0 to GND to fake two pedal turns on the release build (section 4.9) |
+| A short loose wire with bare ends | optional: touching D0 to GND to fake two pedal turns on the release build (procedure: [`build-guide.md`](build-guide.md) A6, "Faking a pedal turn with a wire") |
 
 **NOT on the desk yet: the LiPo battery.** Do not solder it. It is stage C of the build guide, after everything
 here works.
@@ -50,7 +50,7 @@ Two firmware images are used today (the files appear in `firmware/out/` after a 
 
 | Image | Command | File | What it is |
 |---|---|---|---|
-| **bench** | `firmware/scripts/build.sh ble_only bench` | `firmware/out/ble_only-bench.uf2` | debug build plus a **fake reed** that pedals by itself, plus a USB serial console. **Never for a bike.** |
+| **bench** | `firmware/scripts/build.sh ble_only bench` | `firmware/out/ble_only-bench.uf2` | debug build plus a **fake reed** that pedals by itself, plus a USB serial console. **Never for a bike.** Its display never turns off (only 50 s without pulses per cycle, against 60 s): see 4.3. |
 | **release** | `firmware/scripts/build.sh ble_only release` | `firmware/out/ble_only-release.uf2` | the battery build: no USB serial, no console, no fake reed. This is the release candidate. |
 
 (`build.sh` also accepts `debug`; the variant defaults to `release`. Source: `firmware/scripts/build.sh`,
@@ -134,7 +134,7 @@ firmware/scripts/build.sh ble_only release
 ```
 
 **See**: the script ends with the path `firmware/out/ble_only-bench.uf2` (or `-release.uf2`) after the UF2 safety
-check and a size table. **If not**: read the last error lines; the first run needs a network connection for the
+check and a size table (the release image is about 180 780 B of flash and 51 132 B of RAM, `perf-ledger.md` 2.1 and 9). **If not**: read the last error lines; the first run needs a network connection for the
 SDK. If it says "Apple Container is required", run `brew install container`.
 
 ### 3.2 Flash the bench image first
@@ -195,7 +195,7 @@ Flash the **bench** image (3.2). Plug in USB. Keep a stopwatch.
 ### 4.1 Boot mark
 
 **Do**: plug in USB (or press RESET once). Watch the display and the small LED. **See**: the LED flashes **green**
-once (150 ms). The display shows the wordmark **"xbike"** (lower case, wiped in over about 4 frames, dimmed) and
+once (150 ms) (with a battery below 3.50 V it would blink **red** instead; no battery is fitted today). The display shows the wordmark **"xbike"** (lower case, wiped in over about 4 frames, dimmed) and
 goes dark after about **1.5 s**. **If not**: dark display from the start: section 8.
 
 > **Owner decision (new): the boot mark turns the display on for 1.5 s at every power-on** (not at a boot with a
@@ -238,7 +238,7 @@ Run these in order. Use the stopwatch. "Level" is the large number.
 | 1 | **First press only wakes** (Q11) | Let the display go dark (see test 9; in the bench use the 4.1 boot mark: right after the boot mark ends and before pedalling starts, 1.5 s to 20 s after boot), then press UP once | the display wakes at full brightness; the level does **not** change | [ ] |
 | 2 | Short press steps the level | with the display on and no prompt shown, press UP, then DOWN | +1, then -1; never below 1 or above 16 | [ ] |
 | 3 | No stored level (first start) | on a board with no stored level, press UP once | `--` becomes **1**; no power is sent until then | [ ] |
-| 4 | Exactly one step per press | press each button 50 times (FW3.8: 50 presses; build guide: 20) | each press changes the level by exactly 1, never 2 | [ ] UP [ ] DOWN |
+| 4 | Exactly one step per press | press each button 50 times (FW3.8 acceptance in `tasks/todo.md`; the build guide A6 says the same) | each press changes the level by exactly 1, never 2 | [ ] UP [ ] DOWN |
 | 5 | Hold repeats | hold UP | first repeat after about **0.6 s**, then **4 per second**, stops at 16; hold DOWN: stops at 1 | [ ] |
 | 6 | Prompt: first press only confirms | wait for `LEVEL?` (pedalling start) and press UP once | the prompt closes, the level is **unchanged**; a second press changes it | [ ] |
 | 7 | Prompt expires | let `LEVEL?` sit | it closes by itself after **15 s** | [ ] |
@@ -253,13 +253,12 @@ Run these in order. Use the stopwatch. "Level" is the large number.
 
 Important about the bench image and the 60 s rule: the fake reed script leaves only **50 s** without a pulse
 between cycles (30 s closing idle + 20 s opening idle), which is **less than 60 s**, so with the bench image the
-display **never goes off** (see "Discrepancies found", item 1). Test 10 therefore needs the release image.
+display **never goes off** (limitation described in `firmware-architecture.md` 3.5 and `build-guide.md` A1; see "Discrepancies still open", item 1). Test 10 therefore needs the release image.
 With the release image nothing pedals: the display stays dark until you press a button.
 
-If the 60 s test is not wanted on the release image, ride-start tests can be done by touching a wire from **D0**
-to **GND** twice within 10 s (the reed contact is "pull D0 to GND"; the firmware gives D0 its own pull-up). This
-is a suggestion derived from `plan.md` 4.1 and the overlay; no document describes it as a procedure. Do not do
-it with the battery connected.
+On the release image, ride-start tests can be done by touching a wire from **D0** to **GND** twice within 10 s
+(a fake pedal turn; electrical safety and what it does: [`build-guide.md`](build-guide.md) A6, "Faking a pedal
+turn with a wire"). The wire must touch only D0 and GND, never 3V3 or 5V.
 
 **FW3.8 acceptance (todo.md)**: display shows the ride screen from the 3V3 rail without flicker; contrast full and
 dim are visible (tests 9 and 2); blanks 60 s after the ride stops and wakes on a button (tests 1 and 10); 50
@@ -286,7 +285,7 @@ console has no display errors and cadence stays 1 Hz while pressing (14, 15).
 > | Q11 | first press with the display off | **only wakes** |
 > | Q12 | text | **English, few words** |
 > | Q13 | where the box sits on the bike | where the stock console was (decide before FW4) |
-> | Q14 | charge current | plan default 100 mA, decided in FW5; the firmware today charges at **about 50 mA** (`CONFIG_XBIKE_CHARGE_CURRENT_100MA`, default n) |
+> | Q14 | charge current | the plan proposes 100 mA (decided in FW5, **owner decision pending**); the firmware today charges at **about 50 mA** (pin undriven); the option `CONFIG_XBIKE_CHARGE_CURRENT_100MA` (default n) gives about 100 mA |
 > | Q15 | grip heart rate to the Watch | **no** (shown on the display later) |
 >
 > Write "ok" or your change next to each in section 9. Q13 and Q14 do not affect the bench.
@@ -362,27 +361,26 @@ On the bench image the device is ACTIVE (advertising) whenever the fake reed ped
 | H9 | Latency 4 (R6) | build with `CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4=y` (`Kconfig.xbike`, default n); no `latency mode not set`; CSC lines still arrive once a second with no growing delay; current with a Watch (needs a current meter, owner has none: Q4); repeat H4 and a reconnect | **optional tomorrow**: needs a rebuild with that option and a current meter; write "not done" | |
 | RNG | **Advertising, connecting and the static address still work after the RNG peripheral was disabled in the overlay (entropy comes from CryptoCell)** | release image (R6-3 uses release). Do this three times: power-cycle (unplug and plug USB), wait for advertising, connect the Watch or nRF Connect, open INFO (hold both buttons 2 s) and write the `ADDR` four digits | the device **advertises**, the Watch **connects**, and the `ADDR` shown on INFO is the **same on all three power cycles** | 1: ____ 2: ____ 3: ____ |
 
-(For the release image there is no pedalling: touch D0 to GND twice within 10 s to start advertising, see 4.3.
+(For the release image there is no pedalling: touch D0 to GND twice within 10 s to start advertising, see the build guide A6.
 Or run the RNG row on the bench image, which has the same overlay; write which image you used. The address comes from the
 chip's factory ID, not from the RNG.)
 
 ### 6.2 Display checks a to h
 
-The repository says "bench checks a to h pending" (`tasks/fw3r.md`, R4) and describes them in
-`perf-ledger.md` section 6 step 6 and section 7 but **does not list them one by one with letters**. These eight
-are taken from those two places, in that order (see "Discrepancies found", item 2). Checks c to h need the
-on-board performance capture of section 7.
+The eight checks are defined once, with a pass criterion each, in [`perf-ledger.md`](perf-ledger.md) section 6.1
+(they are what `tasks/fw3r.md` R4 calls "bench checks a-h"). Use the same letters here; write the result in the
+last column. Checks c, f, g and h need the on-board capture of section 7; d needs the release image.
 
-| # | Check | How | Pass | Result |
-|---|---|---|---|---|
-| a | Lit from the 3V3 rail, starts reliably, no flicker | power up 10 times (unplug and replug) | the display starts every time, steady picture, no flicker (X8 risk K12) | |
-| b | No stale digits, no garbage after a tap | tap each button 20 times and let the cadence change | digits always right; the first frame after a wake is whole | |
-| c | The panel takes the partial-update window | watch the cadence and power digits during the 80 rpm phase | only the changed digits redraw; nothing smears; disp_err stays 0 (capture) | |
-| d | The panel keeps its picture while blanked, and the wake rewrites it | release image: press, wait for off, press again | no stale or half picture after the wake | |
-| e | The picture moves one pixel once a minute | stopwatch on a corner | one step per minute; `disp_full` about 1 per minute in the capture | |
-| f | Counts in the capture (80 rpm phase of the second cycle) | section 7, `parse_perf.py` | `disp_part` about 50 to 60 per minute; `disp_full` about 1; `disp_skip` low but counting while "+" is held at 16; `disp_err` 0; `disp_bytes` / frames sent about 70 to 100 bytes | |
-| g | Bus-active time and driver time per transaction | `parse_perf.py` prints "driver time per I2C transaction" and bus-active s per hour | **6.7 to 8.7 s per riding hour**; record the per-transaction time; the average of `disp_full` is about 24.2 ms plus 8 times the per-transaction time | |
-| h | DWT cross-check | compare `disp_wr_cpu` with `disp_wr` | similar; if `disp_wr_cpu` is much smaller, the counter stops in sleep: use `disp_wr` only | |
+| # | Check (pass criterion: `perf-ledger.md` 6.1) | Result |
+|---|---|---|
+| a | Lit from the 3V3 rail, starts reliably, no flicker | |
+| b | No stale digits, no garbage after a tap | |
+| c | The panel takes the partial-update window | |
+| d | The panel keeps its picture while blanked; the wake rewrites it | |
+| e | The picture moves one pixel once a minute | |
+| f | Counts in the capture (80 rpm phase of the second cycle) | |
+| g | Bus-active time and driver time per transaction | |
+| h | DWT cross-check | |
 
 ### 6.3 Power and size checks R6-1 to R6-7
 
@@ -435,13 +433,13 @@ Sanity limits (from the budgets table): `lost_total` 0; `render_mismatch` 0; `di
 | **Upside down or mirrored** | orientation is set in the devicetree | not a fault; report which way |
 | **A button does nothing** | cold joint, wrong legs (same side), wrong pin, or the display was off (first press only wakes) | USB unplugged: pin to GND beeps **only while pressed**? Always beeps: wrong legs. Never: cold joint. UP is D1, DOWN is D2 |
 | **A button steps twice** | contact problem; debounce is 20 ms in the firmware | check the joint and the diagonal legs; report how fast you pressed |
-| **Watch does not see "Xbike"** | the device is not advertising: it advertises only while ACTIVE (two reed pulses within 10 s) | the **bench** image pedals by itself about 20 s after boot: wait, then re-open Health Devices. On the release image nothing pedals: touch D0 to GND twice. Make sure no phone or Mac is holding the connection (two links max, the Watch needs a free one); try `XbikeCheck` or nRF Connect to see if it advertises at all |
+| **Watch does not see "Xbike"** | the device is not advertising: it advertises only while ACTIVE (two reed pulses within 10 s) | the **bench** image pedals by itself about 20 s after boot: wait, then re-open Health Devices. On the release image nothing pedals: touch D0 to GND twice (build guide A6). Make sure no phone or Mac is holding the connection (two links max, the Watch needs a free one); try `XbikeCheck` or nRF Connect to see if it advertises at all |
 | **Cannot enter the bootloader** | Mac locked; a release image (no 1200-baud touch); two `usbmodem` ports; a charge-only cable; double press too slow | unlock the Mac; use the double RESET (fast, about 0.5 s apart); or hold **both buttons 10 s**; or `flash.sh --wait 30 <file>` and press RESET twice while it waits; `--port` if two ports. The drive is `XIAO-SENSE` or `XIAO-BOOT` |
 | **Board resets in a loop** | a short circuit, power sag, or the firmware's safe mode after five quick abnormal resets | unplug; check A5 shorts; read the journal (below); after five quick abnormal resets the ride screen shows `SAFE` |
 
 **Reading the journal and diagnostics** (works with the **bench or release** image; no cable needed):
 
-1. Make the board advertise (bench: wait for the fake reed; release: touch D0 to GND twice).
+1. Make the board advertise (bench: wait for the fake reed; release: touch D0 to GND twice, build guide A6).
 2. In LightBlue (Mac) or nRF Connect (iPhone) connect to `Xbike`, open the service
    `D74D0001-454D-4FFA-975D-351F2BCBEB86`, read **Status** (`...0002...`), **Firmware version** (`...0003...`) and
    **Journal** (`...0004...`), and copy each as hex.
@@ -475,37 +473,38 @@ Photos and files (put them in one folder):
 
 ---
 
-## Discrepancies found
+## Discrepancies still open
 
-Two sources disagree or a statement cannot be derived. Nothing was picked silently.
+Most of the disagreements found while writing this checklist were resolved at their source (chord window 150 ms,
+INFO content, `ble_only` sends power since FW3.4, 50 button presses, the display firmware's state, the a to h list in
+`perf-ledger.md` 6.1, the D0 to GND procedure in the build guide). Two things remain genuinely undecided:
 
 1. **The bench image never blanks the display, but FW3.8 asks for it.** `todo.md` FW3.8 says the display "blanks
    60 s after the simulated ride stops". The fake reed (`firmware/app/src/adapters/reed_fake.cpp`) leaves 30 s +
    20 s = 50 s without pulses between cycles, and the display turns off 60 s after the last pulse. So only the
-   release image (no pedalling) can show the 60 s rule; section 4.3 test 10 uses it. Either the acceptance text or
-   the script's idle times need a change.
-2. **"Display checks a to h" are not listed in the repository.** `tasks/fw3r.md` says "bench checks a-h pending"
-   (R4); `perf-ledger.md` describes them in section 6 step 6 and section 7 without letters. Section 6.2 is
-   reconstructed from there.
-3. **`tools/hil/README.md` says `ble_only` does not send power by default** ("`2A63` lines appear only in builds
-   that send power; `ble_only` does not by default (architecture 5.2)"), but `firmware-architecture.md` (the
-   build table and 5.2) says that since FW3.4 `ble_only` sends power. Section 5 assumes power is sent once a level
-   is set; if no `2A63` appears, this is why.
-4. **INFO screen content.** `firmware-architecture.md` 5.5 lists "firmware version, battery mV and %, reset reason,
-   connection count, trust state (proposed content)". The built screen (`screen_render.cpp`, `screens.png`) shows
-   `FW`, `BAT ... MV`, `RST`, `ADDR` only. This checklist follows the code.
-5. **Chord window.** `firmware-architecture.md` 3.4.1 table says 60 ms "proposed"; the decision note above it and
-   `button.h` say 150 ms (plan section 5). This checklist uses 150 ms.
-6. **Charge current default.** Plan Q14 and `firmware-architecture.md` 5.6 call 100 mA the default (decided in
-   FW5); `perf-ledger.md` 8.5 and `Kconfig.xbike` charge at about 50 mA until the option is set. The firmware
-   today is 50 mA.
-7. **Button test count.** `build-guide.md` A6 says "press each button 20 times"; `todo.md` FW3.8 says 50. Test 4 uses
-   50 (the stricter).
-8. **Build guide statements that are out of date.** `build-guide.md` A1, A6 and the troubleshooting table say the
-   display "is from firmware stage FW3.x" and "stays dark until it is written". The display and buttons adapters are
-   merged; the screens are final. Not changed here (documentation of other pages is out of scope).
-9. **D0 to GND as a fake pedal** (sections 4.3 and 8) is derived from the pin map and the active-low reed, not from
-   a documented procedure.
+   release image (no pedalling) can show the 60 s rule; section 4.3 test 10 uses it, and the limitation is stated
+   in `firmware-architecture.md` and `build-guide.md`. Owner decision: either the acceptance text of FW3.8 is
+   reworded ("on the release image") or the script's idle times grow to more than 60 s. Neither was changed.
+2. **Charge current default (Q14).** The plan proposes 100 mA; the firmware charges at about 50 mA until
+   `CONFIG_XBIKE_CHARGE_CURRENT_100MA=y`. All documents now state this; the choice is the owner's (decided in FW5).
 
 Not derivable from the repository: how the Watch looks for the power field and what the Watch grants as
 connection parameters (both are the point of FW3.9 and H4); how long a full build takes (it is not stated).
+
+## Plan vs firmware
+
+`tasks/plan.md` section 5 (the specification) and the firmware differ in these places. The plan was **not**
+edited; the owner decides for each whether the plan or the firmware changes.
+
+1. **No stored level:** the plan says the screen shows "LEVEL -"; the firmware shows `--` as the level (with
+   the caption `LEVEL`), and `--` for power.
+2. **Boot mark:** the plan has none; the firmware shows the wordmark "xbike" for 1.5 s at power-on (R5), and a
+   press during it only wakes the display.
+3. **Connection banner:** the plan has only a Bluetooth symbol; the firmware shows a check mark and the word
+   `CONNECTED` for 2 s when a Watch subscribes (R5), and `UPDATE IN <n>` during the bootloader countdown.
+4. **Grip heart rate:** the plan (decided 2026-11-29) alternates power and heart rate every 3 s in the
+   bottom-right field; the firmware has no heart-rate input or display field (Q15 default: not sent to the Watch).
+5. **Firmware update by both buttons:** the plan says "release build"; the firmware does it in every build
+   (release, debug, bench).
+6. **Low battery at boot:** the plan has no LED rule; the firmware blinks the LED red three times at boot below
+   3.50 V instead of the green flash (`firmware-architecture.md` 5.6, E10).

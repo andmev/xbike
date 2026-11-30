@@ -29,8 +29,18 @@ All notable changes to this project are documented here. The format follows
   diagnostics service; battery measurement with the divider pin guarded; settings storage on NVS; watchdog,
   reset reason and a retained crash record. Release and debug build variants.
 - Hardware-in-the-loop bench: pulse-generator firmware for a second board and Mac-side check tools.
+- Display and two buttons: SSD1306 adapter, button adapter, UI state machine and screen renderer in the core (51
+  golden screens, boot mark, 2 s CONNECTED confirmation), the level shown and set on the device, Cycling Power sent
+  by the product build; the release image is 180 780 B of flash and 51 132 B of RAM.
+- Quality gates: `firmware/scripts/lint.sh` (clang-tidy, cppcheck), libFuzzer targets (`fuzz.sh`), a mutation-testing
+  sample, stricter compiler warnings; build image `xbike-fw:3`.
+- Options, both off by default: `CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4` (peripheral latency 4) and
+  `CONFIG_XBIKE_CHARGE_CURRENT_100MA` (charge at about 100 mA instead of about 50 mA; open question Q14).
+- Low battery at boot (3.30 to 3.50 V): three red LED blinks replace the green boot flash; the LOW BATTERY screen
+  is shown.
 
 ### Not yet
 - The firmware has been run on the board only on the bench (boot, Bluetooth, cadence on an Apple Watch from
-  simulated pedalling). The display and button firmware is not written yet; nothing has been tested on the bike.
+  simulated pedalling). The display and button firmware is implemented and tested in simulation, but has not been
+  run on a board yet (the desk run is `docs/bench-checklist.md`); nothing has been tested on the bike.
   Matter integration is parked. No flashable release exists yet.

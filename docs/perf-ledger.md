@@ -479,6 +479,24 @@ advance while code runs); only counts and sleeps are meaningful there.
 7. Fill the blanks of section 2.5 with the median of the blocks and their spread (parse_perf prints
    both), including `hook_ns`. Repeat steps 2-4 once more to state the run-to-run spread.
 
+### 6.1 The display bench checks a to h (the one list)
+
+`tasks/fw3r.md` (R4) says "bench checks a-h pending". The letters are defined here, once, from step 6 above and
+section 7; [`bench-checklist.md`](bench-checklist.md) 6.2 and every other document use the same letters and
+point here. Checks c, f, g and h need the capture of steps 1 to 4 (bench image, display fitted); a, b, d and e
+need only the panel (d needs the release image).
+
+| | Check | How | Pass |
+|---|---|---|---|
+| a | Lit from the 3V3 rail, starts reliably, no flicker | power up 10 times (unplug and replug USB) | the display starts every time; steady picture; no flicker |
+| b | No stale digits, no garbage after a tap | tap each button 20 times while the cadence changes | digits always right; the first frame after a wake is whole |
+| c | The panel takes the partial-update window | watch the cadence and power digits in the 80 rpm phase | only the changed digits redraw; nothing smears; `disp_err` 0 in the capture |
+| d | The panel keeps its picture while blanked; the wake rewrites it | release image: press, wait until it is off, press again | no stale or half picture after the wake |
+| e | The picture moves one pixel once a minute | stopwatch on a corner of the picture | one step per minute; `disp_full` about 1 per minute in the capture |
+| f | Counts in the capture (80 rpm phase of the second cycle) | `parse_perf.py` | `disp_part` about 50 to 60 per minute; `disp_full` about 1; `disp_skip` low but counting while "+" is held at level 16; `disp_err` 0; `disp_bytes` per frame sent about 70 to 100 |
+| g | Bus-active time and driver time per transaction | `parse_perf.py` ("driver time per I2C transaction", bus-active s per hour) | 6.7 to 8.7 s per riding hour; record the per-transaction time (the average `disp_full` is about 24.2 ms plus 8 times it) |
+| h | DWT cross-check | compare `disp_wr_cpu` with `disp_wr` | similar; if `disp_wr_cpu` is much smaller the counter stops in sleep: use `disp_wr` only |
+
 ## 7. What this baseline does not cover
 
 - Every on-board number (section 2.5): no board was used in R2 (the integrator owns it).

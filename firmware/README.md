@@ -44,9 +44,9 @@ A build is a configuration plus a variant, merged over the common `app/prj.conf`
 | File | What it sets |
 |---|---|
 | `app/prj.conf` | C++17, UF2 output, DT code partition, `CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768` (event times are kernel ticks) |
-| `app/ble_only.conf` | `CONFIG_XBIKE_MATTER=n`: reed, BLE, battery, sleep. The current product line (the display and buttons arrive with stage FW3). A `full.conf` with Matter would belong to the optional, parked Apple Home track |
+| `app/ble_only.conf` | `CONFIG_XBIKE_MATTER=n`: reed, BLE, battery, sleep. The current product line: reed, Bluetooth (CSC and Cycling Power), display and two buttons (FW3, implemented and simulator-tested; not yet run on a board). A `full.conf` with Matter would belong to the optional, parked Apple Home track |
 | `app/release.conf` | the battery build: no USB stack, no console, no logging, no asserts |
-| `app/bench.conf` | `debug` plus `CONFIG_XBIKE_BENCH_FAKE_REED=y`: a scripted fake reed (`src/adapters/reed_fake.cpp`) for a board with nothing wired to the reed pin. Repeats 20 s idle, 60 s at 60 rpm, 60 s at 90 rpm, 15 s stop, 120 s at 80 rpm, 30 s idle (310 revolutions per 305 s). Phase changes are logged. Impossible in release (Kconfig dependency on `CONFIG_XBIKE_DEBUG_BUILD` plus a CMake check). Not for a bike. `ble_only` does not send CPS yet (power on the Watch comes with stage FW3), so power is not exercised. |
+| `app/bench.conf` | `debug` plus `CONFIG_XBIKE_BENCH_FAKE_REED=y`: a scripted fake reed (`src/adapters/reed_fake.cpp`) for a board with nothing wired to the reed pin. Repeats 20 s idle, 60 s at 60 rpm, 60 s at 90 rpm, 15 s stop, 120 s at 80 rpm, 30 s idle (310 revolutions per 305 s). Phase changes are logged. Impossible in release (Kconfig dependency on `CONFIG_XBIKE_DEBUG_BUILD` plus a CMake check). Not for a bike. The cycle leaves only 50 s without pulses (30 s + 20 s), less than the 60 s after which the display turns off, so on this variant the display never turns off; test display-off with the release variant. `ble_only` sends Cycling Power since FW3.4 once a level is set, so power is exercised too. |
 | `app/debug.conf` | USB CDC console and log (`CONFIG_XBIKE_LOG_LEVEL_DBG`), asserts, thread analyzer every 60 s, `perf:` counters every 60 s (`CONFIG_XBIKE_PERF_STATS`, parsed by `tools/fw/parse_perf.py`; also in bench, never in release); not for the battery (USB CDC alone costs about 140 uA) |
 
 Application options live in `app/Kconfig.xbike` (also used by the tests): `CONFIG_XBIKE_MATTER`,
@@ -54,11 +54,12 @@ Application options live in `app/Kconfig.xbike` (also used by the tests): `CONFI
 n for a bike that keeps its console),
 `CONFIG_XBIKE_EVENT_QUEUE_DEPTH` (32), `CONFIG_XBIKE_APP_STACK_SIZE` (2048), `CONFIG_XBIKE_APP_THREAD_PRIORITY`
 (-9: cooperative, above the Bluetooth host RX thread and the CHIP thread, below the SoftDevice Controller RX thread),
-`CONFIG_XBIKE_WDT_FEED_INTERVAL_MS` (20000).
+`CONFIG_XBIKE_WDT_FEED_INTERVAL_MS` (20000), `CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4` (default n: latency 0; y requests 4, bench check H9) and
+`CONFIG_XBIKE_CHARGE_CURRENT_100MA` (default n: P0.13 undriven, about 50 mA charging; y drives it LOW for about 100 mA, open question Q14). The display and battery options are in `app/Kconfig.xbike`.
 
 ## The application spine (`app/src/`)
 
-- `event_queue.{h,cpp}`: the single `k_msgq` of `xbike::Event`. `post_event()` / `post_event_from_isr()` never block;
+- `event_queue.{h,cpp}`: the single `k_msgq`, depth 32, of 16-byte `PackedEvent` entries (`src/event_pack.h`; the core's `xbike::Event` is unpacked on the app thread). `post_event()` / `post_event_from_isr()` never block;
   a full queue drops the event and counts it (`event_queue().lost()`). `now_ticks()` = `k_uptime_ticks()`.
 - `app_thread.{h,cpp}`: the only thread that touches `AppCore`: event -> `AppCore::handle` -> commands -> adapters ->
   watchdog feed. `ArmTick` / `ArmTimer` are two `k_timer`s that post `Tick` events.

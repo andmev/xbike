@@ -46,7 +46,7 @@ no cloud, no account, no hub.
 | [`docs/build-guide.md`](docs/build-guide.md) | Step-by-step hardware build for beginners, with a [wiring diagram](docs/wiring.svg) |
 | [`docs/bench-checklist.md`](docs/bench-checklist.md) | One-page desk checklist for the first bring-up of the release candidate: soldering checks, flashing, first light, Watch, hardware checks |
 | [`docs/findings.md`](docs/findings.md) | What was measured on the bike: Bluetooth behavior, brake model, power table, the Apple Home experiment and the design decision |
-| [`tools/fw/`](tools/fw/) | Firmware tooling: UF2 safety checker, power-table and golden-data generators |
+| [`tools/fw/`](tools/fw/) | Firmware tooling: UF2 safety checker, power-table, golden-data and screen-glyph generators, mutation testing, performance-capture parser |
 | [`tools/hil/`](tools/hil/) | Hardware-in-the-loop bench (second board as a pulse generator) |
 | [`tools/mac/`](tools/mac/) | macOS Bluetooth tools and the measurement scripts used for the findings |
 | [`tools/x1-home/`](tools/x1-home/) | Virtual Matter device from the Apple Home experiment (optional track) |
@@ -60,6 +60,7 @@ Nothing is installed on your machine except a container runtime. On macOS:
 ```bash
 brew install container            # Apple Container
 firmware/scripts/test.sh          # core unit tests, sanitizers, coverage gate
+firmware/scripts/lint.sh          # clang-tidy and cppcheck over the core (zero findings)
 firmware/scripts/build.sh ble_only   # firmware build; first run downloads the pinned SDK (~3 GB)
 ```
 
@@ -84,7 +85,7 @@ destroys the board instantly, and a shorted one is a fire hazard.
 | FW0 | Toolchain in a container, test harness, CI, bootloader protection, golden data, Apple Home experiment | done |
 | FW1 | Core logic, test-first: debounce, crank counters, cadence, Bluetooth codecs, power model, battery, level trust, coast-down check, app core | done |
 | FW2 | Board adapters and the Bluetooth product; cadence on an Apple Watch from the bench build | done |
-| FW3 | Display and two buttons, tested on the desk from USB (level from buttons, screens, power on the Watch) | next |
+| FW3 | Display and two buttons, tested on the desk from USB (level from buttons, screens, power on the Watch) | implemented and simulator-tested (51 golden screens); the desk run on a board is next ([bench checklist](docs/bench-checklist.md)) |
 | FW4 | On the bike: Y adapter, real reed switch, comparison with the console, real rides, enclosure | planned |
 | FW5 | Battery soldered last, sleep current, first release | planned |
 | Optional | The level also settable from Apple Home and Siri (Matter over Thread) | parked; not on the way to the first release |
