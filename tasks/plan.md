@@ -34,8 +34,8 @@ separate, optional track (section 11) and is not on the way to the first release
 - The device wakes on the first pedal turn or a button press and sleeps by itself. At least a month per charge.
 - The bike is not damaged and can be restored: the console is unplugged, no bike cable is cut, the console
   boards are kept.
-- The hand-grip plates are not dead parts: a **rough** grip pulse is shown on the display now and then (decided
-  2026-11-30). It is never sent anywhere (no Heart Rate service, no heart-rate field in any frame, not in Health or the
+- Grip pulse: **none for now** (FW3.12, 2026-11-30: the stock grip board carries no heart rate, alone or through the
+  FitShow module). Earlier decision kept for any future source: a grip pulse is shown on the display only. It is never sent anywhere (no Heart Rate service, no heart-rate field in any frame, not in Health or the
   journal); the Watch's own sensor is the real heart rate. Reverse engineering showed the stock console never measured
   the pulse either (`docs/findings.md`).
 - Works with two watches used in turn.
@@ -217,7 +217,7 @@ RESET button. On the real board: boots, advertises as "Xbike", an Apple Watch sh
 - **No stored level** (first start, or after the settings were reset): the screen shows "LEVEL –"; the first press
   selects level 1 and further presses change it. No power is sent until then.
 - **Ride screen.** The level in large digits; cadence (rpm) and power (W) in smaller digits; a battery symbol and a
-  Bluetooth symbol (connected or not). **The rough grip pulse shares the bottom-right field with power:** while the
+  Bluetooth symbol (connected or not). **(Dropped 2026-11-30 with FW3.12; kept as the design for any future grip source.) The rough grip pulse shares the bottom-right field with power:** while the
   grips give a value, the field alternates every 3 s between power ("152 W") and the pulse (a heart symbol and "~85",
   rounded to 5); otherwise power only (no stale value). Decided 2026-11-29, rough and display-only since 2026-11-30.
 - **Start of a ride.** When pedalling starts, the level is shown inverted with the word "LEVEL?" for 15 s or until a
