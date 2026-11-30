@@ -271,7 +271,8 @@ class ZephyrBleCycling final : public BleCycling {
 
 ZephyrBleCycling g_adapter;
 #if defined(CONFIG_LOG)
-// What the controller reported (builds with logging; read once in init(), before the boot summary).
+// The link TX power the controller reported at the latest connection (builds with logging).
+// Written by configure_link() and read by the boot summary, both on the system workqueue.
 bool g_tx_read = false;
 std::int8_t g_tx_dbm = 0;
 #endif
@@ -347,35 +348,13 @@ int ZephyrBleCycling::init(EventQueue &events)
 		LOG_INF("ble: ready, address %s, firmware %s, serial %s, tx power %d dBm", str,
 			XBIKE_FW_VERSION, serial_.data(), kTxPowerDbm);
 	}
-#if defined(CONFIG_LOG)
-	// A5/H1: the advertised TX Power Level assumes the controller really transmits at
-	// CONFIG_BT_CTLR_TX_PWR_DBM. For 0 dBm NCS's hci_driver.c does not call
-	// sdc_default_tx_power_set() (only "#if RADIO_TXP_DEFAULT != 0") and relies on the SDC's own
-	// default, which sdc.h does not state; an application cannot set it (it must be called before
-	// sdc_enable(), inside bt_enable()). So the debug build asks the controller and says so.
-	{
-		net_buf *rsp = nullptr;
-		const int rc = bt_hci_cmd_send_sync(BT_HCI_OP_LE_READ_ADV_CHAN_TX_POWER, nullptr, &rsp);
-		if (rc == 0 && rsp != nullptr) {
-			const auto *r =
-				reinterpret_cast<const bt_hci_rp_le_read_chan_tx_power *>(rsp->data);
-			g_tx_dbm = r->tx_power_level;
-			g_tx_read = true;
-			if (r->tx_power_level == kTxPowerDbm) {
-				LOG_INF("ble: controller advertising TX power %d dBm (as advertised)",
-					r->tx_power_level);
-			} else {
-				LOG_WRN("ble: controller advertising TX power %d dBm, advertised %d dBm",
-					r->tx_power_level, kTxPowerDbm);
-			}
-		} else {
-			LOG_WRN("ble: advertising TX power not readable (%d)", rc);
-		}
-		if (rsp != nullptr) {
-			net_buf_unref(rsp);
-		}
-	}
-#endif
+	// A5/H1: the advertising TX power cannot be read from this controller build. NCS's
+	// hci_internal.c compiles HCI LE Read Advertising Physical Channel Tx Power only
+	// "#if !defined(CONFIG_BT_HCI_HOST)" (a combined host + controller build like ours answers it
+	// "Unknown HCI Command", -EIO), and the vendor Zephyr Read Tx Power command only with
+	// CONFIG_BT_CTLR_TX_PWR_DYNAMIC_CONTROL. The debug builds read the link's TX power instead, per
+	// connection (configure_link): the SDC applies one default power to all radio activity
+	// (sdc_default_tx_power_set() in sdc.h), so that is also the advertising power.
 
 	k_spinlock_key_t key = k_spin_lock(&lock_);
 	ready_ = true;
@@ -673,6 +652,27 @@ void ZephyrBleCycling::configure_link(bt_conn *conn, int idx)
 	} else {
 		LOG_INF("ble: link %d data length request not taken (%d)", idx, rc);
 	}
+
+#if defined(CONFIG_LOG)
+	// A5/H1: HCI Read Transmit Power Level (current) for this link, the read this controller
+	// build supports (see init()). Without dynamic TX power control nothing changes the power per
+	// role or link, so it is the controller's default, which advertising uses too.
+	bt_conn_le_tx_power txp = {};
+	rc = bt_conn_le_get_tx_power_level(conn, &txp);
+	if (rc == 0) {
+		g_tx_dbm = txp.current_level;
+		g_tx_read = true;
+		if (txp.current_level == kTxPowerDbm) {
+			LOG_INF("ble: link %d controller TX power %d dBm (as advertised)", idx,
+				txp.current_level);
+		} else {
+			LOG_WRN("ble: link %d controller TX power %d dBm, advertised %d dBm", idx,
+				txp.current_level, kTxPowerDbm);
+		}
+	} else {
+		LOG_WRN("ble: link %d TX power not readable (%d)", idx, rc);
+	}
+#endif
 }
 
 // ---- callbacks (Bluetooth RX thread / system workqueue) --------------------------------------

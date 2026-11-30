@@ -108,9 +108,11 @@ void log_boot_summary(k_work *work)
 	// host loses (docs/bench-checklist.md). Debug-class builds only: nothing of it is in release.
 	const DisplayStats d = display_stats();
 	const BleFacts b = ble_facts();
-	char tx[12] = "unread";
+	// The controller's TX power is read per connection (the advertising power is not readable
+	// in this controller build, ble_cycling_zephyr.cpp), so it is unknown until the first link.
+	char tx[32] = "not read (no connection yet)";
 	if (b.controller_tx_read) {
-		snprintk(tx, sizeof(tx), "%d dBm", b.controller_tx_dbm);
+		snprintk(tx, sizeof(tx), "%d dBm (link)", b.controller_tx_dbm);
 	}
 	LOG_INF("boot summary: display %s, errors %u, retries %u, frames %u; serial %s; tx power "
 		"controller %s, advertised %d dBm",

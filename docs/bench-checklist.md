@@ -187,12 +187,15 @@ so the lines printed in the first fraction of a second (`ble: ready ...`, `displ
 
 ```
 boot summary: fw <version>, reset <reason>, ..., battery <mV> mV usb <0|1> charging <0|1>, ble <address> (random), up <s> s
-boot summary: display <found|not found|disabled>, errors <n>, retries <n>, frames <n>; serial <16 hex>; tx power controller <n> dBm, advertised <n> dBm
+boot summary: display <found|not found|disabled>, errors <n>, retries <n>, frames <n>; serial <16 hex>; tx power controller <n> dBm (link), advertised <n> dBm
 ```
 
 `display found`: the panel answered. `display not found`: no panel answered yet; the firmware tries again every 5 s
 (`retries` counts the attempts), so a panel connected later comes up by itself within 5 s. `display disabled`: an
 image built without the display. `errors` counts every failed display call (each failed attempt too).
+`tx power controller`: the TX power the controller reports for the latest connection; before the first connection
+it reads `not read (no connection yet)`. The controller in this build cannot report its advertising power directly
+(`apple-ble-compliance.md` A5); with one default power for all radio activity the link value is the same.
 
 **At power-on** a brief flash of random pixels on the panel is possible (its memory holds noise until the
 firmware clears it, a fraction of a second later): harmless.
@@ -367,7 +370,7 @@ On the bench image the device is ACTIVE (advertising) whenever the fake reed ped
 
 | # | Check | How | Pass | Result |
 |---|---|---|---|---|
-| H1 | TX Power Level on air is 0 dBm | run XbikeCheck; read the boot summary (3.3) | `found` line has `"tx_power":0`; boot summary `tx power controller 0 dBm, advertised 0 dBm` (the two equal; `controller unread` = the read failed: report it) | |
+| H1 | TX Power Level on air is 0 dBm | run XbikeCheck; read the boot summary (3.3) | `found` line has `"tx_power":0`; after XbikeCheck has connected, boot summary `tx power controller 0 dBm (link), advertised 0 dBm` (the two equal; `not read (no connection yet)` after a connection, or a `ble: link <n> TX power not readable` line = the read failed: report it). Cross-check: nRF Connect on the iPhone, phone about 1 m from the board, shows TX Power Level 0 dBm and RSSI roughly -45 to -65 dBm | |
 | H2 | New Device Information fields | XbikeCheck `device_info` lines, run twice across a reflash | `serial` 16 hex digits (same as `serial <S>` in the boot summary, 3.3), `hardware` `xiao_ble/nrf52840`, `software` `NCS 3.4.2`; serial unchanged after reflash | |
 | H3 | Battery Level Status | the `2BED` line at connect | on USB: `"wired_power":"yes"`, and `charge_state` `charging` or `discharging_inactive`, `charge_level` `unknown` (on the battery: `discharging_active`, `good`). Plug or unplug USB during the run: a new `2BED` line, and no `2A19` line unless the percent changed. **No battery is fitted today: do the on-the-battery half after stage C.** | |
 | H4 | What the central grants | console about 5 s after connecting | line `ble: link <n> params <i> x 1.25 ms, latency <l>, timeout <t>0 ms`; with the Mac expect `<i>` 72 to 96 (90 to 120 ms); **repeat with the Watch in a workout and write what it grants** | |
