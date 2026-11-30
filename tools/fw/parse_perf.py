@@ -4,13 +4,18 @@
 The debug and bench images (CONFIG_XBIKE_PERF_STATS, firmware/app/src/perf_stats.h) print a block
 of lines 10 s after boot and then every 60 s:
 
-    perf: seq=3 v=1 up=130 win_ms=60000 ev=271 cmd=109 tick_p=60 tick_d=5 qhw=3 lost_total=0
-    perf: seq=3 h_reed=182/21/40 h_tick=60/95/180 ... exec=271/12/300
+    perf: seq=3 v=1 up=130 win_ms=60000 ev=271 cmd=109 tick_p=60 tick_d=5 wdt_wake=0 qhw=3 lost_total=0
+    perf: seq=3 h_reed=182/21/40 h_tick=60/95/180 ... exec=271/12/300 hook_ns=270/900/1500
     perf: seq=3 reed_lat=182/35/61 btn_frame=1/120025/120025 render=60/800/950 frames=60 render_mismatch=0
-    perf: seq=3 disp_wr=60/23100/23300/24000 disp_bytes=62160 ... cpu_pm=12 stk_app=1800/3072 ...
+    perf: seq=3 disp_wr=60/23100/23300/24000 disp_wr_cpu=... disp_bytes=62160 ... stk_app=1800/3072 stk_disp=900/2048
 
-Values are integers or integers joined by '/': n/avg/max for timings (microseconds), n/min/avg/max
-for disp_wr. Counters cover the window win_ms since the previous block, except *_total.
+Values are integers or integers joined by '/': n/avg/max for timings (microseconds; hook_ns in
+nanoseconds), n/min/avg/max for disp_wr and disp_wr_cpu, used/size for stacks. Counters cover the
+window win_ms since the previous block, except *_total.
+
+A block is used only when all four lines arrived complete (each ends with its known last key, every
+value has the right number of parts) and it says v=1; any other block is dropped with a warning
+on stderr (a USB console drops or cuts lines, and log output can interleave with a line).
 
 Usage:
   parse_perf.py console.txt [--skip N] [--json] [--ledger] [--label TEXT]
@@ -26,6 +31,13 @@ import sys
 
 PREFIX = "perf: "
 TOKEN_RE = re.compile(r"^([a-z_][a-z0-9_]*)=(-?\d+(?:/-?\d+)*)$")
+FORMAT_VERSION = 1
+# The last key of each of the four lines: a line cut short lacks it.
+LINE_END_KEYS = ("lost_total", "hook_ns", "render_mismatch", "stk_disp")
+# Number of '/'-separated parts per key (others: timings 3, plain integers 1).
+ARITY = {"disp_wr": 4, "disp_wr_cpu": 4, "stk_app": 2, "stk_disp": 2}
+SCALARS = {"seq", "v", "up", "win_ms", "ev", "cmd", "tick_p", "tick_d", "wdt_wake", "qhw", "lost_total", "frames",
+           "render_mismatch", "disp_bytes", "disp_err", "panel_on_ms", "panel_off_ms", "cpu_pm"}
 
 # Timings: (key, label). A value is n/avg/max (us); disp_wr is n/min/avg/max.
 TIMINGS = [
@@ -38,17 +50,20 @@ TIMINGS = [
     ("h_sub", "AppCore::handle, BLE subscribed"),
     ("h_boot", "AppCore::handle, boot"),
     ("exec", "executing one event's commands"),
+    ("hook_ns", "perf hook's own cost"),
     ("reed_lat", "reed edge (ISR stamp) -> handle"),
     ("btn_frame", "button press edge -> DisplayFrame"),
     ("render", "render() of the shown view"),
-    ("disp_wr", "display write (one full frame)"),
+    ("disp_wr", "display write, tick clock (one full frame)"),
+    ("disp_wr_cpu", "display write, DWT clock (cross-check)"),
 ]
 # Counters reported as a rate per minute of window.
 RATES = [
     ("ev", "events handled"),
     ("cmd", "commands emitted"),
-    ("tick_p", "1 Hz timer wake-ups"),
-    ("tick_d", "one-shot timer wake-ups"),
+    ("tick_p", "core 1 Hz timer ticks"),
+    ("tick_d", "core one-shot timer ticks"),
+    ("wdt_wake", "watchdog-feed wake-ups (no event for 20 s)"),
     ("frames", "frames (DisplayFrame)"),
     ("disp_bytes", "bytes to the display"),
     ("disp_err", "display write errors"),
@@ -62,8 +77,17 @@ LEVELS = [
 ]
 
 
-def parse_line(line):
-    """The key/values of one `perf:` line, or None. Malformed tokens are skipped."""
+def arity(key):
+    if key in ARITY:
+        return ARITY[key]
+    if key in SCALARS:
+        return 1
+    return 3
+
+
+def parse_line(line, problems=None):
+    """The key/values of one `perf:` line, or None. Malformed tokens and values with the wrong
+    number of parts are skipped and reported in `problems` (a list), if given."""
     i = line.find(PREFIX)
     if i < 0:
         return None
@@ -71,26 +95,53 @@ def parse_line(line):
     for tok in line[i + len(PREFIX):].split():
         m = TOKEN_RE.match(tok)
         if not m:
+            if problems is not None:
+                problems.append(f"bad token {tok!r}")
             continue
         parts = [int(p) for p in m.group(2).split("/")]
+        if len(parts) != arity(m.group(1)):
+            if problems is not None:
+                problems.append(f"{m.group(1)}: {len(parts)} parts, expected {arity(m.group(1))}")
+            continue
         out[m.group(1)] = parts[0] if len(parts) == 1 else parts
     if "seq" not in out:
         return None
     return out
 
 
-def parse_text(text):
-    """Blocks in order of appearance, each the merged dict of consecutive lines with one seq
-    (other console lines may come between). A new seq, or the same seq again after another one
-    (a reboot restarts at 1), starts a new block."""
-    blocks = []
+def parse_text(text, warn=None):
+    """Complete blocks in order of appearance, each the merged dict of its four lines (other
+    console lines may come between). A new seq, or the same seq after another one (a reboot
+    restarts at 1), starts a new block. Incomplete, cut or foreign-version blocks are dropped;
+    `warn(message)` is called for each (default: print to stderr)."""
+    if warn is None:
+        def warn(msg):
+            print(f"parse_perf: {msg}", file=sys.stderr)
+    raw = []  # [seq, merged dict, line count, problems]
     for line in text.splitlines():
-        d = parse_line(line)
+        problems = []
+        d = parse_line(line, problems)
         if d is None:
             continue
-        if not blocks or blocks[-1]["seq"] != d["seq"]:
-            blocks.append({})
-        blocks[-1].update(d)
+        if not raw or raw[-1][0] != d["seq"]:
+            raw.append([d["seq"], {}, 0, []])
+        blk = raw[-1]
+        blk[1].update(d)
+        blk[2] += 1
+        last = line[line.find(PREFIX):].split()[-1].split("=")[0]
+        if last not in LINE_END_KEYS:
+            problems.append(f"line cut short (ends with {last!r})")
+        blk[3].extend(problems)
+    blocks = []
+    for seq, d, lines, problems in raw:
+        if d.get("v") != FORMAT_VERSION:
+            warn(f"block seq={seq} dropped: format v={d.get('v')}, expected v={FORMAT_VERSION}")
+        elif lines != len(LINE_END_KEYS):
+            warn(f"block seq={seq} dropped: {lines} of {len(LINE_END_KEYS)} lines")
+        elif problems:
+            warn(f"block seq={seq} dropped: {'; '.join(problems)}")
+        else:
+            blocks.append(d)
     return blocks
 
 
@@ -174,6 +225,10 @@ def summarize(blocks):
     return s
 
 
+def unit(key):
+    return "ns" if key.endswith("_ns") else "us"
+
+
 def fmt(x):
     return f"{x:.0f}" if abs(x) >= 100 or float(x).is_integer() else f"{x:.1f}"
 
@@ -182,8 +237,9 @@ def table(s):
     lines = [f"perf summary over {s['blocks']} block(s)"]
     labels = dict((k, l) for k, l in TIMINGS)
     for key, t in s["timings"].items():
+        u = unit(key)
         lo = "" if t["min"] is None else f" min {fmt(t['min'])}"
-        lines.append(f"  {labels[key]:40s} n {t['n']:7d}  avg {fmt(t['avg']):>7s} us{lo}  max {fmt(t['max'])} us"
+        lines.append(f"  {labels[key]:40s} n {t['n']:7d}  avg {fmt(t['avg']):>7s} {u}{lo}  max {fmt(t['max'])} {u}"
                      f"  (block avg {fmt(t['avg_spread'][0])}..{fmt(t['avg_spread'][1])})")
     rl = dict((k, l) for k, l in RATES)
     for key, r in s["rates"].items():
@@ -205,8 +261,9 @@ def ledger_rows(s, label):
     src = f"parse_perf.py ({label}, {s['blocks']} blocks)"
     labels = dict((k, l) for k, l in TIMINGS)
     for key, t in s["timings"].items():
-        rows.append(f"| {labels[key]} | avg {fmt(t['avg'])} us, max {fmt(t['max'])} us (n {t['n']}) | "
-                    f"block avg {fmt(t['avg_spread'][0])}..{fmt(t['avg_spread'][1])} us | {src} |")
+        u = unit(key)
+        rows.append(f"| {labels[key]} | avg {fmt(t['avg'])} {u}, max {fmt(t['max'])} {u} (n {t['n']}) | "
+                    f"block avg {fmt(t['avg_spread'][0])}..{fmt(t['avg_spread'][1])} {u} | {src} |")
     rl = dict((k, l) for k, l in RATES)
     for key, r in s["rates"].items():
         rows.append(f"| {rl[key]} | {fmt(r['median'])} /min | {fmt(r['min'])}..{fmt(r['max'])} /min | {src} |")

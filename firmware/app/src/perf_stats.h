@@ -12,11 +12,16 @@
 // on the app thread from the timestamp the ISR already puts in every event (now_ticks() at the
 // edge), so the timestamps the core sees are unchanged.
 //
-// Clocks: on the board the Cortex-M4 DWT cycle counter (64 MHz, 15.6 ns; enabled by init()).
-// DECISION: not k_cycle_get_32(), which on the nRF52 counts the 32768 Hz RTC (30.5 us steps) and
-// would round a 20 us handle() to 0 or 30 us. Elsewhere (native_sim) k_cycle_get_32() and
-// k_cyc_to_us_floor32(). Latencies between an event's timestamp and its handling use kernel ticks
-// (30.5 us resolution), because that is the clock the timestamp was taken with.
+// Clocks, per metric:
+//   DWT cycle counter (64 MHz, 15.6 ns; enabled by init()) for short spans that run on the CPU
+//   without sleeping: handle(), exec, render, the hook's own cost, and disp_wr_cpu.
+//   DECISION: not k_cycle_get_32(), which on the nRF52 counts the 32768 Hz RTC (30.5 us steps).
+//   Elsewhere (native_sim) k_cycle_get_32() and k_cyc_to_us_floor32().
+//   Kernel ticks (32768 Hz, 30.5 us) for everything that may include sleep or waiting: disp_wr (the
+//   display thread blocks in WFI for the ~23 ms TWIM transfer, and the DWT counter is not
+//   guaranteed to run while the core sleeps, so a DWT time would under-report it), and the
+//   latencies from an event's timestamp (reed_lat, btn_frame), which the ISR took in ticks.
+//   disp_wr and disp_wr_cpu are both printed so the board can cross-check them.
 //
 // Output format (stable; parsed by tools/fw/parse_perf.py): every line starts with "perf: ", then
 // space-separated key=value pairs. All lines of one block carry the same seq=. A value is an integer
@@ -71,7 +76,9 @@ struct Snapshot {
 	std::uint32_t win_ms = 0;
 	// App thread and core.
 	Timing handle[kEventTypes];      // AppCore::handle per event type (core only, no adapter calls)
-	Timing execute;                  // executing one event's commands (adapters, app thread)
+	Timing execute;                  // executing one event's commands, minus the timing render
+	Timing hook_ns;                  // cost of the handled() hook itself, nanoseconds (DWT)
+	std::uint32_t wdt_wakes = 0;     // app thread woke for the watchdog feed with no event
 	std::uint32_t events = 0;        // events handled
 	std::uint32_t commands = 0;      // commands emitted by the core
 	std::uint32_t ticks_periodic = 0;  // 1 Hz timer expiries handled (wake-ups)
@@ -85,7 +92,8 @@ struct Snapshot {
 	std::uint32_t render_mismatch = 0;  // the timing render differed from the core's frame (bug)
 	std::uint32_t frames = 0;           // DisplayFrame commands executed
 	// Display thread.
-	Timing display_write;  // one device write (two I2C transactions today)
+	Timing display_write;      // one device write (two I2C transactions today), kernel ticks
+	Timing display_write_cpu;  // the same write on the DWT counter (stops in WFI on some parts)
 	std::uint32_t display_bytes = 0;
 	std::uint32_t display_write_errors = 0;
 	std::uint32_t panel_on_ms = 0;
@@ -122,10 +130,13 @@ void init();
 void queue_depth(const EventQueue &events);
 // After AppCore::handle(e): its time since `s`, the commands it emitted.
 void handled(const Event &e, const Stamp &s, std::size_t commands);
-// After the app thread executed one event's commands.
+// After the app thread executed one event's commands (the timing render of frame() is excluded).
 void executed(const Stamp &s);
-// A DisplayFrame is being handed to the adapter: times a render of the same view (bench only).
+// A DisplayFrame is being handed to the adapter: stamps btn_frame first, then times a render of
+// the same view (bench only); its own cost is later subtracted from exec.
 void frame(const AppCore &core);
+// The app thread's take() timed out: it woke only to feed the watchdog.
+void feed_wake();
 // Display thread: one device write began at `s`; `ok` = accepted; `bytes` on the bus.
 void display_write(const Stamp &s, bool ok, std::uint32_t bytes);
 // Display thread: the panel is now lit (Dim/Full) or blanked.
@@ -151,6 +162,7 @@ inline void queue_depth(const EventQueue &) {}
 inline void handled(const Event &, const Stamp &, std::size_t) {}
 inline void executed(const Stamp &) {}
 inline void frame(const AppCore &) {}
+inline void feed_wake() {}
 inline void display_write(const Stamp &, bool, std::uint32_t) {}
 inline void panel_power(bool) {}
 template <typename Tid>

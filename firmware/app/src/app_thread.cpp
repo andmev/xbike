@@ -83,6 +83,8 @@ void AppThread::run(void *self_ptr, void *, void *)
 		if (self->events_.take(e, K_MSEC(CONFIG_XBIKE_WDT_FEED_INTERVAL_MS))) {
 			perf::queue_depth(self->events_);
 			self->handle(e);
+		} else {
+			perf::feed_wake();  // woke only for the feed below
 		}
 		self->adapters_.watchdog->feed();
 	}

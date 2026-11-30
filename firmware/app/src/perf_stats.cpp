@@ -1,16 +1,19 @@
 // Performance counters for the bench (perf_stats.h, docs/perf-ledger.md). Built only with
 // CONFIG_XBIKE_PERF_STATS (debug and bench images).
 //
-// Cost (stated in the ledger): each hook is two cycle-counter reads, one k_uptime_ticks() and a
-// few additions under a k_spinlock (interrupts masked for well under a microsecond); nothing
-// allocates, logs or blocks. The one expensive part is frame(): it renders the core's current view
-// once more into a private buffer to time render() (the core's own render runs inside handle(),
-// where it cannot be separated without a hook in the hardware-free core). That doubles the render
-// work of a debug/bench image (one extra render per DisplayFrame, at most about once a second
-// while riding); a release image has none of it. It also lets the bench time render() with no
-// panel attached: the core emits DisplayFrame whatever the adapter does with it.
-// The print runs on the system work queue (preemptible, below the app thread), so it never
-// delays an event; it reads the counters under the same spinlock.
+// Cost: each hook is two cycle-counter reads, one k_uptime_ticks() and a few additions under a
+// k_spinlock (interrupts masked for a few dozen cycles); nothing allocates, logs or blocks. The
+// cost of handled() itself is measured on every call (hook_ns in the block). The one expensive part
+// is frame(): it renders the core's current view once more into a private buffer to time render()
+// (the core's own render runs inside handle(), where it cannot be separated without a hook in the
+// hardware-free core). That doubles the render work of a debug/bench image (one extra render per
+// DisplayFrame, at most about once a second while riding); its time is subtracted from exec, and
+// btn_frame is stamped before it. A release image has none of it. It also lets the bench time
+// render() with no panel attached: the core emits DisplayFrame whatever the adapter does with it.
+// The print runs on its own preemptible thread (CONFIG_XBIKE_PERF_STATS_THREAD_PRIORITY, default
+// 14, below every thread that matters), not on the system work queue, which is cooperative in this
+// build: four long printk lines over USB CDC there could hold off the cooperative app thread. The
+// spinlock is held only to copy the window out; formatting and printing happen outside it.
 #include "perf_stats.h"
 
 #include <zephyr/devicetree.h>
@@ -43,8 +46,24 @@ std::uint64_t g_cpu_exec0 = 0, g_cpu_idle0 = 0;
 k_tid_t g_app_tid = nullptr, g_display_tid = nullptr;
 std::size_t g_app_stack = 0, g_display_stack = 0;
 Framebuffer g_scratch;  // the timing render's output (app thread only)
+std::uint32_t g_self_cycles = 0;  // frame()'s own cost since the last executed() (app thread only)
+std::uint32_t g_hook_cycles = 0;  // the previous handled() call's own cost (app thread only)
+bool g_hook_valid = false;
+
+K_THREAD_STACK_DEFINE(g_print_stack, 1536);
+k_thread g_print_thread;
 
 std::uint32_t elapsed_us(const Stamp &s) { return cycles_to_us(cycles() - s.cycles); }
+
+std::uint32_t cycles_to_ns(std::uint32_t c)
+{
+#if defined(CONFIG_CPU_CORTEX_M_HAS_DWT)
+	constexpr std::uint64_t kHz = DT_PROP_OR(DT_PATH(cpus, cpu_0), clock_frequency, 64000000);
+	return static_cast<std::uint32_t>(static_cast<std::uint64_t>(c) * 1000000000ULL / kHz);
+#else
+	return static_cast<std::uint32_t>(k_cyc_to_ns_floor64(c));
+#endif
+}
 
 std::uint32_t ticks_to_us(std::int64_t ticks)
 {
@@ -94,13 +113,13 @@ void stack_sample(Snapshot &s)
 #endif
 }
 
-void print_work(k_work *work);
-K_WORK_DELAYABLE_DEFINE(g_print_work, print_work);
-
-void print_work(k_work *work)
+void print_thread(void *, void *, void *)
 {
-	print_block();
-	k_work_reschedule(k_work_delayable_from_work(work), K_SECONDS(CONFIG_XBIKE_PERF_STATS_PERIOD_S));
+	k_sleep(K_SECONDS(CONFIG_XBIKE_PERF_STATS_FIRST_S));
+	for (;;) {
+		print_block();
+		k_sleep(K_SECONDS(CONFIG_XBIKE_PERF_STATS_PERIOD_S));
+	}
 }
 
 const char *const kEventKeys[kEventTypes] = {
@@ -167,7 +186,9 @@ void init()
 	k_spin_unlock(&g_lock, key);
 	Snapshot dummy;
 	cpu_sample(dummy, true);
-	k_work_schedule(&g_print_work, K_SECONDS(CONFIG_XBIKE_PERF_STATS_FIRST_S));
+	k_thread_create(&g_print_thread, g_print_stack, K_THREAD_STACK_SIZEOF(g_print_stack), print_thread,
+			nullptr, nullptr, nullptr, CONFIG_XBIKE_PERF_STATS_THREAD_PRIORITY, 0, K_NO_WAIT);
+	k_thread_name_set(&g_print_thread, "perf");
 }
 
 void queue_depth(const EventQueue &events)
@@ -182,7 +203,8 @@ void queue_depth(const EventQueue &events)
 
 void handled(const Event &e, const Stamp &s, std::size_t commands)
 {
-	const std::uint32_t us = elapsed_us(s);
+	const std::uint32_t entry = cycles();
+	const std::uint32_t us = cycles_to_us(entry - s.cycles);
 	const auto type = static_cast<std::size_t>(e.type);
 	const k_spinlock_key_t key = k_spin_lock(&g_lock);
 	if (type < kEventTypes) {
@@ -209,12 +231,27 @@ void handled(const Event &e, const Stamp &s, std::size_t commands)
 	if (g_press_ticks >= 0 && s.ticks - g_press_ticks > 2 * CONFIG_SYS_CLOCK_TICKS_PER_SEC) {
 		g_press_ticks = -1;
 	}
+	if (g_hook_valid) {
+		g_win.hook_ns.add(cycles_to_ns(g_hook_cycles));
+	}
+	k_spin_unlock(&g_lock, key);
+	// This call's own cost, recorded with the next one (app thread only).
+	g_hook_cycles = cycles() - entry;
+	g_hook_valid = true;
+}
+
+void feed_wake()
+{
+	const k_spinlock_key_t key = k_spin_lock(&g_lock);
+	++g_win.wdt_wakes;
 	k_spin_unlock(&g_lock, key);
 }
 
 void executed(const Stamp &s)
 {
-	const std::uint32_t us = elapsed_us(s);
+	const std::uint32_t spent = cycles() - s.cycles;
+	const std::uint32_t us = cycles_to_us(spent > g_self_cycles ? spent - g_self_cycles : 0);
+	g_self_cycles = 0;
 	const k_spinlock_key_t key = k_spin_lock(&g_lock);
 	g_win.execute.add(us);
 	k_spin_unlock(&g_lock, key);
@@ -222,11 +259,11 @@ void executed(const Stamp &s)
 
 void frame(const AppCore &core)
 {
-	const Stamp s = begin();
+	const Stamp s = begin();  // also the hand-off time for btn_frame: before the timing render
 	render(core.ui_view(), g_scratch);
 	const std::uint32_t us = elapsed_us(s);
 	const bool same = std::memcmp(g_scratch.data(), core.framebuffer().data(), g_scratch.size()) == 0;
-	const std::int64_t now = k_uptime_ticks();
+	const std::int64_t now = s.ticks;
 	const k_spinlock_key_t key = k_spin_lock(&g_lock);
 	g_win.render.add(us);
 	++g_win.frames;
@@ -238,13 +275,16 @@ void frame(const AppCore &core)
 		g_press_ticks = -1;
 	}
 	k_spin_unlock(&g_lock, key);
+	g_self_cycles += cycles() - s.cycles;  // subtracted from exec
 }
 
 void display_write(const Stamp &s, bool ok, std::uint32_t bytes)
 {
-	const std::uint32_t us = elapsed_us(s);
+	const std::uint32_t cpu_us = elapsed_us(s);
+	const std::uint32_t us = ticks_to_us(k_uptime_ticks() - s.ticks);  // includes the WFI wait
 	const k_spinlock_key_t key = k_spin_lock(&g_lock);
 	g_win.display_write.add(us);
+	g_win.display_write_cpu.add(cpu_us);
 	if (ok) {
 		g_win.display_bytes += bytes;
 	} else {
@@ -305,9 +345,9 @@ int format_line(const Snapshot &s, int part, char *buf, std::size_t size)
 	switch (part) {
 	case 0:
 		at = append(buf, size, at,
-			       " v=1 up=%u win_ms=%u ev=%u cmd=%u tick_p=%u tick_d=%u qhw=%u lost_total=%u", s.up_s,
-			       s.win_ms, s.events, s.commands, s.ticks_periodic, s.ticks_deadline, s.queue_hw,
-			       s.lost_total);
+			       " v=1 up=%u win_ms=%u ev=%u cmd=%u tick_p=%u tick_d=%u wdt_wake=%u qhw=%u lost_total=%u",
+			       s.up_s, s.win_ms, s.events, s.commands, s.ticks_periodic, s.ticks_deadline, s.wdt_wakes,
+			       s.queue_hw, s.lost_total);
 		break;
 	case 1:
 		for (std::size_t i = 0; i < kEventTypes; ++i) {
@@ -316,6 +356,7 @@ int format_line(const Snapshot &s, int part, char *buf, std::size_t size)
 			}
 		}
 		at = add_timing(buf, size, at, "exec", s.execute);
+		at = add_timing(buf, size, at, "hook_ns", s.hook_ns);
 		break;
 	case 2:
 		at = add_timing(buf, size, at, "reed_lat", s.reed_latency);
@@ -326,6 +367,7 @@ int format_line(const Snapshot &s, int part, char *buf, std::size_t size)
 		break;
 	case 3:
 		at = add_timing(buf, size, at, "disp_wr", s.display_write, true);
+		at = add_timing(buf, size, at, "disp_wr_cpu", s.display_write_cpu, true);
 		at = append(buf, size, at,
 			       " disp_bytes=%u disp_err=%u panel_on_ms=%u panel_off_ms=%u cpu_pm=%d stk_app=%u/%u "
 			       "stk_disp=%u/%u",

@@ -149,6 +149,10 @@ ZTEST(perf_stats, test_counters_are_sane_after_a_bench_ride)
 	zassert_equal(s.display_bytes, s.display_write.n * perf::kFullFrameBusBytes);
 	zassert_true(s.display_write.min_us >= 22000 && s.display_write.max_us < 30000,
 		     "write time %u..%u us", s.display_write.min_us, s.display_write.max_us);
+	// The same writes on the CPU clock: on native_sim that clock is the simulated time too.
+	zassert_equal(s.display_write_cpu.n, s.display_write.n);
+	// The hook measures itself (from its second call on).
+	zassert_true(s.hook_ns.n > 0 && s.hook_ns.n < s.events);
 	zassert_true(s.panel_on_ms > 70000, "panel on %u ms", s.panel_on_ms);  // on from the first pulse (20 s)
 	zassert_true(s.panel_off_ms >= 15000, "panel off %u ms", s.panel_off_ms);
 
@@ -162,7 +166,7 @@ ZTEST(perf_stats, test_counters_are_sane_after_a_bench_ride)
 
 	// The block: every line starts with "perf: seq=<n>" and carries its keys.
 	char line[400];
-	const char *const must[perf::kLines] = {" ev=", " h_reed=", " render=", " disp_wr="};
+	const char *const must[perf::kLines] = {" wdt_wake=", " hook_ns=", " render=", " disp_wr_cpu="};
 	for (int part = 0; part < perf::kLines; ++part) {
 		const int n = perf::format_line(s, part, line, sizeof(line));
 		zassert_true(n > 0 && static_cast<std::size_t>(n) < sizeof(line));
@@ -179,5 +183,6 @@ ZTEST(perf_stats, test_counters_are_sane_after_a_bench_ride)
 	perf::print_block();
 	const perf::Snapshot next = perf::snapshot(false);
 	zassert_true(next.events < 20u, "a fresh window: %u events", next.events);
+	zassert_equal(next.display_write.n + next.display_write_cpu.n, next.display_write.n * 2u);
 	zassert_true(next.seq > s.seq);
 }

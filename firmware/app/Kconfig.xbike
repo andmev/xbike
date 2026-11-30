@@ -90,7 +90,7 @@ config XBIKE_PERF_STATS
 	  y (default in debug and bench): src/perf_stats.cpp collects handle() and render() times,
 	  event latencies, timer wake-ups, queue high-water mark, display write times, CPU load and
 	  stack high-water marks, and prints them as a block of "perf:" lines 10 s after boot and then
-	  every XBIKE_PERF_STATS_PERIOD_S (docs/perf-ledger.md; parsed by tools/fw/parse_perf.py).
+	  every XBIKE_PERF_STATS_PERIOD_S from a low-priority thread of its own (docs/perf-ledger.md; parsed by tools/fw/parse_perf.py).
 	  Every hook compiles to nothing without it. CMakeLists.txt stops the configuration if a
 	  release image asks for it.
 
@@ -99,6 +99,14 @@ config XBIKE_PERF_STATS_PERIOD_S
 	depends on XBIKE_PERF_STATS
 	default 60
 	range 5 3600
+
+config XBIKE_PERF_STATS_THREAD_PRIORITY
+	int "Priority of the thread that prints the perf block"
+	depends on XBIKE_PERF_STATS
+	default 14
+	help
+	  Preemptible and below every thread that matters (app -9, Bluetooth RX -8, system work queue
+	  -1, main 0, display 10): printing four long lines over USB CDC never holds off an event.
 
 config XBIKE_PERF_STATS_FIRST_S
 	int "Seconds after boot of the first perf block"
