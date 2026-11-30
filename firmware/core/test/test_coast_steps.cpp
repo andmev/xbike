@@ -558,6 +558,27 @@ TEST_CASE("coast steps: reset drops a fit in progress; the steps do not depend o
   CHECK(same(*want2, *got2.result));
 }
 
+TEST_CASE("coast steps: forget_history() keeps a fit in progress and drops only the pulses") {
+  const std::vector<Rec> recs = load_coasts();
+  CoastDetector d;
+  MonolithicCoast ref;
+  const std::uint64_t t0 = 1000 * kS;
+  feed_record(d, recs[5], 1, 0.0, t0);
+  feed_record(ref, recs[5], 1, 0.0, t0);
+  const std::uint64_t stop = t0 + recs[5].ticks.back() + CoastConfig{}.stop_timeout_ticks;
+  const auto want = ref.poll(stop);
+  REQUIRE(want.has_value());
+  REQUIRE_FALSE(d.poll(stop, 8).has_value());
+  for (int i = 0; i < 5; ++i) d.on_pulse(stop + static_cast<std::uint64_t>(i) * kS / 2);  // a new history
+  d.forget_history();
+  CHECK(d.busy());
+  const Stepped rest = drain(d, stop, 8);
+  REQUIRE(rest.result.has_value());
+  CHECK(same(*want, *rest.result));
+  // The pulses before forget_history() are gone: no stop is found from them.
+  CHECK_FALSE(d.poll(stop + 60 * kS, 8).has_value());
+}
+
 TEST_CASE("coast steps: refusals before the fit come at once, with no fit work") {
   CoastDetector d;
   d.on_pulse(10 * kS);  // one pulse: no interval at all

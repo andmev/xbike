@@ -194,6 +194,7 @@ class AppCore {
   BatteryState battery_state_ = BatteryState::OK;
   bool clamp_logged_ = false;
   std::uint64_t armed_deadline_ = kNoDeadline;
+  bool armed_for_coast_ = false;  // the armed deadline is the next step of a coast fit
   std::uint64_t now_ = 0;  // time of the event being handled
 
   // The rider interface (app_core_ui.cpp).

@@ -3,7 +3,9 @@
 // steps follow each other on Tick{Deadline}s, and the journal and level trust end up exactly as
 // with the whole fit in one Tick (coast_evals_per_step = 0, the behaviour before the steps).
 #include <cmath>
+#include <algorithm>
 #include <cstdint>
+#include <tuple>
 #include <vector>
 
 #include "scenario.h"
@@ -184,8 +186,20 @@ TEST_CASE("app_core coast steps: a level change while the fit runs drops it (P11
     // The LEVEL? prompt of the ride start is long over: one press is a level step.
     s.at(s.now + 20 * kMs, ButtonEdge{button, true});
     s.at(s.now + 100 * kMs, ButtonEdge{button, false});
-    s.idle(250 * kMs);  // the press is decided after the 150 ms chord window; the fit needs 0.4 s
+    // The press is decided after the 150 ms chord window; the fit needs 0.4 s.
+    const std::uint64_t until = s.now + 250 * kMs;
+    while (s.core.coast().busy() && s.now < until) s.idle(1);
     CHECK_FALSE(s.core.coast().busy());
+    // The step Tick armed before the drop is replaced by the next deadline (or cancelled).
+    const std::uint64_t nd = s.core.next_deadline();
+    const bool none = nd == kNoDeadline || nd - s.now >= kSec;  // ACTIVE: the 1 Hz Tick serves it
+    CHECK(s.timer_at == (none ? kNever : nd));
+    const std::uint32_t wakes = s.deadline_ticks;
+    if (none) {
+      s.idle(kSec / 2);
+      CHECK(s.deadline_ticks == wakes);
+    }
+    s.idle(250 * kMs);
     CHECK(s.core.trust().level() != 6);
     s.idle(5 * kSec);
     CHECK(s.journal_count(JournalType::CoastEstimate) == estimates);  // no result for that coast
@@ -209,4 +223,95 @@ TEST_CASE("app_core coast steps: System OFF while the fit runs ends it; nothing 
   CommandQueue q;
   s.core.handle(Event::of(s.now + kSec, Tick{TickKind::Deadline}), q);
   CHECK(q.size() == 0);
+}
+
+TEST_CASE("app_core coast steps: a dropped fit leaves no step Tick behind") {
+  // A level from Home (optional track) drops the fit within its own event, which has no deadline of
+  // its own: the step Tick armed by the previous step is cancelled, not left to fire for nothing.
+  for (bool active : {true, false}) {
+    CAPTURE(active);
+    AppConfig cfg;
+    if (!active) cfg.activity.idle_timeout_ticks = 2 * kSec;
+    Sim s(cfg);
+    Boot b = default_boot();  // Matter on: Home levels are accepted
+    b.restored_level = 6;
+    s.boot(b);
+    start_ride(s);
+    pedal_and_coast(s, 6, 90);
+    if (active) {
+      REQUIRE(until_fitting(s));
+    } else {
+      s.idle(5 * kSec);
+      REQUIRE(s.core.state() == DeviceState::Idle);
+      s.send(Tick{TickKind::Deadline});
+      REQUIRE(s.core.coast().busy());
+    }
+    s.idle(3 * kMs);  // between two steps
+    REQUIRE(s.core.coast().busy());
+    REQUIRE(s.timer_at != kNever);
+    REQUIRE(s.timer_at <= s.now + AppConfig{}.coast_step_gap_ticks);
+    s.home(900);  // level 9 from Home: a rider decision
+    CHECK_FALSE(s.core.coast().busy());
+    const std::uint64_t nd = s.core.next_deadline();
+    const bool none = nd == kNoDeadline || (active && nd - s.now >= kSec);
+    CHECK(s.timer_at == (none ? kNever : nd));
+    const std::uint32_t wakes = s.deadline_ticks;
+    s.idle(kSec / 4);
+    if (none || nd > s.now) CHECK(s.deadline_ticks == wakes);
+  }
+}
+
+TEST_CASE("app_core coast steps: confirming a trusted level while the fit runs lets it finish and count") {
+  // The LEVEL? prompt of a ride start is still up (15 s) when a short ride's stop is found; a press
+  // then confirms the level already trusted (ASSUMED): level and trust do not change, so the coast
+  // that ended before the press still counts, exactly as with the whole fit in one Tick.
+  struct Out {
+    bool fitting;
+    std::vector<Rec> journal;
+    std::uint32_t agreements, disagreements;
+    TrustState state;
+  };
+  auto run = [](const AppConfig& cfg) {
+    Sim s(cfg);
+    Boot b = product_boot(6);
+    b.pulses_per_rev = 4;
+    s.boot(b);
+    start_ride(s);
+    s.pedal(80, 4);
+    const std::uint64_t t0 = s.last_pulse_ticks;
+    for (double ts : coast_pulses(6, 80, s.ppr)) {
+      s.pulse(t0 + static_cast<std::uint64_t>(std::llround(ts * kSec)), false);
+    }
+    REQUIRE(until_found(s));
+    const bool fitting = s.core.coast().busy();
+    s.at(s.now + 20 * kMs, ButtonEdge{ButtonId::Up, true});
+    s.at(s.now + 100 * kMs, ButtonEdge{ButtonId::Up, false});
+    s.idle(5 * kSec);
+    CHECK(s.core.trust().level() == 6);  // a confirmation, not a step
+    CHECK(s.journal_count(JournalType::LevelSet) == 1);
+    // A second stop: two agreeing coasts in a row verify the level.
+    pedal_and_coast(s, 6, 80);
+    s.idle(6 * kSec);
+    CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+    return Out{fitting, journal(s), s.core.trust().agreements(), s.core.trust().disagreements(),
+               s.core.trust().state()};
+  };
+  const Out stepped = run(AppConfig{});
+  const Out mono = run(monolithic());
+  CHECK(stepped.fitting);  // the press came while the fit was running
+  // The same records; only the order of the confirmation's LevelSet and the coast's result differs
+  // (the press came before the result instead of after it): the timing, nothing else.
+  auto sorted = [](std::vector<Rec> v) {
+    std::sort(v.begin(), v.end(), [](const Rec& a, const Rec& b) {
+      return std::tie(a.type, a.arg8, a.arg16) < std::tie(b.type, b.arg8, b.arg16);
+    });
+    return v;
+  };
+  CHECK(stepped.journal != mono.journal);
+  CHECK(sorted(stepped.journal) == sorted(mono.journal));
+  CHECK(stepped.agreements == mono.agreements);
+  CHECK(stepped.agreements == 2);
+  CHECK(stepped.disagreements == mono.disagreements);
+  CHECK(stepped.state == mono.state);
+  CHECK(stepped.state == TrustState::VERIFIED);
 }

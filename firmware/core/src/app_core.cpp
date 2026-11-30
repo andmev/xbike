@@ -283,8 +283,9 @@ void AppCore::notify(std::uint64_t now, CommandQueue& out) {
 // asks for the next one), so no single event waits for the whole fit (5.3, "the coast check in
 // steps"). Events between the steps are handled as usual. DECISION: a pulse arriving meanwhile
 // (pedalling resumed) does not stop the fit: the coast it judges is already captured and complete.
-// A rider level decision meanwhile drops it (rider_level, confirm_level: P11, as for a coast in
-// progress); so does System OFF (nothing runs any more) and the bootloader (the chip resets).
+// A rider decision that sets the level (rider_level: a step, a confirmation in CONFLICT, a level from
+// Home) drops it (P11, as for a coast in progress); a confirmation of the level already trusted does
+// not (confirm_level, P13). System OFF drops it (nothing runs any more), so does the bootloader (reset).
 void AppCore::poll_coast(std::uint64_t now, CommandQueue& out) {
   const std::optional<CoastResult> r = coast_.poll(now, cfg_.coast_evals_per_step);
   if (!r) return;
@@ -486,15 +487,23 @@ std::uint64_t AppCore::next_deadline() const {
 // lost: its time has passed). ArmTimer is remembered only once it fitted in the queue.
 // While ACTIVE the 1 Hz Tick looks again within a second, so only what falls due before it needs
 // the timer.
+// A step Tick of a coast fit that has ended or was dropped is not waited for: it is replaced by the
+// next deadline, or cancelled.
 void AppCore::update_timer(CommandQueue& out) {
   std::uint64_t d = next_deadline();
   if (state_ == DeviceState::Active && d != kNoDeadline && d - now_ >= kTicksPerSecond) d = kNoDeadline;
-  if (armed_deadline_ > now_ && armed_deadline_ <= d) return;  // the armed Tick comes first
+  const bool stale_step = armed_for_coast_ && !coast_.busy() && armed_deadline_ > now_;
+  if (!stale_step && armed_deadline_ > now_ && armed_deadline_ <= d) return;  // the armed Tick comes first
   if (d == kNoDeadline) {
+    if (stale_step && !out.push(Command::of(ArmTimer{kNoDeadline}))) return;  // retried with the next event
     armed_deadline_ = kNoDeadline;
+    armed_for_coast_ = false;
     return;
   }
-  if (out.push(Command::of(ArmTimer{d > now_ ? d - now_ : 0}))) armed_deadline_ = d;
+  if (out.push(Command::of(ArmTimer{d > now_ ? d - now_ : 0}))) {
+    armed_deadline_ = d;
+    armed_for_coast_ = coast_.busy() && d == add_sat(now_, cfg_.coast_step_gap_ticks);
+  }
 }
 
 }  // namespace xbike

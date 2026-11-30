@@ -91,6 +91,12 @@ class CoastDetector {
   // detector is over 1 kB, too large to assign from a temporary on a 3 kB stack.
   void reset(const CoastConfig& config);
   void reset() { reset(config_); }
+  // Forgets the pulse history (a coast in progress) but lets a fit already captured finish: its
+  // coast ended before whatever calls this.
+  void forget_history() {
+    clear();
+    has_last_ = false;
+  }
 
   // One accepted (debounced) reed pulse. Pulses at or before the previous one are ignored. A
   // gap of at least the stop timeout without a poll() in between starts a fresh history.

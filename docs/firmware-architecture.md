@@ -464,10 +464,17 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
   - *a reed pulse (pedalling resumed)*: the fit goes on and its result is delivered; the coast it judges was complete
     when the stop was found. The pulse starts the next history (DECISION: completing, not abandoning, gives the same
     result as before the steps).
-  - *a rider level decision* (button step, confirmation, a level from Home): the fit is dropped, as a coast in
-    progress is (P11); no result and no `CoastEstimate` record for that stop. DECISION: the only difference from the
-    fit in one Tick, where a press in the 0.4 s after the stop was found came after the result; the coast was judged
-    against a level the rider has just changed, so dropping it is the safe side.
+  - *a rider decision that sets the level* (a button step, a confirmation in CONFLICT, a level from Home: everything
+    through `rider_level`): the fit is dropped, as a coast in progress is (P11); no result and no `CoastEstimate`
+    record for that stop. DECISION: the only difference from the fit in one Tick, where a press in the 0.4 s after the
+    stop was found came after the result; the coast would be judged against a level or trust the rider has just
+    changed, so dropping it is the safe side.
+  - *a confirmation of the level already trusted* (LEVEL? or CHECK LEVEL closed while ASSUMED or VERIFIED: level and
+    trust unchanged): the fit finishes and its result counts exactly as with the fit in one Tick (same streaks, same
+    VERIFIED or coast conflict); only the pulse history is forgotten (P11 for a coast still in progress). DECISION:
+    otherwise such a press would delay VERIFIED or the coast conflict by one stop. The journal holds the same records;
+    the confirmation's `LevelSet` may come before the coast's `CoastEstimate` instead of after it.
+  - The step Tick already armed when a fit ends or is dropped is replaced by the next deadline or cancelled.
   - *a second stop* before the fit is done: only if the steps are not driven for longer than a stop timeout (never
     in the app); it is taken by the first poll after the first result.
   - *the display going off*: no effect (the fit does not depend on the display). *System OFF* (`LowBattery`): the
@@ -747,7 +754,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | P10 | A warm brake (10–14 % weaker) | not compensated; a known error | — |
 | P11 | The level is changed with a button during a coast-down | the coast result is discarded (the knob probably moved): a step, a confirmation or a level written in Home restarts the coast detector | U |
 | P12 | A strong rider at levels 15–16 legitimately above the cap for 30 s | CONFLICT and "CHECK LEVEL"; one press confirms the level and power resumes. The cap is 500 W since FW3.4 (350 W before) and is revisited with X7 data | U, X7 |
-| P13 | Events while the coast fit runs (0.4 s after the stop is found) | a reed pulse: the fit completes on the captured coast; a level decision: the fit is dropped (P11); System OFF or the bootloader: dropped; no event waits more than one step (about 2.5 ms) for it (5.3, "the coast check in steps") | U |
+| P13 | Events while the coast fit runs (0.4 s after the stop is found) | a reed pulse: the fit completes on the captured coast; a decision that sets the level (step, confirmation in CONFLICT, Home): the fit is dropped (P11); a confirmation of the level already trusted: the fit finishes and counts; System OFF or the bootloader: dropped; no event waits more than one step (about 2.5 ms) for it (5.3, "the coast check in steps") | U |
 
 ### 7.5 Battery and power supply
 | # | Case | Expected behavior | Level |

@@ -10,7 +10,8 @@ All notable changes to this project are documented here. The format follows
 - Firmware: the coast-down level check no longer stops the app thread for about 128 ms after every stop. The fit
   runs in steps of 8 model evaluations (about 2.5 ms each, estimated), one every 7.8 ms, so buttons, reed events
   and Bluetooth are handled in between; the result comes about 0.4 s after the stop is found and is bit-identical
-  to before. A level change by button during those 0.4 s drops that coast's result, as during the coast itself.
+  to before. A level change by button during those 0.4 s drops that coast's result, as during the coast itself;
+  confirming the level already in use does not.
 - Design decision (2026-11-29): the resistance level is entered **on the device with two buttons and shown on a
   0.96" OLED display** (SSD1306, I2C), instead of through Apple Home. Matter over Thread was the riskiest part
   (size, coexistence with Bluetooth, idle current). It moves to an optional, parked track and is not on the
