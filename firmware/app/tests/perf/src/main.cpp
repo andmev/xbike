@@ -150,8 +150,13 @@ ZTEST(perf_stats, test_counters_are_sane_after_a_bench_ride)
 	// Every device write is counted (the clear at start-up too); one may be on the bus right now.
 	zassert_true(g_panel.writes - s.display_write.n <= 1u, "writes %u, counted %u", g_panel.writes,
 		     s.display_write.n);
-	zassert_equal(s.display_bytes, s.display_write.n * perf::kFullFrameBusBytes);
-	zassert_true(s.display_write.min_us >= 22000 && s.display_write.max_us < 30000,
+	// Bytes as the panel saw them (partial writes since R4: fewer than a full frame each).
+	zassert_true(g_panel.bus_bytes - s.display_bytes <= perf::kFullFrameBusBytes, "bytes %u, counted %u",
+		     g_panel.bus_bytes, s.display_bytes);
+	zassert_true(s.display_bytes < s.display_write.n * perf::kFullFrameBusBytes, "no partial write");
+	// The clear at start-up is a full frame (23.3 ms of wire time); a rectangle takes less.
+	zassert_true(s.display_write.min_us < 22000 && s.display_write.max_us >= 22000 &&
+			     s.display_write.max_us < 30000,
 		     "write time %u..%u us", s.display_write.min_us, s.display_write.max_us);
 	// The same writes on the CPU clock: on native_sim that clock is the simulated time too.
 	zassert_equal(s.display_write_cpu.n, s.display_write.n);

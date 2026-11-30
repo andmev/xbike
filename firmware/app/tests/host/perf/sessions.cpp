@@ -190,6 +190,8 @@ SessionResult run_session(Session s) {
       st.ticks = f.ticks;
       st.kind = transition_kind(prev_view, f.view);
       st.diff = diff_frames(prev, f.pages);
+      const ChangeMask mask(prev, f.pages);
+      for (int i = 0; i < kStrategies; ++i) st.strategy[static_cast<std::size_t>(i)] = cost_of(plan(static_cast<Strategy>(i), mask));
       r.frames.push_back(st);
     }
     prev = f.pages;
@@ -219,6 +221,7 @@ SessionResult run_session(Session s) {
     }
     switch (shown) {
       case app::display::Shown::Full: ++et.full; break;
+      case app::display::Shown::Partial: ++et.partial; break;
       case app::display::Shown::Skipped: ++et.skipped; break;
       case app::display::Shown::Failed: ++et.failed; break;
     }
@@ -295,6 +298,19 @@ Summary summarize(const SessionResult& r) {
   s.runs = dist(runs);
   s.per_page_bus_bytes = dist(pp);
   s.bbox_bus_bytes = dist(bb);
+  for (std::size_t i = 0; i < static_cast<std::size_t>(kStrategies); ++i) {
+    std::vector<double> sb, sw;
+    for (const FrameStat& f : r.frames) {
+      const BusCost& c = f.strategy[i];
+      s.strategy[i].bytes += c.bytes;
+      s.strategy[i].transactions += c.transactions;
+      s.strategy[i].wire_us += wire_us(c);
+      sb.push_back(c.bytes);
+      sw.push_back(c.transactions / 2);
+    }
+    s.strategy_bytes[i] = dist(sb);
+    s.strategy_writes[i] = dist(sw);
+  }
   s.engine.bytes = static_cast<double>(r.engine.bus_bytes);
   s.engine.transactions = static_cast<double>(r.engine.transactions);
   s.engine.wire_us = r.engine.wire_us;

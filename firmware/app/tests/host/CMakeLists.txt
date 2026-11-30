@@ -25,6 +25,7 @@ add_executable(xbike_app_host_tests
   test_reed_pullup_policy.cpp
   test_perf_replay.cpp
   test_panel_control.cpp
+  test_frame_regions.cpp
   perf/replay.cpp
   perf/sessions.cpp
   ${APP_SRC}/adapters/ble/ble_logic.cpp
@@ -51,7 +52,7 @@ add_test(NAME no_zephyr_includes COMMAND sh -c
   "! grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/pulse_probe_replay.h${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h ${APP_SRC}/adapters/reed/pullup_policy.h ${APP_SRC}/adapters/reed/pullup_policy.cpp")
 # The display adapter's pure parts (FW3.6) likewise.
 add_test(NAME display_no_zephyr_includes COMMAND sh -c
-  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/display/frame_convert.h ${APP_SRC}/adapters/display/display_device.h ${APP_SRC}/adapters/display/display_stats.h ${APP_SRC}/adapters/display/panel_control.h ${APP_SRC}/adapters/display/panel_control.cpp")
+  "! grep -nE '<zephyr/' ${APP_SRC}/adapters/display/frame_convert.h ${APP_SRC}/adapters/display/display_device.h ${APP_SRC}/adapters/display/display_stats.h ${APP_SRC}/adapters/display/panel_control.h ${APP_SRC}/adapters/display/panel_control.cpp ${APP_SRC}/adapters/display/frame_regions.h")
 
 # The performance harness (firmware/scripts/perf_host.sh, docs/perf-ledger.md): the real core, the
 # adapter's frame conversion and the replayed sessions, optimised and without sanitizers so that its

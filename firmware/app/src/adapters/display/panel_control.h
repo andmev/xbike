@@ -12,6 +12,7 @@
 
 #include "display_device.h"
 #include "frame_convert.h"
+#include "frame_regions.h"
 
 namespace xbike::app::display {
 
@@ -43,6 +44,7 @@ struct Traffic {
 
 enum class Shown : std::uint8_t {
 	Full,     // the whole panel was written
+	Partial,  // only the rectangle that changed was written (frame_regions.h)
 	Skipped,  // the panel already shows exactly this frame: nothing was sent
 	Failed,   // a write failed: the panel may show anything (see content_known())
 };
@@ -62,8 +64,10 @@ class PanelControl {
 	// (a wake never flashes at the wrong brightness). false = a call failed; the power state is
 	// then Unknown and the next apply_power() retries.
 	bool apply_power(UiBrightness target);
-	// Converts `frame` to page layout and writes it, unless the panel is known to show exactly
-	// this picture already (identical-frame skip). `frame` is clobbered (scratch space).
+	// Converts `frame` to page layout and writes what differs from what the panel shows: nothing
+	// if it is the same picture, one rectangle over the changes (frame_regions.h) if the content
+	// is known, the whole panel if it is not. `frame` is clobbered: its 1024 bytes are free once
+	// converted and serve as the repack buffer of the rectangle.
 	Shown show(Framebuffer &frame, std::int64_t now_ms);
 	// Forget what the panel shows: the next show() writes the whole panel. The engine calls it
 	// after a bus recovery; this class calls it after every failed device call and every unblank.

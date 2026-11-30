@@ -16,6 +16,7 @@
 #include <new>
 
 #include <xbike/app_core.h>
+#include <xbike/screen_render.h>
 #include <xbike/ticks.h>
 
 #include "adapters/display/display_engine.h"
@@ -419,6 +420,92 @@ ZTEST(display, test_a_failed_write_is_never_followed_by_a_skip)
 	zassert_true(dev.calls[n].region == kWholePanel);
 	zassert_true(same(dev.ram, pages_of(pattern(1))));
 	zassert_equal(e.stats().frames_skipped, 0u);
+}
+
+// ---- partial updates (R4) ----------------------------------------------------------------------
+
+namespace {
+
+// The ride screen as the core draws it.
+Framebuffer ride_frame(std::uint16_t rpm, std::uint16_t watts, std::uint8_t shift = 0)
+{
+	UiView v;
+	v.screen = UiScreen::Ride;
+	v.brightness = UiBrightness::Dim;
+	v.level = 8;
+	v.cadence_rpm = rpm;
+	v.power_w = watts;
+	v.power_valid = true;
+	v.battery_percent = 76;
+	v.ble_connected = true;
+	v.shift_x = shift;
+	v.shift_y = shift;
+	Framebuffer f{};
+	render(v, f);
+	return f;
+}
+
+} // namespace
+
+// A ride-like sequence (cadence and power change every second): after the first frame, which
+// rewrites the whole panel after the wake, only rectangles go on the bus, each far smaller than a
+// frame, and after every frame the panel RAM rebuilt from the recorded writes equals that frame.
+ZTEST(display, test_a_ride_writes_only_rectangles_after_the_first_frame)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	g_frames[0] = ride_frame(80, 150);
+	e.write_frame(g_frames[0]);
+	zassert_true(e.wait_idle(1000));
+	zassert_equal(dev.calls[dev.count() - 1].op, Op::Write);
+	zassert_true(dev.calls[dev.count() - 1].region == kWholePanel);
+	std::size_t bytes = 0;
+	for (std::uint16_t i = 1; i <= 40; ++i) {
+		const int n = dev.count();
+		g_frames[0] = ride_frame(static_cast<std::uint16_t>(80 + i % 17), static_cast<std::uint16_t>(150 + 3 * i));
+		e.write_frame(g_frames[0]);
+		zassert_true(e.wait_idle(1000));
+		zassert_true(same(dev.ram, pages_of(g_frames[0])), "panel differs after frame %u", i);
+		zassert_equal(dev.count(), n + 1, "frame %u: %d calls", i, dev.count() - n);
+		const Region &r = dev.calls[n].region;
+		zassert_equal(dev.calls[n].op, Op::Write);
+		zassert_false(r == kWholePanel, "frame %u rewrote the whole panel", i);
+		bytes += r.bytes();
+	}
+	zassert_true(bytes < 40 * kFramebufferBytes / 4, "%zu bytes for 40 frames", bytes);
+	zassert_equal(e.stats().frames_written, 41u);
+}
+
+// A failed partial write leaves the panel unknown: the next frame, however small its change,
+// rewrites the whole panel, and from then on rectangles again.
+ZTEST(display, test_a_failed_partial_write_forces_a_full_frame)
+{
+	static FakeDevice dev;
+	DisplayEngine &e = make_engine(dev);
+	ready(e, dev);
+	e.set_power(UiBrightness::Dim);
+	e.write_frame(ride_frame(80, 150));
+	zassert_true(e.wait_idle(1000));
+	dev.fail_next = 1;
+	e.write_frame(ride_frame(81, 150));
+	zassert_true(e.wait_idle(1000));
+	const int failed = dev.count() - 1;
+	zassert_equal(dev.calls[failed].rc, -EIO);
+	zassert_false(dev.calls[failed].region == kWholePanel, "the failed write was not partial");
+	zassert_false(same(dev.ram, pages_of(ride_frame(81, 150))));
+
+	e.write_frame(ride_frame(82, 150));
+	zassert_true(e.wait_idle(1000));
+	zassert_equal(dev.count(), failed + 2);
+	zassert_true(dev.calls[failed + 1].region == kWholePanel);
+	zassert_true(same(dev.ram, pages_of(ride_frame(82, 150))));
+
+	e.write_frame(ride_frame(83, 150));
+	zassert_true(e.wait_idle(1000));
+	zassert_false(dev.calls[dev.count() - 1].region == kWholePanel);
+	zassert_true(same(dev.ram, pages_of(ride_frame(83, 150))));
 }
 
 // D3, D4: every call fails. After 3 failures in a row the bus is recovered and left alone for the

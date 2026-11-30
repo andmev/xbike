@@ -49,21 +49,28 @@ bool PanelControl::apply_power(UiBrightness target)
 Shown PanelControl::show(Framebuffer &frame, std::int64_t)
 {
 	traffic_ = Traffic{};
-	// Convert page by page into the shadow, noting whether anything changed.
-	bool changed = false;
+	// Convert page by page into the shadow, noting the changed columns of each page.
+	PageSpans spans;
 	for (int page = 0; page < kPages; ++page) {
 		std::uint8_t row[kDisplayWidth];
 		to_page(frame, page, row);
 		std::uint8_t *const dst = &shadow_.bytes[static_cast<std::size_t>(page * kDisplayWidth)];
-		if (std::memcmp(dst, row, sizeof(row)) != 0) {
+		const ColumnSpan s = diff_columns(dst, row);
+		if (!s.empty()) {
 			std::memcpy(dst, row, sizeof(row));
-			changed = true;
 		}
+		spans[static_cast<std::size_t>(page)] = s;
 	}
-	if (!changed && content_known_) {
+	if (!content_known_) {
+		return write(kWholePanel, shadow_.bytes) ? Shown::Full : Shown::Failed;
+	}
+	Region r;
+	if (!bounding_region(spans, r)) {
 		return Shown::Skipped;
 	}
-	return write(kWholePanel, shadow_.bytes) ? Shown::Full : Shown::Failed;
+	// `frame` is converted: its bytes are scratch now.
+	const bool ok = write(r, region_data(shadow_, r, frame.data()));
+	return !ok ? Shown::Failed : r == kWholePanel ? Shown::Full : Shown::Partial;
 }
 
 bool PanelControl::write(const Region &r, const std::uint8_t *data)

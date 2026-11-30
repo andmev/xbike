@@ -229,3 +229,132 @@ TEST_CASE("panel: invalidate() (the engine after a bus recovery) forces the next
   CHECK(show(c, pattern(1)) == Shown::Full);
   CHECK(show(c, pattern(1)) == Shown::Skipped);
 }
+
+// ---- partial updates (R4 step 2) ---------------------------------------------------------------
+
+namespace {
+
+// A pixel of a row-major frame.
+void flip(Framebuffer& f, int x, int y) {
+  f[static_cast<std::size_t>(y) * kRowBytes + static_cast<std::size_t>(x / 8)] ^=
+      static_cast<std::uint8_t>(0x80u >> (x % 8));
+}
+
+}  // namespace
+
+TEST_CASE("panel: with the content known only the changed rectangle is written") {
+  RecordingPanel d;
+  PanelControl c(d, kConfig);
+  lit_with(d, c, pattern(1));
+  Framebuffer f = pattern(1);
+  flip(f, 5, 9);    // page 1, column 5
+  flip(f, 100, 50);  // page 6, column 100
+  const std::size_t n = d.calls.size();
+  CHECK(show(c, f) == Shown::Partial);
+  REQUIRE(d.calls.size() == n + 1);
+  CHECK(d.calls[n].region == Region{1, 6, 5, 96});
+  CHECK(d.shows(pages_of(f)));
+  CHECK(c.traffic().writes == 1);
+  CHECK(c.traffic().bus_bytes == 12 + 6 * 96);
+  CHECK(c.content_known());
+  // A single pixel: a single byte on the bus.
+  flip(f, 127, 63);
+  CHECK(show(c, f) == Shown::Partial);
+  CHECK(d.calls.back().region == Region{7, 1, 127, 1});
+  CHECK(c.traffic().bus_bytes == 13);
+  CHECK(d.shows(pages_of(f)));
+}
+
+TEST_CASE("panel: a change everywhere is written as the whole panel") {
+  RecordingPanel d;
+  PanelControl c(d, kConfig);
+  lit_with(d, c, pattern(1));
+  Framebuffer f = pattern(1);
+  flip(f, 0, 0);
+  flip(f, 127, 63);
+  CHECK(show(c, f) == Shown::Full);
+  CHECK(d.calls.back().region == kWholePanel);
+  CHECK(d.shows(pages_of(f)));
+}
+
+TEST_CASE("panel: a failed partial write is followed by a write of the whole panel") {
+  RecordingPanel d;
+  PanelControl c(d, kConfig);
+  lit_with(d, c, pattern(1));
+  Framebuffer f = pattern(1);
+  flip(f, 40, 20);
+  d.fail_next = 1;
+  CHECK(show(c, f) == Shown::Failed);
+  CHECK(d.calls.back().region == Region{2, 1, 40, 1});
+  CHECK_FALSE(c.content_known());
+  CHECK_FALSE(d.shows(pages_of(f)));  // the fake garbled the region
+  // The next frame differs elsewhere only: still the whole panel.
+  flip(f, 41, 20);
+  CHECK(show(c, f) == Shown::Full);
+  CHECK(d.calls.back().region == kWholePanel);
+  CHECK(d.shows(pages_of(f)));
+  flip(f, 42, 20);
+  CHECK(show(c, f) == Shown::Partial);
+}
+
+// The oracle over long random sequences: frames change a little or a lot, any call may fail, the
+// panel is blanked and woken. After every show() that did not fail, the modelled panel RAM equals
+// the frame; after a failure the next write is the whole panel; no write ever leaves the panel.
+TEST_CASE("panel: random sequences with failures keep the panel equal to the frame") {
+  std::uint32_t rng = 99;
+  const auto rnd = [&] {
+    rng = rng * 1664525u + 1013904223u;
+    return rng >> 8;
+  };
+  RecordingPanel d;
+  PanelControl c(d, kConfig);
+  c.bring_up();
+  Framebuffer f{};
+  bool lit = false;
+  bool must_be_full = !c.content_known();
+  int partials = 0, fulls = 0, skips = 0, fails = 0;
+  for (int step = 0; step < 20000; ++step) {
+    const std::uint32_t what = rnd() % 100;
+    d.fail_next = rnd() % 25 == 0 ? 1 : 0;
+    if (what < 4) {
+      const UiBrightness b = static_cast<UiBrightness>(rnd() % 3);
+      const bool was_off = !lit;
+      if (c.apply_power(b)) {
+        lit = b != UiBrightness::Off;
+        if (lit && was_off) must_be_full = true;
+      } else {
+        must_be_full = true;
+      }
+      continue;
+    }
+    if (what < 70) {
+      for (std::uint32_t k = rnd() % 4; k > 0; --k) flip(f, static_cast<int>(rnd() % 128), static_cast<int>(rnd() % 64));
+    } else if (what < 80) {
+      for (auto& b : f) b = static_cast<std::uint8_t>(rnd());
+    }  // else: the same frame again
+    const std::size_t n = d.calls.size();
+    const Shown s = show(c, f);
+    if (s == Shown::Failed) {
+      ++fails;
+      must_be_full = true;
+      continue;
+    }
+    REQUIRE(d.shows(pages_of(f)));
+    if (must_be_full) {
+      REQUIRE(s == Shown::Full);
+      REQUIRE(d.calls.size() == n + 1);
+      REQUIRE(d.calls[n].region == kWholePanel);
+      must_be_full = false;
+    }
+    if (s == Shown::Skipped) REQUIRE(d.calls.size() == n);
+    partials += s == Shown::Partial;
+    fulls += s == Shown::Full;
+    skips += s == Shown::Skipped;
+  }
+  CHECK(d.invalid_writes == 0);
+  // Every kind of outcome was exercised.
+  CHECK(partials > 1000);
+  CHECK(fulls > 100);
+  CHECK(skips > 100);
+  CHECK(fails > 100);
+}

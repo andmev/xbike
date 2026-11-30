@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "frame_diff.h"
+#include "region_strategies.h"
 #include "replay.h"
 
 namespace xbike::perf {
@@ -41,6 +42,7 @@ struct FrameStat {
   std::uint64_t ticks = 0;
   std::string kind;
   FrameDiff diff;
+  std::array<BusCost, kStrategies> strategy{};  // region_strategies.h, against the previous frame
 };
 
 // What the product's panel logic (display/panel_control.h, the code the display thread runs) sent
@@ -106,6 +108,8 @@ struct Summary {
   Dist pages, changed_bytes, span_bytes, bbox_bytes, runs, per_page_bus_bytes, bbox_bus_bytes;
   BusTotals full, per_page, bbox;
   BusTotals engine;  // what the product's panel logic actually sent (frame writes)
+  std::array<BusTotals, kStrategies> strategy{};
+  std::array<Dist, kStrategies> strategy_bytes{}, strategy_writes{};
   Dist engine_bytes_per_frame, engine_writes_per_frame;
   double events_per_s = 0, commands_per_s = 0, frames_per_min = 0;
   // Core timer ticks per minute: the expiries of the core's ArmTick and ArmTimer timers.

@@ -277,7 +277,11 @@ int main(int argc, char** argv) {
   tab << "\nSESSIONS (deterministic: identical on every run)\n";
   tab << "  session                   min    ev/s   cmd/s  coreTickP/min coreTickD/min armT/min frames/min ident  "
          "pages med/p95/max  bus bytes/frame full|page med,p95|rect med,p95\n";
-  std::ostringstream bus_tab, wake_tab, engine_tab;
+  std::ostringstream bus_tab, wake_tab, engine_tab, strat_tab;
+  strat_tab << "\nPARTIAL-UPDATE STRATEGIES (perf/region_strategies.h; each frame against the previous one; bands and "
+               "guillotine choose at 150 us per transaction)\n"
+            << "  session                  strategy    bytes/frame med  p95 | writes/frame med p95 | bus-active s/hour 0 / "
+               "150 / 300 us\n";
   engine_tab << "\nACTUAL DISPLAY TRAFFIC: the product's panel logic (display/panel_control.h) against a recording panel\n"
              << "  session                  frames  full  part  skip  off  fail | bytes/frame med  p95 | writes/frame med p95"
                 " | bus-active s/hour 0 / 150 / 300 us | power calls  mismatches\n";
@@ -386,6 +390,14 @@ int main(int argc, char** argv) {
                     static_cast<unsigned long long>(e.power_calls), static_cast<unsigned long long>(e.mismatches));
       engine_tab << line;
     }
+    for (std::size_t i = 0; i < static_cast<std::size_t>(kStrategies); ++i) {
+      if (m.frames == 0) break;
+      std::snprintf(line, sizeof(line), "  %-24s %-10s     %6.0f %6.0f |      %4.0f %4.0f | %7.2f %7.2f %7.2f\n",
+                    i == 0 ? m.name.c_str() : "", kStrategyNames[i], m.strategy_bytes[i].median, m.strategy_bytes[i].p95,
+                    m.strategy_writes[i].median, m.strategy_writes[i].p95, m.strategy[i].seconds_per_hour(m.minutes, 0),
+                    m.strategy[i].seconds_per_hour(m.minutes, 150), m.strategy[i].seconds_per_hour(m.minutes, 300));
+      strat_tab << line;
+    }
     std::snprintf(line, sizeof(line), "  %-24s %10.2f %9.2f %9.2f %11.2f %8.3f %10.2f %8.2f\n", m.name.c_str(),
                   m.wake_core_timers, m.wake_wdt_feed, m.wake_reed_irq, m.wake_button_irq, m.wake_battery, m.wake_i2c,
                   m.wake_total);
@@ -394,7 +406,7 @@ int main(int argc, char** argv) {
   js << "},\"ble_model_events_per_min\":{\"connected_min\":" << num(kBleConnEventsPerMinMin)
      << ",\"connected_max\":" << num(kBleConnEventsPerMinMax) << ",\"slow_advertising\":" << num(kBleSlowAdvEventsPerMin)
      << "}}";
-  tab << bus_tab.str() << engine_tab.str() << wake_tab.str();
+  tab << bus_tab.str() << strat_tab.str() << engine_tab.str() << wake_tab.str();
   {
     char line[200];
     std::snprintf(line, sizeof(line),
