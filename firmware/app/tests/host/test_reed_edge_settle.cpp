@@ -2,6 +2,7 @@
 // Catalogue 7.1 R9, R16; the bench trace tools/hil/data/reed-trace-2026-12-02-breadboard.log.
 #include "edge_settle.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <vector>
 
@@ -16,6 +17,7 @@ using namespace xbike::app;
 namespace {
 
 constexpr std::uint64_t kSettle = 99;  // 3 ms, the adapter's default
+constexpr std::uint64_t kMaxBurst = 984;  // 30 ms rounded up, CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US
 constexpr std::uint64_t kMs = kTicksPerSecond / 1000;  // 32 ticks (rounded down)
 
 struct Transition {
@@ -32,7 +34,7 @@ struct Posted {
 // settle timer; the timer reads the line as it is when it fires (the ISR's own read is not used).
 std::vector<Posted> run(const std::vector<Transition> &line, std::uint64_t settle = kSettle)
 {
-	EdgeSettle s(settle);
+	EdgeSettle s(settle, kMaxBurst);
 	s.start(false);
 	std::vector<Posted> out;
 	bool level = false;
@@ -86,7 +88,7 @@ std::uint32_t revolutions(const std::vector<Posted> &posted)
 
 TEST_CASE("reed settle: a clean closure and opening are posted with their edge times")
 {
-	EdgeSettle s(kSettle);
+	EdgeSettle s(kSettle, kMaxBurst);
 	s.start(false);
 	CHECK_FALSE(s.burst_open());
 	CHECK(s.on_interrupt(1000) == 1000 + kSettle);
@@ -107,7 +109,7 @@ TEST_CASE("reed settle: a clean closure and opening are posted with their edge t
 
 TEST_CASE("reed settle: bounce restarts the timer and keeps the first edge's time")
 {
-	EdgeSettle s(kSettle);
+	EdgeSettle s(kSettle, kMaxBurst);
 	s.start(false);
 	CHECK(s.on_interrupt(500) == 500 + kSettle);
 	CHECK(s.on_interrupt(503) == 503 + kSettle);
@@ -119,7 +121,7 @@ TEST_CASE("reed settle: bounce restarts the timer and keeps the first edge's tim
 
 TEST_CASE("reed settle: a burst that ends at the level already posted posts nothing")
 {
-	EdgeSettle s(kSettle);
+	EdgeSettle s(kSettle, kMaxBurst);
 	s.start(false);
 	s.on_interrupt(100);
 	s.on_interrupt(101);
@@ -134,7 +136,7 @@ TEST_CASE("reed settle: a burst that ends at the level already posted posts noth
 
 TEST_CASE("reed settle: start with the line closed")
 {
-	EdgeSettle s(kSettle);
+	EdgeSettle s(kSettle, kMaxBurst);
 	s.start(true);
 	CHECK(s.last_active());
 	s.on_interrupt(10);
@@ -147,7 +149,7 @@ TEST_CASE("reed settle: start with the line closed")
 
 TEST_CASE("reed settle: a stale or cancelled timer posts nothing")
 {
-	EdgeSettle s(kSettle);
+	EdgeSettle s(kSettle, kMaxBurst);
 	s.start(false);
 	SUBCASE("no burst at all") { CHECK_FALSE(s.on_settled(true).post); }
 	SUBCASE("cancelled (parked)")
@@ -162,7 +164,7 @@ TEST_CASE("reed settle: a stale or cancelled timer posts nothing")
 
 TEST_CASE("reed settle: posts of other paths count as the last level, and time never goes back")
 {
-	EdgeSettle s(kSettle);
+	EdgeSettle s(kSettle, kMaxBurst);
 	s.start(false);
 	SUBCASE("a catch-up closing, then a burst that settles closed: no duplicate")
 	{
@@ -192,7 +194,7 @@ TEST_CASE("reed settle: posts of other paths count as the last level, and time n
 
 TEST_CASE("reed settle: add_sat near the end of time")
 {
-	EdgeSettle s(kSettle);
+	EdgeSettle s(kSettle, kMaxBurst);
 	s.start(false);
 	CHECK(s.on_interrupt(kNoDeadline - 1) == kNoDeadline);
 }
@@ -251,4 +253,94 @@ TEST_CASE("reed settle: a closure shorter than the settle time posts nothing")
 	line.push_back(Transition{1000, true});
 	line.push_back(Transition{1000 + kSettle - 1, false});
 	CHECK(run(line).empty());
+}
+
+// The burst cap (edge_settle.h, DECISION): noise faster than one edge per settle time no longer
+// restarts the timer for ever. The read happens at most kMaxBurst after the burst's first edge.
+TEST_CASE("reed settle: a burst still moving at the cap is read there and marked forced")
+{
+	EdgeSettle s(kSettle, kMaxBurst);
+	s.start(false);
+	std::uint64_t t = 1000;
+	std::uint64_t at = s.on_interrupt(t);
+	CHECK(at == t + kSettle);
+	// An edge every 50 ticks (1.5 ms): each one restarts the settle time until the cap is nearer.
+	for (int i = 0; i < 40; ++i) {
+		t += 50;
+		at = s.on_interrupt(t);
+		CHECK(at == std::min(t + kSettle, 1000 + kMaxBurst));
+	}
+	CHECK(at == 1000 + kMaxBurst);
+	const SettledLevel r = s.on_settled(true);
+	CHECK(r.post);
+	CHECK(r.forced);
+	CHECK(r.active);
+	CHECK(r.ticks == 1000);
+	CHECK_FALSE(s.burst_open());
+	// The next edge opens a new burst with its own first edge and an ordinary settle.
+	CHECK(s.on_interrupt(t + 50) == t + 50 + kSettle);
+	const SettledLevel q = s.on_settled(true);
+	CHECK_FALSE(q.post);
+	CHECK_FALSE(q.forced);
+}
+
+TEST_CASE("reed settle: a quiet burst is never forced; a late edge past the cap is")
+{
+	EdgeSettle s(kSettle, kMaxBurst);
+	s.start(false);
+	s.on_interrupt(100);
+	s.on_interrupt(102);
+	const SettledLevel r = s.on_settled(true);
+	CHECK(r.post);
+	CHECK_FALSE(r.forced);
+	// An edge of the same burst handled after the cap has passed: the timer is due at once.
+	s.on_interrupt(5000);
+	CHECK(s.on_interrupt(5000 + kMaxBurst + 7) == 5000 + kMaxBurst);
+	CHECK(s.on_settled(false).forced);
+	// A cancelled burst forgets its cap.
+	s.on_interrupt(9000);
+	s.on_interrupt(9000 + kMaxBurst - 1);
+	s.cancel();
+	CHECK_FALSE(s.on_settled(true).forced);
+}
+
+// The review's case: a closed line with a 1 kHz spike (open for 30 us every millisecond). Without
+// the cap nothing was ever read; with it the line is read once per cap, always closed, so the
+// closing is posted once and every forced read reports "closed" (the adapter can decide to park).
+TEST_CASE("reed settle: a noisy closed line is read once per cap and posted once")
+{
+	EdgeSettle s(kSettle, kMaxBurst);
+	s.start(false);
+	std::size_t posts = 0;
+	std::size_t forced = 0;
+	bool pending = false;
+	std::uint64_t deadline = 0;
+	bool level = false;
+	auto fire_until = [&](std::uint64_t t) {
+		if (pending && deadline <= t) {
+			const SettledLevel r = s.on_settled(level);
+			posts += r.post ? 1U : 0U;
+			forced += r.forced ? 1U : 0U;
+			CHECK(r.active);
+			pending = false;
+		}
+	};
+	const std::uint64_t start = 1000;
+	level = true;
+	deadline = s.on_interrupt(start);
+	pending = true;
+	for (std::uint64_t t = start + kMs; t < start + kTicksPerSecond; t += kMs) {
+		fire_until(t);
+		level = false;
+		deadline = s.on_interrupt(t);
+		pending = true;
+		fire_until(t + 1);
+		level = true;
+		deadline = s.on_interrupt(t + 1);
+	}
+	fire_until(kNoDeadline);
+	CHECK(posts == 1u);
+	// 1 s of noise read once per cap (30 ms), give or take the bursts' first edges.
+	CHECK(forced >= 30u);
+	CHECK(forced <= 34u);
 }

@@ -38,6 +38,7 @@
 #include <xbike/ticks.h>
 
 #include "adapters/reed.h"
+#include "adapters/reed/pullup_policy.h"  // kReedParkAfterTicks
 #include "app_thread.h"
 #include "event_queue.h"
 
@@ -697,6 +698,105 @@ ZTEST(reed, test_j_park_and_release_with_bounce)
 	zassert_true(g_seen[2].ticks >= g_stamp[c].before && g_seen[2].ticks <= g_stamp[c].after);
 	zassert_true(g_seen[3].ticks >= g_stamp[o].before && g_seen[3].ticks <= g_stamp[o].after);
 	zassert_equal(g_core.accepted_pulses() - accepted_before, 2u);
+	zassert_equal(pull_up_on(), kDevicePullup);
+	zassert_true(edge_interrupt_on());
+}
+
+// Review finding: the magnet rests on the reed and the rider starts just as the park timer fires.
+// The opening's first edge comes a few ticks before the park deadline and its bounce holds the line
+// LOW across it. A read at the deadline says "closed": parking then turned the interrupt off,
+// dropped the burst and posted the opening only at the next sample, up to 1 s late (stamped there),
+// losing pulses. Now the deadline decides nothing while a burst is open; the burst settles open and
+// the opening is posted at once, stamped at its first edge; the next revolution counts.
+ZTEST(reed, test_k_opening_bounce_at_the_park_deadline_does_not_park)
+{
+	if (!kDevicePullup) {
+		ztest_test_skip();
+	}
+	reset_seen();
+	const std::uint32_t accepted_before = g_core.accepted_pulses();
+	g_len = 0;
+	g_script[g_len++] = Step{ms(300), kLow};  // step 0: the closing; the magnet rests
+	// Relative k_timer delays land about one tick late: step 1 near deadline - 9, step 2 near
+	// deadline - 6, step 3 near deadline + 7 (checked below from the stamps).
+	g_script[g_len++] = Step{static_cast<std::uint32_t>(kReedParkAfterTicks) - 10U, kHigh};
+	g_script[g_len++] = Step{2, kLow};
+	g_script[g_len++] = Step{12, kHigh};
+	const std::size_t c = add_change(ms(1500), kLow, 2);
+	const std::size_t o = add_change(ms(100), kHigh, 2);
+	run_script();
+
+	zassert_true(seen_count() >= 1u);
+	const std::uint64_t deadline = g_seen[0].ticks + kReedParkAfterTicks;
+	zassert_true(g_stamp[1].after < deadline && g_stamp[2].after < deadline &&
+			     g_stamp[3].before > deadline,
+		     "the bounce does not straddle the park deadline");
+	zassert_equal(seen_count(), 4u, "events: %zu", seen_count());
+	zassert_true(g_seen[0].closed);
+	zassert_false(g_seen[1].closed, "the opening");
+	zassert_true(g_seen[1].ticks >= g_stamp[1].before && g_seen[1].ticks <= g_stamp[1].after,
+		     "the opening is stamped %d ticks after its first edge",
+		     static_cast<int>(g_seen[1].ticks - g_stamp[1].before));
+	zassert_true(g_seen[2].closed);
+	zassert_true(g_seen[2].ticks >= g_stamp[c].before && g_seen[2].ticks <= g_stamp[c].after);
+	zassert_false(g_seen[3].closed);
+	zassert_true(g_seen[3].ticks >= g_stamp[o].before && g_seen[3].ticks <= g_stamp[o].after);
+	zassert_equal(g_core.accepted_pulses() - accepted_before, 2u);
+	zassert_true(pull_up_on());
+	zassert_true(edge_interrupt_on());
+}
+
+namespace {
+
+// Noise on the line: every millisecond a spike to HIGH and straight back to LOW inside one
+// interrupt (two edges), far faster than the settle time. The first expiry closes the line.
+volatile int g_noise_left;
+void noise_fire(k_timer *timer)
+{
+	drive(kHigh);
+	drive(kLow);
+	if (--g_noise_left <= 0) {
+		k_timer_stop(timer);
+		k_sem_give(&g_script_done);
+	}
+}
+K_TIMER_DEFINE(g_noise_timer, noise_fire, nullptr);
+
+} // namespace
+
+// Review finding: noise faster than one edge per settle time restarted the settle timer for ever:
+// nothing was posted, the park policy was never told, and a noisy closed line never parked (about
+// 230 uA). The burst cap reads the line 30 ms after the burst's first edge: the closing is posted
+// once (stamped at the noise's start), and with the device's pull-up the line parks after 5 s
+// although the noise goes on. The release is then seen as usual.
+ZTEST(reed, test_l_noisy_closed_line_is_posted_and_parks)
+{
+	reset_seen();
+	g_len = 0;
+	const std::uint64_t before = now_ticks();
+	g_noise_left = 10000;  // 10 s
+	k_timer_start(&g_noise_timer, K_MSEC(1), K_MSEC(1));
+	// Checked while the noise still goes on (once it stops, the line settles and is read anyway).
+	k_sleep(K_MSEC(100));
+	zassert_equal(seen_count(), 1u, "events during the noise: %zu", seen_count());
+	zassert_true(g_seen[0].closed);
+	zassert_true(g_seen[0].ticks >= before && g_seen[0].ticks <= before + ms(10),
+		     "the closing is not stamped at the noise's first edge");
+	k_sleep(K_SECONDS(7));
+	zassert_true(g_noise_left > 0, "the noise has already stopped");
+	zassert_equal(seen_count(), 1u, "events: %zu", seen_count());
+	zassert_false(pull_up_on(), "no pull-up while parked (or none at all)");
+	zassert_equal(edge_interrupt_on(), !kDevicePullup, "not parked despite 7 s of a closed line");
+	zassert_ok(k_sem_take(&g_script_done, K_SECONDS(20)));
+	k_sleep(K_MSEC(20));
+	zassert_equal(seen_count(), 1u, "events after the noise: %zu", seen_count());
+
+	g_len = 0;
+	g_script[g_len++] = Step{ms(10), kHigh};
+	run_script();
+	k_sleep(K_MSEC(1100));
+	zassert_equal(seen_count(), 2u, "events: %zu", seen_count());
+	zassert_false(g_seen[1].closed);
 	zassert_equal(pull_up_on(), kDevicePullup);
 	zassert_true(edge_interrupt_on());
 }

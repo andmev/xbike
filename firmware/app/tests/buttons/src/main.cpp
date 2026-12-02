@@ -506,8 +506,10 @@ ZTEST(buttons, test_f_both_buttons_within_a_millisecond_are_two_edges)
 
 // U30: UP chatters at 1 kHz for 10 simulated seconds while the reed turns at 60 rpm. The app
 // thread keeps running (the watchdog keeps being fed) and every reed edge arrives. The chatter never
-// leaves the line quiet for the settle time, so it posts nothing; it ends released, which the core
-// already knows: not one button edge, nothing lost.
+// leaves the line quiet for the settle time, so the line is read at the burst cap
+// (CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US, edge_settle.h) and only a change is posted: at most one
+// button edge per cap, each stamped at its burst's first edge and delivered no later than the cap
+// after it. The chatter ends released, so the last button edge (if any) is a release. Nothing lost.
 ZTEST(buttons, test_g_1khz_chatter_does_not_starve_the_app_or_the_reed)
 {
 	reset_seen();
@@ -537,7 +539,20 @@ ZTEST(buttons, test_g_1khz_chatter_does_not_starve_the_app_or_the_reed)
 		reed_edges += g_seen[k].line == kReed ? 1 : 0;
 	}
 	zassert_equal(reed_edges, 20u, "reed edges that got through");
-	zassert_equal(seen_count(), 20u, "button edges: %zu", seen_count() - reed_edges);
+	const std::size_t button_edges = seen_count() - reed_edges;
+	constexpr std::uint64_t kCapTicks =
+		(static_cast<std::uint64_t>(CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US) * kTicksPerSecond + 999999U) /
+		1000000U;
+	zassert_true(button_edges <= 10U * kTicksPerSecond / kCapTicks + 2U, "button edges: %zu",
+		     button_edges);
+	bool last_pressed = false;
+	for (std::size_t k = 0; k < seen_count() && k < kMaxSeen; ++k) {
+		if (g_seen[k].line == kUp) {
+			zassert_not_equal(g_seen[k].pressed, last_pressed, "edge %zu repeats the level", k);
+			last_pressed = g_seen[k].pressed;
+		}
+	}
+	zassert_false(last_pressed, "the chatter ended released");
 	zassert_equal(event_queue().lost(), lost_before);
 	zassert_equal(event_queue().used(), 0u);
 }

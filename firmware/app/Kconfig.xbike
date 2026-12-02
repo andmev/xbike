@@ -53,6 +53,19 @@ config XBIKE_BUTTON_EDGE_SETTLE_US
 	  delays the press on the screen. The reasoning for the default is the DECISION in
 	  buttons_gpio.cpp.
 
+config XBIKE_EDGE_SETTLE_MAX_BURST_US
+	int "Reed and buttons: longest burst of edges before the level is read anyway (us)"
+	range 15000 100000
+	default 30000
+	help
+	  The settle timer of the reed and of each button (src/adapters/edge_settle.h) restarts at
+	  every edge. A line that keeps moving faster than once per settle time (noise, a dirty
+	  contact) would never be read: nothing posted, and the reed's park policy never told. So the
+	  level is read at the latest this long after the burst's first edge, even if the line is still
+	  moving. Must stay longer than both settle times (the range does) and well below the core's
+	  late-pulse margin (ActivityConfig::late_pulse_ticks; checked by a static_assert in
+	  reed_gpio.cpp). The reasoning for the default is the DECISION in edge_settle.h.
+
 config XBIKE_DEBUG_BUILD
 	bool "Debug-class build (set by debug.conf, and so by the bench variant)"
 	default n

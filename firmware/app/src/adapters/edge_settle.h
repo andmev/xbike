@@ -21,9 +21,24 @@
 // (a bounce, a spike, a pull-up reconfiguration) posts nothing. "active" is the logical level:
 // reed closed, button pressed. One instance per pin: two pins never share a burst.
 //
-// Posts made by other paths (the reed's parked sample and catch-up reads, the buttons' boot
-// correction and resync) go through posted(), so "the last level posted" is always what the core
-// was last told. Timestamps posted through this class never go backwards: a burst whose first edge
+// A burst is capped: the timer never fires later than `max_burst` after the burst's first edge,
+// even if the line is still moving (noise faster than one edge per settle time would otherwise
+// restart the timer for ever: nothing posted, and the reed's park policy never told, so a noisy
+// closed line would never park and would keep drawing about 230 uA). The level read at the cap is
+// handled like a settled one, and the result says `forced`: the line was still moving when it was
+// read. The next edge opens a new burst.
+// DECISION: the cap is CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US (30 ms by default, Kconfig.xbike).
+// Real contact bounce lasts well under 5 ms, so a real closure, opening, press or release always
+// settles before the cap and keeps its exact behaviour; only a line that chatters for 30 ms is read
+// at the cap. 30 ms is also far below the reed's shortest closure that matters (about 18 ms of
+// quiet closure at 250 rpm comes after a bounce of under 1 ms) and below the 1 s a parked sample
+// takes, so the cap never delays a real edge. Cost: one extra timer expiry per 30 ms of noise.
+//
+// start() sets the level the core already knows before the interrupt is enabled; both adapters call
+// it in their init path (the reed: open, the core's own start; the buttons: the level read for the
+// Boot event). Posts made by other paths (the reed's parked sample and its catch-up reads, the
+// buttons' boot correction and resync) go through posted(), so "the last level posted" is always
+// what the core was last told. Timestamps posted through this class never go backwards: a burst whose first edge
 // lies before the last post is stamped with the last post's time.
 //
 // Time is the 64-bit tick of the firmware (1/32768 s).
@@ -39,11 +54,15 @@ struct SettledLevel {
 	bool post;             // post the edge (level `active`) stamped `ticks`
 	bool active;           // the settled logical level (reed closed, button pressed)
 	std::uint64_t ticks;   // the burst's first edge (never before the last post)
+	bool forced;           // read at the burst cap: the line was still moving
 };
 
 class EdgeSettle {
  public:
-	explicit EdgeSettle(std::uint64_t settle_ticks) : settle_(settle_ticks) {}
+	EdgeSettle(std::uint64_t settle_ticks, std::uint64_t max_burst_ticks)
+	    : settle_(settle_ticks), max_burst_(max_burst_ticks)
+	{
+	}
 
 	// At init: the level the core already knows before the interrupt is enabled (not posted: the
 	// reed starts open in the core; the buttons hand their boot level to the core in Boot).
@@ -52,16 +71,21 @@ class EdgeSettle {
 		last_active_ = active;
 		last_ticks_ = 0;
 		burst_open_ = false;
+		forced_ = false;
 	}
 
-	// A PORT event at `now`. Returns the absolute tick at which the settle timer must fire.
+	// A PORT event at `now`. Returns the absolute tick at which the settle timer must fire: the
+	// settle time after this edge, but never later than the cap after the burst's first edge.
 	std::uint64_t on_interrupt(std::uint64_t now)
 	{
 		if (!burst_open_) {
 			burst_open_ = true;
 			first_ = now;
 		}
-		return add_sat(now, settle_);
+		const std::uint64_t quiet = add_sat(now, settle_);
+		const std::uint64_t cap = add_sat(first_, max_burst_);
+		forced_ = cap < quiet;
+		return forced_ ? cap : quiet;
 	}
 
 	// The settle timer fired and read `active`. Ends the burst. A stale timer (no burst open: it
@@ -71,11 +95,13 @@ class EdgeSettle {
 		const std::uint64_t ticks = first_ > last_ticks_ ? first_ : last_ticks_;
 		const bool was_open = burst_open_;
 		burst_open_ = false;
+		const bool forced = was_open && forced_;
+		forced_ = false;
 		if (!was_open || active == last_active_) {
-			return SettledLevel{false, active, ticks};
+			return SettledLevel{false, active, ticks, forced};
 		}
 		posted(active, ticks);
-		return SettledLevel{true, active, ticks};
+		return SettledLevel{true, active, ticks, forced};
 	}
 
 	// Another path posted the level `active` at `ticks`.
@@ -86,14 +112,20 @@ class EdgeSettle {
 	}
 
 	// Drop an open burst (the reed line is parked: its level is known only from the samples).
-	void cancel() { burst_open_ = false; }
+	void cancel()
+	{
+		burst_open_ = false;
+		forced_ = false;
+	}
 
 	bool burst_open() const { return burst_open_; }
 	bool last_active() const { return last_active_; }
 
  private:
 	std::uint64_t settle_;
+	std::uint64_t max_burst_;
 	bool burst_open_ = false;
+	bool forced_ = false;  // the timer of the open burst is set to the cap
 	std::uint64_t first_ = 0;
 	bool last_active_ = false;
 	std::uint64_t last_ticks_ = 0;

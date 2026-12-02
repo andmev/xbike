@@ -1,6 +1,7 @@
 #include "app_thread.h"
 
 #include <zephyr/logging/log.h>
+#include <zephyr/sys/util.h>  // IS_ENABLED
 
 #include <xbike/ticks.h>  // kNoDeadline
 
@@ -104,14 +105,16 @@ void AppThread::handle(const Event &e)
 	const perf::Stamp handle_start = perf::begin();
 	core_.handle(e, out_);
 	perf::handled(e, handle_start, out_.size());
-#if defined(CONFIG_XBIKE_TRACE_RIDE)
-	if (e.type == EventType::ReedEdge) {
-		const UiView &v = core_.ui_view();
-		LOG_INF("trace: t=%u reed=%d acc=%u active=%d screen=%d rpm=%u", static_cast<unsigned>(e.ticks * 1000 / kTicksPerSecond),
-			e.reed.closed ? 1 : 0, core_.accepted_pulses(), core_.state() == DeviceState::Active ? 1 : 0,
-			static_cast<int>(v.screen), v.cadence_rpm);
+	// Bench trace (CONFIG_XBIKE_TRACE_RIDE): always compiled, so every build checks it.
+	if constexpr (IS_ENABLED(CONFIG_XBIKE_TRACE_RIDE)) {
+		if (e.type == EventType::ReedEdge) {
+			const UiView &v = core_.ui_view();
+			LOG_INF("trace: t=%u reed=%d acc=%u active=%d screen=%d rpm=%u",
+				static_cast<unsigned>(e.ticks * 1000 / kTicksPerSecond), e.reed.closed ? 1 : 0,
+				core_.accepted_pulses(), core_.state() == DeviceState::Active ? 1 : 0,
+				static_cast<int>(v.screen), v.cadence_rpm);
+		}
 	}
-#endif
 	const perf::Stamp execute_start = perf::begin();
 	for (std::size_t i = 0; i < out_.size(); ++i) {
 		execute(out_[i]);
@@ -217,10 +220,10 @@ void AppThread::execute(const Command &c)
 		}
 		break;
 	case CommandType::DisplayFrame:
-#if defined(CONFIG_XBIKE_TRACE_RIDE)
-		LOG_INF("trace: frame t=%u screen=%d rpm=%u", static_cast<unsigned>(k_uptime_get_32()),
-			static_cast<int>(core_.ui_view().screen), core_.ui_view().cadence_rpm);
-#endif
+		if constexpr (IS_ENABLED(CONFIG_XBIKE_TRACE_RIDE)) {
+			LOG_INF("trace: frame t=%u screen=%d rpm=%u", static_cast<unsigned>(k_uptime_get_32()),
+				static_cast<int>(core_.ui_view().screen), core_.ui_view().cadence_rpm);
+		}
 		perf::frame(core_);  // bench only: times a render of this view, even with no display
 		if (adapters_.display != nullptr) {
 			adapters_.display->write_frame(core_.framebuffer());

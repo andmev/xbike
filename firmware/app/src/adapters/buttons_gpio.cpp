@@ -10,8 +10,10 @@
 // the last level posted, post ButtonEdge{id, pressed} stamped with the burst's first edge. Nothing
 // else: no logging, no filtering (only a failed post arms the resync work item below). Debounce,
 // chords and repeats live in the core (button.h). A line that chatters faster than the settle time
-// posts nothing until it is quiet (U30): the ISR only restarts a timer, the queue does not fill and
-// reed events still get through (tests/buttons).
+// is read once per burst cap (CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US, 30 ms; edge_settle.h) and
+// posts only a change of the level read there (U30): the ISR only restarts a timer, the queue does
+// not fill and reed events still get through (tests/buttons). What the core makes of those reads
+// is its 20 ms debounce's business, as with raw edges.
 //
 // ---- Low power: the same SENSE + PORT-event path as the reed ----------------------------------
 // The board overlay lists P0.03 and P0.28 in the one `sense-edge-mask` of &gpio0, next to the
@@ -29,7 +31,8 @@
 // EdgeSettle (edge_settle.h, host-tested) and one one-shot timer each (two pins never share a
 // burst):
 //   * every PORT event: remember the first edge's time (if no burst is open) and restart the pin's
-//     settle timer at now + CONFIG_XBIKE_BUTTON_EDGE_SETTLE_US;
+//     settle timer at now + CONFIG_XBIKE_BUTTON_EDGE_SETTLE_US, never later than the burst cap
+//     (CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US after the first edge);
 //   * the timer: read the level; post it if it differs from the last level posted, stamped with
 //     the burst's FIRST edge.
 // DECISION: 5 ms settle (Kconfig default). Tactile switches are specified to bounce for up to
@@ -106,8 +109,14 @@ constexpr std::uint64_t kEdgeSettleTicks =
 	(static_cast<std::uint64_t>(CONFIG_XBIKE_BUTTON_EDGE_SETTLE_US) * kTicksPerSecond + 999999U) /
 	1000000U;
 static_assert(kEdgeSettleTicks >= 1U);
+// CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US in ticks, rounded up (30000 us = 984 ticks).
+constexpr std::uint64_t kMaxBurstTicks =
+	(static_cast<std::uint64_t>(CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US) * kTicksPerSecond + 999999U) /
+	1000000U;
+static_assert(kMaxBurstTicks > kEdgeSettleTicks);
 // Per button: the level (pressed) the core was last told, and the open burst. Under irq_lock().
-EdgeSettle g_settle[2] = {EdgeSettle{kEdgeSettleTicks}, EdgeSettle{kEdgeSettleTicks}};
+EdgeSettle g_settle[2] = {EdgeSettle{kEdgeSettleTicks, kMaxBurstTicks},
+			  EdgeSettle{kEdgeSettleTicks, kMaxBurstTicks}};
 
 template <int N>
 void on_settle_timer(k_timer *timer);

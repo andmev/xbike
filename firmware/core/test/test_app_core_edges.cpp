@@ -551,3 +551,34 @@ TEST_CASE("app_core edges: a restart into the bootloader during a pulse burst lo
   REQUIRE(s.bootloader);
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
+
+// Review finding (reed settle, reed_gpio.cpp): the adapter posts a ReedEdge stamped with its burst's
+// first edge only once the line has settled, so a Tick queued in between carries a LATER time than
+// the closure that follows it in the queue. A closure from just before the idle timeout that is
+// handled after a Tick from just after it must keep the ride going: no BecameIdle, no disconnect.
+TEST_CASE("app_core edges: a closure from before the idle timeout, posted after a later Tick, keeps the ride") {
+  Sim s;
+  s.boot(product_boot(8));
+  start_ride(s);
+  s.pedal(80, 30);
+  REQUIRE(s.core.state() == DeviceState::Active);
+  const std::uint64_t timeout = AppConfig{}.activity.idle_timeout_ticks;
+  const std::uint64_t deadline = s.last_pulse_ticks + timeout;
+  s.idle(deadline - 10 * kMs - s.now);
+  REQUIRE(s.core.state() == DeviceState::Active);
+  const std::size_t m = s.mark();
+  // The settle timer of a closure at deadline - 3 ms posts it at about deadline + 1 ms; a Tick
+  // stamped deadline + 1 ms is queued first.
+  s.at(deadline + 1 * kMs, Tick{TickKind::Deadline});
+  s.at(deadline - 3 * kMs, ReedEdge{true});
+  s.at(deadline + 37 * kMs, ReedEdge{false});
+  CHECK(s.core.state() == DeviceState::Active);
+  CHECK(s.count(CommandType::DisconnectAll, m) == 0);
+  CHECK(s.count(CommandType::ArmTick, m) == 0);
+  // The ride now ends a timeout after that closure, not before.
+  s.idle(timeout - 1 * kSec);
+  CHECK(s.core.state() == DeviceState::Active);
+  s.idle(2 * kSec);
+  CHECK(s.core.state() == DeviceState::Idle);
+  CHECK(s.count(CommandType::DisconnectAll, m) == 1);
+}
