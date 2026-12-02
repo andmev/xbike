@@ -28,6 +28,7 @@ add_executable(xbike_app_host_tests
   test_frame_convert.cpp
   test_reed_pullup_policy.cpp
   test_reed_edge_settle.cpp
+  test_button_edge_settle.cpp
   test_perf_replay.cpp
   test_pulse_probe_edges.cpp
   test_adapter_edges.cpp
@@ -63,7 +64,7 @@ add_test(NAME app_host COMMAND xbike_app_host_tests)
 # The files under test must stay Zephyr-free. grep exits 1 only when every file was read and none
 # matched: a missing file (exit 2) fails the test as well.
 add_test(NAME no_zephyr_includes COMMAND sh -c
-  "grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/pulse_probe_replay.h ${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h ${APP_SRC}/adapters/reed/pullup_policy.h ${APP_SRC}/adapters/reed/pullup_policy.cpp ${APP_SRC}/adapters/reed/edge_settle.h ${APP_SRC}/event_pack.h; test $? -eq 1")
+  "grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/ble_address.h ${APP_SRC}/adapters/ble/ble_logic.h ${APP_SRC}/adapters/ble/ble_logic.cpp ${APP_SRC}/adapters/ble/diagnostics.h ${APP_SRC}/adapters/ble/diagnostics.cpp ${APP_SRC}/adapters/pulse_probe_math.h ${APP_SRC}/adapters/pulse_probe_replay.h ${APP_SRC}/adapters/watchdog/reset_logic.h ${APP_SRC}/adapters/usb/touch_logic.h ${APP_SRC}/adapters/reed/pullup_policy.h ${APP_SRC}/adapters/reed/pullup_policy.cpp ${APP_SRC}/adapters/edge_settle.h ${APP_SRC}/event_pack.h; test $? -eq 1")
 # The Apple-guideline checks and the Device Information / Battery Level Status values (R7) likewise.
 add_test(NAME ble_r7_no_zephyr_includes COMMAND sh -c
   "grep -nE '<zephyr/' ${APP_SRC}/adapters/ble/conn_params.h ${APP_SRC}/adapters/ble/adv_data.h ${APP_SRC}/adapters/ble/serial_number.h ${APP_SRC}/adapters/ble/battery_status.h; test $? -eq 1")

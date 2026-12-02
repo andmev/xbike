@@ -1,6 +1,6 @@
-// Reed edge settling: reed/edge_settle.h (reed_gpio.cpp, header comment "Contact bounce").
+// Reed edge settling: edge_settle.h (reed_gpio.cpp, header comment "Contact bounce").
 // Catalogue 7.1 R9, R16; the bench trace tools/hil/data/reed-trace-2026-12-02-breadboard.log.
-#include "reed/edge_settle.h"
+#include "edge_settle.h"
 
 #include <cstdint>
 #include <vector>
@@ -28,20 +28,20 @@ struct Posted {
 	bool closed;
 };
 
-// The adapter's timing around ReedEdgeSettle: every transition is a PORT event that (re)starts the
+// The adapter's timing around EdgeSettle: every transition is a PORT event that (re)starts the
 // settle timer; the timer reads the line as it is when it fires (the ISR's own read is not used).
 std::vector<Posted> run(const std::vector<Transition> &line, std::uint64_t settle = kSettle)
 {
-	ReedEdgeSettle s(settle);
+	EdgeSettle s(settle);
 	s.start(false);
 	std::vector<Posted> out;
 	bool level = false;
 	bool pending = false;
 	std::uint64_t deadline = 0;
 	auto fire = [&]() {
-		const ReedSettled r = s.on_settled(level);
+		const SettledLevel r = s.on_settled(level);
 		if (r.post) {
-			out.push_back(Posted{r.ticks, r.closed});
+			out.push_back(Posted{r.ticks, r.active});
 		}
 		pending = false;
 	};
@@ -86,40 +86,40 @@ std::uint32_t revolutions(const std::vector<Posted> &posted)
 
 TEST_CASE("reed settle: a clean closure and opening are posted with their edge times")
 {
-	ReedEdgeSettle s(kSettle);
+	EdgeSettle s(kSettle);
 	s.start(false);
 	CHECK_FALSE(s.burst_open());
 	CHECK(s.on_interrupt(1000) == 1000 + kSettle);
 	CHECK(s.burst_open());
-	const ReedSettled c = s.on_settled(true);
+	const SettledLevel c = s.on_settled(true);
 	CHECK(c.post);
-	CHECK(c.closed);
+	CHECK(c.active);
 	CHECK(c.ticks == 1000);
 	CHECK_FALSE(s.burst_open());
-	CHECK(s.last_closed());
+	CHECK(s.last_active());
 
 	CHECK(s.on_interrupt(4000) == 4000 + kSettle);
-	const ReedSettled o = s.on_settled(false);
+	const SettledLevel o = s.on_settled(false);
 	CHECK(o.post);
-	CHECK_FALSE(o.closed);
+	CHECK_FALSE(o.active);
 	CHECK(o.ticks == 4000);
 }
 
 TEST_CASE("reed settle: bounce restarts the timer and keeps the first edge's time")
 {
-	ReedEdgeSettle s(kSettle);
+	EdgeSettle s(kSettle);
 	s.start(false);
 	CHECK(s.on_interrupt(500) == 500 + kSettle);
 	CHECK(s.on_interrupt(503) == 503 + kSettle);
 	CHECK(s.on_interrupt(510) == 510 + kSettle);
-	const ReedSettled r = s.on_settled(true);
+	const SettledLevel r = s.on_settled(true);
 	CHECK(r.post);
 	CHECK(r.ticks == 500);
 }
 
 TEST_CASE("reed settle: a burst that ends at the level already posted posts nothing")
 {
-	ReedEdgeSettle s(kSettle);
+	EdgeSettle s(kSettle);
 	s.start(false);
 	s.on_interrupt(100);
 	s.on_interrupt(101);
@@ -127,27 +127,27 @@ TEST_CASE("reed settle: a burst that ends at the level already posted posts noth
 	CHECK_FALSE(s.burst_open());
 	// The next burst starts afresh: its own first edge.
 	s.on_interrupt(900);
-	const ReedSettled r = s.on_settled(true);
+	const SettledLevel r = s.on_settled(true);
 	CHECK(r.post);
 	CHECK(r.ticks == 900);
 }
 
 TEST_CASE("reed settle: start with the line closed")
 {
-	ReedEdgeSettle s(kSettle);
+	EdgeSettle s(kSettle);
 	s.start(true);
-	CHECK(s.last_closed());
+	CHECK(s.last_active());
 	s.on_interrupt(10);
 	CHECK_FALSE(s.on_settled(true).post);
 	s.on_interrupt(20);
-	const ReedSettled r = s.on_settled(false);
+	const SettledLevel r = s.on_settled(false);
 	CHECK(r.post);
 	CHECK(r.ticks == 20);
 }
 
 TEST_CASE("reed settle: a stale or cancelled timer posts nothing")
 {
-	ReedEdgeSettle s(kSettle);
+	EdgeSettle s(kSettle);
 	s.start(false);
 	SUBCASE("no burst at all") { CHECK_FALSE(s.on_settled(true).post); }
 	SUBCASE("cancelled (parked)")
@@ -157,25 +157,25 @@ TEST_CASE("reed settle: a stale or cancelled timer posts nothing")
 		CHECK_FALSE(s.burst_open());
 		CHECK_FALSE(s.on_settled(true).post);
 	}
-	CHECK_FALSE(s.last_closed());
+	CHECK_FALSE(s.last_active());
 }
 
 TEST_CASE("reed settle: posts of other paths count as the last level, and time never goes back")
 {
-	ReedEdgeSettle s(kSettle);
+	EdgeSettle s(kSettle);
 	s.start(false);
 	SUBCASE("a catch-up closing, then a burst that settles closed: no duplicate")
 	{
 		s.on_interrupt(100);
 		s.posted(true, 120);
-		CHECK(s.last_closed());
+		CHECK(s.last_active());
 		CHECK_FALSE(s.on_settled(true).post);
 	}
 	SUBCASE("a burst that began before the last post is stamped with the post's time")
 	{
 		s.on_interrupt(100);
 		s.posted(true, 120);
-		const ReedSettled r = s.on_settled(false);
+		const SettledLevel r = s.on_settled(false);
 		CHECK(r.post);
 		CHECK(r.ticks == 120);
 	}
@@ -184,7 +184,7 @@ TEST_CASE("reed settle: posts of other paths count as the last level, and time n
 		s.posted(true, 500);
 		s.posted(false, 400);
 		s.on_interrupt(450);
-		const ReedSettled r = s.on_settled(true);
+		const SettledLevel r = s.on_settled(true);
 		CHECK(r.post);
 		CHECK(r.ticks == 500);
 	}
@@ -192,7 +192,7 @@ TEST_CASE("reed settle: posts of other paths count as the last level, and time n
 
 TEST_CASE("reed settle: add_sat near the end of time")
 {
-	ReedEdgeSettle s(kSettle);
+	EdgeSettle s(kSettle);
 	s.start(false);
 	CHECK(s.on_interrupt(kNoDeadline - 1) == kNoDeadline);
 }

@@ -47,8 +47,8 @@
 // So the handler only notes that the line moved, and the level is read once the line is quiet:
 //   * every PORT event: remember the first edge's time (if no burst is open) and restart the
 //     one-shot g_settle_timer at now + CONFIG_XBIKE_REED_EDGE_SETTLE_US;
-//   * the timer: read the level; post it if it differs from the last level posted (ReedEdgeSettle,
-//     reed/edge_settle.h, host-tested), stamped with the burst's first edge, so cadence timing
+//   * the timer: read the level; post it if it differs from the last level posted (EdgeSettle,
+//     edge_settle.h, host-tested), stamped with the burst's first edge, so cadence timing
 //     keeps the true moment of the closure; with the pull-up, give it to the policy.
 // DECISION: 3 ms settle (Kconfig default). Reed switch bounce lasts well under 1 ms; the timer
 // restarts at every bounce edge, so 3 ms is 3 ms of quiet after the last one. The shortest real
@@ -83,7 +83,7 @@
 //   GPIO_PULL_UP: DIR stays input, only PULL changes. System OFF (power_hw::system_off) clears SENSE
 //   on every pin and disconnects this pin (power_hw::reed_pin_off: no pull, no input buffer), since
 //   the GPIO configuration survives System OFF and the pull-up would drain a flat cell.
-//   Every post goes through ReedEdgeSettle (posted()), so its "last level posted" is what the
+//   Every post goes through EdgeSettle (posted()), so its "last level posted" is what the
 //   core was last told, whichever path posted it.
 //   Policy calls and pin changes run under irq_lock(): the GPIO ISR and the timer expiries are all
 //   interrupts and must not interleave. In Parked the ISR and the settle timer drop whatever reaches
@@ -102,7 +102,7 @@
 #include <xbike/app_events.h>
 
 #include "../event_queue.h"
-#include "reed/edge_settle.h"
+#include "edge_settle.h"
 #include "reed/pullup_policy.h"
 #include "sense_mask.h"
 
@@ -138,7 +138,7 @@ constexpr std::uint64_t kEdgeSettleTicks =
 	1000000U;
 static_assert(kEdgeSettleTicks >= 1U);
 // The core starts with the line open; nothing has been posted yet.
-ReedEdgeSettle g_settle{kEdgeSettleTicks};
+EdgeSettle g_settle{kEdgeSettleTicks};
 
 void on_pull_timer(k_timer *timer);
 K_TIMER_DEFINE(g_pull_timer, on_pull_timer, nullptr);
@@ -198,12 +198,12 @@ void on_settle_timer(k_timer *)
 	}
 	// A failed read (never seen on this hardware) counts as "open", as in on_pull_timer.
 	const bool closed = gpio_pin_get_dt(&kReedPin) > 0;
-	const ReedSettled s = g_settle.on_settled(closed);
+	const SettledLevel s = g_settle.on_settled(closed);
 	if (s.post) {
-		g_events->post_from_isr(Event::of(s.ticks, ReedEdge{s.closed}));
+		g_events->post_from_isr(Event::of(s.ticks, ReedEdge{s.active}));
 	}
 	if constexpr (kDevicePullup) {
-		arm_pull_timer(g_policy.on_edge(s.closed, s.ticks).next_timer);
+		arm_pull_timer(g_policy.on_edge(s.active, s.ticks).next_timer);
 	}
 	irq_unlock(key);
 }

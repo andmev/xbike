@@ -3,13 +3,15 @@
 // interrupt on both edges (docs/firmware-architecture.md 3.2, 3.3, 5.4). The adapter is
 // buttons_gpio.cpp (FW3.5).
 //
-// Posts (from the GPIO ISR: EventQueue::post_from_isr, K_NO_WAIT, never blocks):
-//   ButtonEdge{button, pressed} with now_ticks() taken first thing in the ISR; `pressed` is the
-//   logical state (pin LOW). No debounce and no mask here: the core debounces (3.4.1). A chattering
-//   line (U30) posts every edge, up to ~1000 events/s at 1 kHz; the queue drops the overflow and
-//   counts it. A button edge whose post failed is re-posted (the pin's current level) from a work
-//   item about 50 ms later, repeatedly while posting keeps failing, so the core never keeps a
-//   stale level; the core ignores a level it already has.
+// Posts (from a per-pin settle timer: EventQueue::post_from_isr, K_NO_WAIT, never blocks):
+//   ButtonEdge{button, pressed} once the line has been quiet for CONFIG_XBIKE_BUTTON_EDGE_SETTLE_US
+//   (5 ms) and only when the settled level differs from the last one posted, stamped with
+//   now_ticks() of the burst's FIRST edge (taken first thing in the ISR); `pressed` is the logical
+//   state (pin LOW). The level is never read inside the ISR (contact bounce, buttons_gpio.cpp). No
+//   debounce here: the core debounces (3.4.1). A line chattering faster than the settle time (U30)
+//   posts nothing until it is quiet. A button edge whose post failed is re-posted (the pin's
+//   current level) from a work item about 50 ms later, repeatedly while posting keeps failing, so
+//   the core never keeps a stale level; the core ignores a level it already has.
 // Executes: no commands.
 // Boot order: main() reads initial_state() once, before init() enables the interrupts and before
 //   the Boot event, which carries it (a button held at power-up stays silent: U15, U16).

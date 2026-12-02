@@ -41,6 +41,18 @@ config XBIKE_REED_EDGE_SETTLE_US
 	  edge. A closure shorter than this is not seen. The reasoning for the default is the
 	  DECISION in reed_gpio.cpp.
 
+config XBIKE_BUTTON_EDGE_SETTLE_US
+	int "Buttons: quiet time after the last edge before a button's level is read (us)"
+	range 500 10000
+	default 5000
+	help
+	  The buttons adapter (src/adapters/buttons_gpio.cpp) does not trust the level read inside
+	  the interrupt (contact bounce). Every edge of a pin (re)starts that pin's one-shot timer of
+	  this length; when it fires the settled level is posted, if it changed, with the time of the
+	  burst's first edge. Bounce plus this time must stay below the core's 20 ms debounce, or it
+	  delays the press on the screen. The reasoning for the default is the DECISION in
+	  buttons_gpio.cpp.
+
 config XBIKE_DEBUG_BUILD
 	bool "Debug-class build (set by debug.conf, and so by the bench variant)"
 	default n

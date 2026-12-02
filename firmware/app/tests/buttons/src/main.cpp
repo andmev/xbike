@@ -14,6 +14,14 @@
 // The SENSE/PORT-event mechanism itself (devicetree `sense-edge-mask`) is nRF-specific and is NOT
 // exercised here: gpio_emul has no GPIOTE channels. It is a build-time check in buttons_gpio.cpp
 // (static_assert on the generated devicetree of the release image).
+//
+// Contact bounce: the adapter does not read the level in the interrupt. Every edge (re)starts that
+// pin's settle timer (CONFIG_XBIKE_BUTTON_EDGE_SETTLE_US); when it fires the settled level is posted
+// if it differs from the last level posted, stamped with the burst's FIRST edge (edge_settle.h).
+// The nRF failure the reed met on the bike (the handler runs during a bounce, reads the wrong
+// level, and the line then settles with no further event) is reproduced with silent steps: a level
+// change made with the pin's interrupt off, which gpio_emul does not report, like a LATCH bit the
+// nRF driver wipes.
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
@@ -168,6 +176,7 @@ struct Step {
 	std::uint32_t delay_ticks;  // since the previous step; 0 = in the same interrupt as the previous
 	std::uint8_t line;
 	std::uint8_t level;  // physical level to apply
+	bool silent = false;  // apply it without an interrupt (see the header comment)
 };
 struct Stamp {
 	std::uint64_t before, after;  // now_ticks() around the gpio_emul_input_set() that made the edge
@@ -178,12 +187,24 @@ Stamp g_stamp[kMaxSteps];
 std::size_t g_len, g_pos;
 K_SEM_DEFINE(g_script_done, 0, 1);
 
+// A level change the adapter gets no interrupt for.
+void drive_silently(int line, int level)
+{
+	(void)gpio_pin_interrupt_configure_dt(&kPin[line], GPIO_INT_DISABLE);
+	gpio_emul_input_set(kPin[line].port, kPin[line].pin, level);
+	(void)gpio_pin_interrupt_configure_dt(&kPin[line], GPIO_INT_EDGE_BOTH);
+}
+
 void script_fire(k_timer *timer)
 {
 	do {
 		const Step &s = g_script[g_pos];
 		g_stamp[g_pos].before = now_ticks();
-		gpio_emul_input_set(kPin[s.line].port, kPin[s.line].pin, s.level);
+		if (s.silent) {
+			drive_silently(s.line, s.level);
+		} else {
+			gpio_emul_input_set(kPin[s.line].port, kPin[s.line].pin, s.level);
+		}
 		g_stamp[g_pos].after = now_ticks();
 		++g_pos;
 	} while (g_pos < g_len && g_script[g_pos].delay_ticks == 0);
@@ -204,17 +225,37 @@ void run_script()
 	k_sleep(K_MSEC(20));  // the app thread drains the queue
 }
 
-void add(std::uint32_t delay, int line, int level)
+void add(std::uint32_t delay, int line, int level, bool silent = false)
 {
 	zassert_true(g_len < kMaxSteps);
-	g_script[g_len++] = Step{delay, static_cast<std::uint8_t>(line), static_cast<std::uint8_t>(level)};
+	g_script[g_len++] = Step{delay, static_cast<std::uint8_t>(line), static_cast<std::uint8_t>(level),
+				 silent};
+}
+
+// The adapter's settle time in ticks (buttons_gpio.cpp: the same rounding up).
+constexpr std::uint64_t kSettleTicks =
+	(static_cast<std::uint64_t>(CONFIG_XBIKE_BUTTON_EDGE_SETTLE_US) * kTicksPerSecond + 999999U) /
+	1000000U;
+
+// A contact change of `line` to `level` the way the nRF driver delivered the reed's on the bike:
+// the line changes with no interrupt yet, the one interrupt runs during a bounce back to the old
+// level, and the line settles at `level` with no further interrupt. Reading the level in that
+// interrupt gives the OLD level. Returns the index of the step that made the interrupt.
+std::size_t add_nrf_change(std::uint32_t gap, int line, int level)
+{
+	add(gap, line, level, true);
+	const std::size_t first = g_len;
+	add(1, line, level == kPressed ? kReleased : kPressed);
+	add(1, line, level, true);
+	return first;
 }
 
 constexpr std::uint32_t ms(std::uint32_t m) { return m * kTicksPerSecond / 1000; }
 
 // One press with contact bounce on both transitions, ending released:
 //   LOW HIGH LOW HIGH LOW (bounce, 1-3 ticks apart), held 50 ms, HIGH LOW HIGH (bounce), idle gap.
-// 8 edges. `i` varies the bounce widths a little.
+// 8 edges; steps 0 and 5 are the first edges of the press and of the release. `i` varies the bounce
+// widths a little.
 void add_bouncy_press(int line, int i)
 {
 	add(ms(30) + static_cast<std::uint32_t>(i % 7), line, kPressed);
@@ -358,8 +399,9 @@ ZTEST(buttons, test_b_first_press_wakes_the_display_the_next_changes_the_level)
 	zassert_equal(g_core.ui_view().level, 5, "DOWN steps it back");
 }
 
-// 500 presses with bounce on each button: 4000 edges per button, in order, once, with the
-// timestamp taken inside the ISR, the right id and the right level.
+// 500 presses with bounce on each button (4000 edges per button): each press arrives as exactly
+// one press and one release, in order, stamped with the time of its first edge (taken in the ISR),
+// with the right id. The bounce posts nothing.
 static void check_500_presses(int line)
 {
 	reset_seen();
@@ -372,15 +414,16 @@ static void check_500_presses(int line)
 	run_script();
 
 	zassert_equal(event_queue().lost(), lost_before, "events lost");
-	zassert_equal(seen_count(), 4000u);
+	zassert_equal(seen_count(), 1000u, "events: %zu", seen_count());
 	std::uint64_t last = 0;
-	for (std::size_t k = 0; k < 4000; ++k) {
+	for (std::size_t k = 0; k < 1000; ++k) {
 		zassert_equal(g_seen[k].line, line, "edge %zu: wrong button", k);
-		zassert_equal(g_seen[k].pressed, g_script[k].level == kPressed, "edge %zu: wrong level", k);
+		zassert_equal(g_seen[k].pressed, k % 2 == 0, "edge %zu: wrong level", k);
 		zassert_true(g_seen[k].ticks > last, "edge %zu: time not increasing", k);
 		last = g_seen[k].ticks;
-		zassert_true(g_seen[k].ticks >= g_stamp[k].before && g_seen[k].ticks <= g_stamp[k].after,
-			     "edge %zu: timestamp not taken in the ISR", k);
+		const Stamp &st = g_stamp[8 * (k / 2) + (k % 2 == 0 ? 0 : 5)];
+		zassert_true(g_seen[k].ticks >= st.before && g_seen[k].ticks <= st.after,
+			     "edge %zu: not stamped at its first edge", k);
 	}
 }
 
@@ -462,8 +505,9 @@ ZTEST(buttons, test_f_both_buttons_within_a_millisecond_are_two_edges)
 }
 
 // U30: UP chatters at 1 kHz for 10 simulated seconds while the reed turns at 60 rpm. The app
-// thread keeps running (the watchdog keeps being fed), every reed edge arrives, and nothing is
-// lost: the thread drains faster than the line chatters.
+// thread keeps running (the watchdog keeps being fed) and every reed edge arrives. The chatter never
+// leaves the line quiet for the settle time, so it posts nothing; it ends released, which the core
+// already knows: not one button edge, nothing lost.
 ZTEST(buttons, test_g_1khz_chatter_does_not_starve_the_app_or_the_reed)
 {
 	reset_seen();
@@ -486,19 +530,21 @@ ZTEST(buttons, test_g_1khz_chatter_does_not_starve_the_app_or_the_reed)
 	const atomic_val_t feeds_before = atomic_get(&g_watchdog.feeds);
 	run_script();
 
-	zassert_true(atomic_get(&g_watchdog.feeds) - feeds_before > 1000, "the app thread stalled");
+	// One feed per loop pass: at least one per reed edge, spread over the 10 s of chatter.
+	zassert_true(atomic_get(&g_watchdog.feeds) - feeds_before >= 20, "the app thread stalled");
 	std::size_t reed_edges = 0;
 	for (std::size_t k = 0; k < seen_count(); ++k) {
 		reed_edges += g_seen[k].line == kReed ? 1 : 0;
 	}
 	zassert_equal(reed_edges, 20u, "reed edges that got through");
-	zassert_equal(seen_count() + (event_queue().lost() - lost_before), n);
+	zassert_equal(seen_count(), 20u, "button edges: %zu", seen_count() - reed_edges);
+	zassert_equal(event_queue().lost(), lost_before);
 	zassert_equal(event_queue().used(), 0u);
 }
 
-// U30, worst case: 100 edges inside one interrupt, faster than the queue drains. The ISR never
-// blocks, the overflow is counted, the accepted edges are the start of the burst in order, and a
-// reed pulse and a button press right after it still get through.
+// U30, worst case: 100 edges inside one interrupt (a worst-case bounce). The adapter only restarts
+// its settle timer, posts nothing from the interrupt, and the queue never fills: the burst ends
+// released, which the core already knows, so nothing is posted at all.
 static void burst_fire(k_timer *)
 {
 	for (int i = 0; i < 100; ++i) {
@@ -508,48 +554,182 @@ static void burst_fire(k_timer *)
 }
 K_TIMER_DEFINE(g_burst_timer, burst_fire, nullptr);
 
-ZTEST(buttons, test_h_burst_is_counted_and_a_dropped_release_is_resynced)
+// Fills the queue from an ISR with edges the core ignores (DOWN released, which it already knows).
+static void fill_fire(k_timer *)
+{
+	while (event_queue().post_from_isr(Event::of(now_ticks(), ButtonEdge{ButtonId::Down, false}))) {
+	}
+}
+K_TIMER_DEFINE(g_fill_timer, fill_fire, nullptr);
+
+// Presses UP, after arming g_fill_timer for the very tick at which the adapter's settle timer will
+// fire: equal deadlines expire in the order they were started, so the queue is full when the
+// settled press is posted, and the app thread cannot run between the two expiries.
+static std::uint64_t g_press_at;
+static void press_into_full_queue_fire(k_timer *)
+{
+	g_press_at = now_ticks();
+	k_timer_start(&g_fill_timer, K_TIMEOUT_ABS_TICKS(static_cast<k_ticks_t>(g_press_at + kSettleTicks)),
+		      K_NO_WAIT);
+	gpio_emul_input_set(kPin[kUp].port, kPin[kUp].pin, kPressed);
+	k_sem_give(&g_script_done);
+}
+K_TIMER_DEFINE(g_press_timer, press_into_full_queue_fire, nullptr);
+
+ZTEST(buttons, test_h_burst_settles_and_a_dropped_edge_is_resynced)
 {
 	reset_seen();
 	const std::uint32_t lost_before = event_queue().lost();
 	k_timer_start(&g_burst_timer, K_MSEC(1), K_NO_WAIT);
 	zassert_ok(k_sem_take(&g_script_done, K_SECONDS(5)));
-	k_sleep(K_MSEC(10));  // the queue drains; the resync work item (50 ms) has not run yet
+	k_sleep(K_MSEC(50));
+	zassert_equal(seen_count(), 0u, "events from a burst that ended at the known level");
+	zassert_equal(event_queue().lost(), lost_before);
 
-	const std::uint32_t lost = event_queue().lost() - lost_before;
-	// The queue holds `depth` events, plus the first one goes straight to the waiting app thread.
-	zassert_true(lost >= static_cast<std::uint32_t>(100 - CONFIG_XBIKE_EVENT_QUEUE_DEPTH - 1), "lost %u",
-		     lost);
-	const std::size_t accepted = seen_count();
-	zassert_equal(accepted + lost, 100u);
-	for (std::size_t k = 0; k < accepted; ++k) {
-		zassert_equal(g_seen[k].line, kUp);
-		zassert_equal(g_seen[k].pressed, k % 2 == 0, "accepted edge %zu out of order", k);
+	// The settled press finds the queue full and is dropped (counted).
+	reset_seen();
+	k_timer_start(&g_press_timer, K_MSEC(1), K_NO_WAIT);
+	zassert_ok(k_sem_take(&g_script_done, K_SECONDS(5)));
+	k_sleep(K_MSEC(20));  // the queue drains; the resync work item (50 ms) has not run yet
+	zassert_true(event_queue().lost() - lost_before >= 2u, "the press was not dropped");
+	for (std::size_t k = 0; k < seen_count(); ++k) {
+		zassert_equal(g_seen[k].line, kDown, "edge %zu: the dropped press got through", k);
 	}
-	// The burst ended on a release (the 100th edge) and that edge was dropped: the core was last
-	// told "pressed" (accepted is odd, the last accepted edge is a press) and no real edge follows.
-	zassert_true(g_seen[accepted - 1].pressed, "the last accepted edge should be a press");
+	const std::size_t fill = seen_count();
+	zassert_true(fill > 0u);
 	zassert_equal(event_queue().used(), 0u);
 
-	// Without any further edge the resync item posts the pin's current level: the release.
+	// Without any further edge the resync item posts the pin's current level: the press.
 	k_sleep(K_MSEC(200));
-	zassert_equal(seen_count(), accepted + 1, "no resync edge arrived");
-	zassert_equal(g_seen[accepted].line, kUp);
-	zassert_false(g_seen[accepted].pressed, "the resync must report the release");
+	zassert_equal(seen_count(), fill + 1, "no resync edge arrived");
+	zassert_equal(g_seen[fill].line, kUp);
+	zassert_true(g_seen[fill].pressed, "the resync must report the press");
+	zassert_true(g_seen[fill].ticks >= g_press_at + ms(50));
 	k_sleep(K_MSEC(500));
-	zassert_equal(seen_count(), accepted + 1, "the resync repeated although the post succeeded");
+	zassert_equal(seen_count(), fill + 1, "the resync repeated although the post succeeded");
 
-	// Still alive: a reed pulse and a press go through.
+	// Still alive: the release, a reed pulse and a press go through.
 	reset_seen();
 	const std::uint32_t lost_after = event_queue().lost();
 	g_len = 0;
+	add(ms(10), kUp, kReleased);
 	add(ms(10), kReed, kPressed);
-	add(ms(5), kReed, kReleased);
+	add(ms(10), kReed, kReleased);
 	add(ms(10), kDown, kPressed);
 	add(ms(50), kDown, kReleased);
 	run_script();
-	zassert_equal(seen_count(), 4u);
-	zassert_equal(g_seen[0].line, kReed);
-	zassert_equal(g_seen[2].line, kDown);
+	zassert_equal(seen_count(), 5u);
+	zassert_equal(g_seen[0].line, kUp);
+	zassert_false(g_seen[0].pressed);
+	zassert_equal(g_seen[1].line, kReed);
+	zassert_equal(g_seen[3].line, kDown);
 	zassert_equal(event_queue().lost(), lost_after);
+}
+
+// The failure the reed met on the bike, on the buttons: the one interrupt of the press reads
+// "released" and the one interrupt of the release reads "pressed". Reading the level in the
+// interrupt posted "released, pressed": the press was lost and the core was left believing the
+// button held, repeating. Settled: exactly one press and one release per button, each stamped at
+// its interrupt.
+ZTEST(buttons, test_i_press_and_release_misread_by_the_interrupt_are_posted_right)
+{
+	for (const int line : {kUp, kDown}) {
+		reset_seen();
+		g_len = 0;
+		const std::size_t press = add_nrf_change(ms(50), line, kPressed);
+		const std::size_t release = add_nrf_change(ms(80), line, kReleased);
+		run_script();
+		zassert_equal(seen_count(), 2u, "line %d: events %zu", line, seen_count());
+		zassert_equal(g_seen[0].line, line);
+		zassert_true(g_seen[0].pressed);
+		zassert_true(g_seen[0].ticks >= g_stamp[press].before &&
+			     g_seen[0].ticks <= g_stamp[press].after);
+		zassert_equal(g_seen[1].line, line);
+		zassert_false(g_seen[1].pressed);
+		zassert_true(g_seen[1].ticks >= g_stamp[release].before &&
+			     g_seen[1].ticks <= g_stamp[release].after);
+	}
+}
+
+// Fast taps at 10 Hz (50 ms pressed, 50 ms released), every edge bouncing and every other one
+// misread by its interrupt: 20 presses and 20 releases, in order, none lost.
+ZTEST(buttons, test_j_fast_taps_at_10_hz_are_all_posted)
+{
+	reset_seen();
+	g_len = 0;
+	std::size_t first[40];
+	for (std::size_t i = 0; i < 20; ++i) {
+		if (i % 2 == 0) {
+			first[2 * i] = add_nrf_change(ms(50), kDown, kPressed);
+			first[2 * i + 1] = g_len;
+			add(ms(50), kDown, kReleased);
+			add(2, kDown, kPressed);
+			add(1, kDown, kReleased);
+		} else {
+			first[2 * i] = g_len;
+			add(ms(50), kDown, kPressed);
+			add(1, kDown, kReleased);
+			add(2, kDown, kPressed);
+			first[2 * i + 1] = add_nrf_change(ms(50), kDown, kReleased);
+		}
+	}
+	run_script();
+	zassert_equal(seen_count(), 40u, "events: %zu", seen_count());
+	for (std::size_t k = 0; k < 40; ++k) {
+		zassert_equal(g_seen[k].line, kDown);
+		zassert_equal(g_seen[k].pressed, k % 2 == 0, "edge %zu: wrong level", k);
+		const Stamp &st = g_stamp[first[k]];
+		zassert_true(g_seen[k].ticks >= st.before && g_seen[k].ticks <= st.after,
+			     "edge %zu: not stamped at its first edge", k);
+	}
+}
+
+// A chord with both lines bouncing at the same time, their bursts interleaved and UP's misread by
+// its interrupt: each pin settles on its own, one press and one release per button.
+ZTEST(buttons, test_k_both_buttons_bouncing_together_settle_independently)
+{
+	reset_seen();
+	g_len = 0;
+	add(ms(50), kUp, kPressed, true);
+	add(1, kDown, kPressed);
+	add(0, kUp, kReleased);  // UP's only interrupt reads "released"
+	add(1, kDown, kReleased);
+	add(1, kUp, kPressed, true);
+	add(0, kDown, kPressed);
+	add(ms(500), kDown, kReleased);
+	add(1, kUp, kReleased);
+	add(0, kDown, kPressed);
+	add(1, kUp, kPressed);
+	add(1, kDown, kReleased);
+	add(0, kUp, kReleased);
+	run_script();
+	zassert_equal(seen_count(), 4u, "events: %zu", seen_count());
+	int pressed[2] = {0, 0};
+	int released[2] = {0, 0};
+	for (std::size_t k = 0; k < 4; ++k) {
+		(g_seen[k].pressed ? pressed : released)[g_seen[k].line] += 1;
+		zassert_equal(g_seen[k].pressed, k < 2, "edge %zu: a release before both presses", k);
+	}
+	zassert_equal(pressed[kUp], 1);
+	zassert_equal(pressed[kDown], 1);
+	zassert_equal(released[kUp], 1);
+	zassert_equal(released[kDown], 1);
+}
+
+// A held button whose release is misread by its interrupt: the core is told it was released, so
+// the level stops changing at the release.
+ZTEST(buttons, test_l_a_held_button_does_not_repeat_after_its_release)
+{
+	reset_seen();
+	g_len = 0;
+	add_nrf_change(ms(10), kDown, kPressed);
+	add_nrf_change(ms(1500), kDown, kReleased);
+	run_script();
+	zassert_equal(seen_count(), 2u, "events: %zu", seen_count());
+	zassert_true(g_seen[0].pressed);
+	zassert_false(g_seen[1].pressed);
+	k_sleep(K_MSEC(100));
+	const auto level = g_core.ui_view().level;
+	k_sleep(K_SECONDS(3));
+	zassert_equal(g_core.ui_view().level, level, "the level changed after the release");
 }
