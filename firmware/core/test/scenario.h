@@ -151,6 +151,7 @@ class Sim {
     std::uint64_t t;
     UiScreen screen;
     std::uint8_t celebrate_step;
+    UiView view;  // the whole view the frame was rendered from
   };
   std::vector<FrameSeen> frames_seen;  // every DisplayFrame: when, and what it showed
   bool grip_power = false;        // the grip board, as the last GripPower left it
@@ -513,7 +514,7 @@ class Sim {
         ++frames;
         if (display == UiBrightness::Off) ++frames_while_off;
         last_frame = core.framebuffer();
-        frames_seen.push_back({t, core.ui_view().screen, core.ui_view().celebrate_step});
+        frames_seen.push_back({t, core.ui_view().screen, core.ui_view().celebrate_step, core.ui_view()});
         break;
       case CommandType::NotifyCsc:
         saw_csc = true;

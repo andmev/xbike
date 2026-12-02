@@ -815,3 +815,33 @@ at most 111 B (3 pages x 37 columns; measured worst 102), level +-1 at most 282 
 282), the confirmation at most one page of the status part's 71 columns. `test_perf_replay.cpp`'s pinned numbers
 were updated to the after column in the same commit. Kept: the owner's choice of face; the extra bus time is about
 1 s per hour of riding.
+
+## 12. The ride screen follows each revolution (2026-12-02)
+
+Measured on the bike with `CONFIG_XBIKE_TRACE_RIDE` (27 revolutions): revolution -> next frame with its rpm median
+700 ms, p95 3.1 s; the first rpm on the screen 6.3 s after the first revolution, at revolution 3. Cause: `notify()`
+set the values the ride screen shows, and it runs only on the 1 Hz Tick. Now every completed revolution while ACTIVE
+sets them in its own `handle` (`AppCore::ride_values()`, the one computation for both paths), so the frame of that
+handle carries them; the Tick still sets them too (the predictive decay). DECISION: the notifications, the clamp
+journal and the trust machine's power samples (P8) stay on the 1 Hz Tick only: one P8 sample per revolution would
+start and restart its 30 s and 5 s timers at other moments. The core test `test_app_ride_screen.cpp` pins the CSC
+and CPS bytes with their times, and the journal, of a scripted ride (30 to 250 rpm, a level change, a P8 CONFLICT,
+a stop) to the digests taken before the change: unchanged.
+
+Same commands as section 2 (`perf_host.sh`, `test_perf_replay.cpp`), before = `develop` 3a18542.
+
+| Measure | Before | After | Change |
+|---|---|---|---|
+| Revolution -> frame with its rpm (core scenario, 200 revolutions at 72-90 rpm, 0-3 % interval jitter): median / p95 | 427 ms / 1.71 s | 0 / 0 (the same handle) | the panel write is all that is left |
+| First rpm on the screen | revolution 3, 1.75 s after the first | revolution 2, 0.75 s after the first | an interval of 3 s or more still shows nothing (Cadence stop timeout) |
+| `ride_60min`: frames per hour (per minute) | 3 152 (52.5) | 4 242 (70.7) | +35 %: about one per revolution (81 rpm average); a revolution that leaves cadence and power as shown draws nothing |
+| `ride_60min`: identical frames, sent | 29, 0 | 29, 0 | none |
+| `ride_60min`: bytes per frame actually sent, median / p95 | 78 / 156 | 78 / 156 | none (the same digits change) |
+| `ride_60min`: bus-active s/hour at 0 / 150 / 300 us per transaction (product logic) | 7.52 / 8.51 / 9.50 | 9.59 / 10.91 / 12.22 | **+2.1 / +2.4 / +2.7 s/hour; 300 us is 0.22 s over the soft 12 s budget** |
+| Frames per second, core scenarios (jittered, worst case: every revolution a new value), 60 s each at 30 / 90 / 250 rpm | - | 27 / 76 / 252 frames (0.44 / 1.25 / 4.15 per s) | at most one per revolution, Ticks included; core test bound 5 per s |
+| Core timer Ticks, ride | 59.98 + 2.45 per minute | 59.98 + 2.45 per minute | none: no timer is added |
+
+The budget of section 4 is soft and judged with the per-transaction time measured on the board (`board _`): met up
+to 150 us per transaction, 0.22 s (1.8 %) over at 300 us. `test_perf_replay.cpp` pins the after column and keeps the
+`<= 12 s` guard on the 150 us column. Owner decision pending: accept the soft overrun for a cadence that is no longer
+up to a second late, or have the board's per-transaction time measured first.

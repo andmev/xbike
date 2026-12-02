@@ -135,6 +135,13 @@ class AppCore {
   // SetBatteryStatus when the power state differs from the last one sent (always at boot).
   void report_battery_status(bool usb_present, bool charging, CommandQueue& out);
 
+  // The cadence and power of the ride screen (5.4), from a completed revolution or the 1 Hz Tick.
+  struct RideValues {
+    float rpm = 0.0F;
+    std::uint16_t watts = 0;
+  };
+  RideValues ride_values(std::uint64_t now) const;
+  void show_ride(const RideValues& v);
   void notify(std::uint64_t now, CommandQueue& out);
   void became_active(std::uint64_t now, CommandQueue& out);
   void became_idle(std::uint64_t now, CommandQueue& out);
@@ -216,8 +223,8 @@ class AppCore {
   Buttons buttons_;
   UiModel ui_;
   DisplayLink display_;
-  std::uint16_t ride_rpm_ = 0;    // cadence and power of the last notification: what the ride
-  std::uint16_t ride_watts_ = 0;  // screen shows, refreshed once per Tick (5.4)
+  std::uint16_t ride_rpm_ = 0;    // cadence and power the ride screen shows (5.4): set by each completed
+  std::uint16_t ride_watts_ = 0;  // revolution while ACTIVE and by each 1 Hz Tick (the decay)
   bool bootloader_pending_ = false;
   std::array<char, 16> fw_version_{};
   std::uint16_t address_tail_ = 0;
