@@ -58,6 +58,23 @@ TEST_CASE("pulse probe edges: reset() forgets everything, the next edges are fir
 	CHECK(s.low.count == 0);  // the rise after reset has no earlier fall
 }
 
+// A capture that starts while the line is high: the first edge is a fall. Without a rise before it there is no
+// high level to measure; the next rise measures the low level as usual.
+TEST_CASE("pulse probe edges: a fall before any rise measures no high level")
+{
+	PhaseAccumulator acc;
+	CHECK(acc.on_edge(1000, false) == -1);
+	CHECK(acc.on_edge(1300, true) == -1);
+	CHECK(acc.on_edge(1340, false) == 340);
+	const Summary s = acc.summary();
+	CHECK(s.falls == 2);
+	CHECK(s.rises == 1);
+	CHECK(s.high.count == 1);  // only the rise at 1300 to the fall at 1340
+	CHECK(s.high.max == 40);
+	CHECK(s.low.count == 1);  // the fall at 1000 to the rise at 1300
+	CHECK(s.low.max == 300);
+}
+
 TEST_CASE("pulse probe edges: the median of five is the middle value")
 {
 	std::uint32_t v[] = {50, 10, 40, 20, 30};

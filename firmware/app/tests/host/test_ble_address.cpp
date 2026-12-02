@@ -72,10 +72,14 @@ TEST_CASE("ble_address: the random part is never all 0 or all 1")
 	CHECK(!is_static_random(BtAddress{1, 2, 3, 4, 5, 0x40}));  // top bits 01 = resolvable
 	CHECK(is_static_random(BtAddress{1, 0, 0, 0, 0, 0xC0}));
 
-	const BtAddress zero = to_static_random(BtAddress{0, 0, 0, 0, 0, 0});
+	// The inputs are run-time values: with constant arguments the compiler folds the call, and the repair
+	// branch never ran in the test binary (it showed as uncovered).
+	BtAddress in{};
+	const BtAddress zero = to_static_random(in);
 	CHECK(zero == BtAddress{1, 0, 0, 0, 0, 0xC0});
 	CHECK(is_static_random(zero));
-	const BtAddress ones = to_static_random(BtAddress{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x3F});
+	in = BtAddress{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x3F};
+	const BtAddress ones = to_static_random(in);
 	CHECK(ones == BtAddress{0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF});
 	CHECK(is_static_random(ones));
 	// An ordinary value is only marked static.

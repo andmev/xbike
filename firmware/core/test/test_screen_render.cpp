@@ -556,6 +556,16 @@ TEST_CASE("screen_render: the status marks and the confirmation keep a word spac
   CHECK(lit_box_in(draw(check).fb, {80, 0, 47, 9}).x1 - lit_box_in(draw(check).fb, {80, 0, 47, 9}).x0 < 7);
 }
 
+// draw_value() draws numbers into the three value parts only; asked for a label part it draws nothing (the
+// partial redraw asks per part, and a label must never get digits over it).
+TEST_CASE("screen_render: draw_value draws nothing for a part that holds no value") {
+  for (Part p : {Part::Caption, Part::Status, Part::CadenceUnit, Part::PowerUnit, Part::kCount}) {
+    CAPTURE(static_cast<int>(p));
+    CHECK(lit_count(value_alone(p, 88)) == 0);
+  }
+  CHECK(lit_count(value_alone(Part::Level, 8)) > 0);
+}
+
 TEST_CASE("screen_render: every level 1..16, cadence and power 0..999 fits its part, nothing clipped") {
   for (int v = -1; v <= 17; ++v) {
     CAPTURE(v);

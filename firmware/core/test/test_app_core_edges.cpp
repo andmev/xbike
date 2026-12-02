@@ -269,6 +269,28 @@ TEST_CASE("app_core edges: with a trusted level the CPS policy adds nothing: one
   }
 }
 
+// The CPS policy for "power unknown" (X3) fills in only for a link that subscribed to CPS: a CSC-only link gets
+// its CSC and nothing else, whatever the policy.
+TEST_CASE("app_core edges: without trusted watts the CPS policy sends nothing to a link without CPS") {
+  for (const CpsPolicy policy : {CpsPolicy::ZeroWatts, CpsPolicy::CadenceOnly}) {
+    CAPTURE(static_cast<int>(policy));
+    AppConfig cfg;
+    cfg.cps_policy = policy;
+    Sim s(cfg);
+    Boot b = default_boot();
+    b.restored_level = 16;
+    s.boot(b);
+    start_ride(s, 1, /*csc=*/true, /*cps=*/false);
+    s.pedal(140, 45);  // implausible watts for long: CONFLICT (P8)
+    REQUIRE(s.core.trust().state() == TrustState::CONFLICT);
+    const std::size_t m = s.mark();
+    s.pedal(80, 10);
+    CHECK(s.count(CommandType::NotifyCsc, m) >= 9);
+    CHECK(s.count(CommandType::NotifyCps, m) == 0);
+    CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+  }
+}
+
 TEST_CASE("app_core edges: the battery level goes out once per change; the LED follows the state edges") {
   Sim s;
   s.boot(product_boot(8));
