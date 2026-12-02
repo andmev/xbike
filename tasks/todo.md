@@ -422,7 +422,9 @@ Nothing about the grips leaves the device: no Bluetooth field, no journal entry.
 #### FW3.17 🧑🤖 Celebration on the bench
 **What:** the device with the real board and grips: hold the grips during a simulated ride.
 **Acceptance:**
-- [ ] The animation plays within about 1–2 s of taking hold; not again before 10 minutes; never with hands off.
+- [x] The animation plays within about 1–2 s of taking hold; not again before 10 minutes; never with hands off.
+      (2026-12-02, bench build 08fe421 on the breadboard with the real grips: all three confirmed by the owner;
+      877 grip edges handled, 0 lost events, 0 display errors.)
 - [ ] The board's current with `E` high and hands off is measured and written in `docs/findings.md` (R14).
 **Dependencies:** FW3.14 · **Size:** S
 
@@ -467,8 +469,10 @@ per second until it opens. Core logic for the switching decision, adapter for th
 **Dependencies:** FW3.10 · **Size:** M
 
 #### ✅ Checkpoint FW3 = the whole interaction works on the desk
-- [ ] Level from buttons, screens, cadence and power on the Watch, all from USB power without the bike.
-- [ ] Taking hold of the grips plays the celebration animation, at most once per 10 minutes (FW3.14, FW3.17); no pulse
+- [x] Level from buttons, screens, cadence and power on the Watch, all from USB power without the bike.
+      (2026-12-02, re-checked with typeface A and the grips: buttons 1–16, dim and wake, Watch cadence and power
+      following the level, 0 W in pauses.)
+- [x] Taking hold of the grips plays the celebration animation, at most once per 10 minutes (FW3.14, FW3.17); no pulse
       is shown or sent anywhere.
 - [ ] The owner has used it for a simulated ride and agrees with the behaviour (brightness, timeouts, prompt).
 
