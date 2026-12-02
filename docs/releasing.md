@@ -67,7 +67,9 @@ Perfboard prototype with the XIAO soldered directly and a 1500 mAh LiPo; the rel
 - [x] Charging confirmed (`charging 1`) with the 100 mA build.
 - [x] Display, both buttons, reed, grips, Watch cadence and power checked.
 - [x] LOW BATTERY shown on hardware with the `batdemo` variant.
-- [ ] Battery reading compared with a multimeter (within 0.05 V): TBD
+- [ ] Battery reading compared with a multimeter (within 0.05 V): not verified. The battery pads were closed in
+      before a reading taken at the same moment as the device's; one pair taken at different moments while charging
+      (meter 3.92 V, device 3.828 V) does not count. Known gap; check on the next build before closing the board.
 - [ ] Sleep current: **not measured** (no microamp meter; open question Q4, default no). Known gap, stated under
       "Known limitations" in the 1.0.0 changelog section. The first release after a measurement ticks it.
 
