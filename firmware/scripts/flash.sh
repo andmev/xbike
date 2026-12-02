@@ -108,7 +108,9 @@ fi
 
 # -X: no extended attributes. A plain cp sends macOS metadata after the data; the board reboots as soon as
 # the last UF2 block lands, and the copy that was seen on 2026-12-02 broke off and left an image that did not start.
-if ! cp -X "$file" "$vol/"; then
+cp_flags=
+[ "$(uname)" = Darwin ] && cp_flags=-X  # GNU cp has no -X
+if ! cp $cp_flags "$file" "$vol/"; then
   echo "flash.sh: the copy failed; press RESET twice and run again." >&2
   exit 1
 fi
