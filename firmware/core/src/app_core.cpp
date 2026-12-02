@@ -191,11 +191,17 @@ void AppCore::on_boot(const Boot& b, std::uint64_t now, CommandQueue& out) {
 void AppCore::on_reed(const ReedEdge& r, std::uint64_t now, CommandQueue& out) {
   if (!debounce_.on_edge(r.closed, now)) return;
   ++accepted_pulses_;
-  if (crank_.on_pulse(now)) cadence_.on_revolution(now);
+  const bool revolution = crank_.on_pulse(now);
+  if (revolution) cadence_.on_revolution(now);
   coast_.on_pulse(now);
   const ActivityEvent a = activity_.on_pulse(now);
   if (a == ActivityEvent::BecameIdle) became_idle(now, out);
   if (activity_.state() == ActivityState::Active && state_ != DeviceState::Active) became_active(now, out);
+  // 5.4: a completed revolution goes on the screen in this handle (refresh_ui, then one frame at most, none when
+  // the numbers did not change), not with the next Tick up to a second later. So revolution 2 already shows a
+  // cadence. Only the screen: the notifications, the clamp journal and the trust machine's power samples stay
+  // with the 1 Hz Tick (notify()).
+  if (revolution && state_ == DeviceState::Active) show_ride(ride_values(now));
   display_.note(ui_.on_pulse(now));  // a pedal turn wakes the display and keeps it on (3.4.1)
 }
 
@@ -245,16 +251,33 @@ void AppCore::on_tick(const Tick& t, std::uint64_t now, CommandQueue& out) {
   service_flash(now, out);
 }
 
+// What the ride screen shows at `now`, and what the 1 Hz notification sends: the cadence (with the predictive
+// decay of Cadence), and the power of the level in use when watts are allowed (0 otherwise, and in safe mode, 5.7).
+// No side effects: the one computation for both paths.
+AppCore::RideValues AppCore::ride_values(std::uint64_t now) const {
+  RideValues v;
+  v.rpm = cadence_.rpm(now);
+  if (!safe_mode_ && trust_.watts_allowed()) v.watts = power_watts(trust_.level(), v.rpm);
+  return v;
+}
+
+void AppCore::show_ride(const RideValues& v) {
+  ride_rpm_ = static_cast<std::uint16_t>(std::lround(v.rpm));  // cadence gives at most 250 rpm
+  ride_watts_ = v.watts;
+}
+
 void AppCore::notify(std::uint64_t now, CommandQueue& out) {
   // CSC first, so that it is the command least likely to meet a full queue.
   if (any_subscriber(false)) {
     out.push(Command::of(NotifyCsc{encode_csc_measurement(crank_.revolutions(), crank_.last_event_time())}));
   }
-  const float rpm = cadence_.rpm(now);
-  ride_rpm_ = static_cast<std::uint16_t>(std::lround(rpm));  // cadence gives at most 250 rpm
-  ride_watts_ = 0;
-  if (rpm > static_cast<float>(cfg_.clamp_warn_rpm)) {
-    if (!clamp_logged_) log(JournalType::PowerClampHigh, 0, static_cast<std::uint16_t>(rpm), now, out);
+  const RideValues v = ride_values(now);
+  show_ride(v);  // the decay: a revolution that is late lowers the cadence shown here
+  // DECISION: the clamp journal and the trust machine's power sample (P8) are fed here only, once per Tick as
+  // before, never per revolution: P8 times its 30 s and its 5 s sample gap from these samples, and one sample per
+  // revolution would start and restart its timer at other moments (and journal PowerClampHigh at other times).
+  if (v.rpm > static_cast<float>(cfg_.clamp_warn_rpm)) {
+    if (!clamp_logged_) log(JournalType::PowerClampHigh, 0, static_cast<std::uint16_t>(v.rpm), now, out);
     clamp_logged_ = true;
   } else {
     clamp_logged_ = false;
@@ -262,12 +285,10 @@ void AppCore::notify(std::uint64_t now, CommandQueue& out) {
   if (safe_mode_) return;  // 5.7: cadence only
   const bool cps = any_subscriber(true);
   if (trust_.watts_allowed()) {
-    const std::uint16_t watts = power_watts(trust_.level(), rpm);
-    ride_watts_ = watts;
-    trust_changed(trust_.on_power_sample(watts, now), now, out);  // P8 may end the watts here
+    trust_changed(trust_.on_power_sample(v.watts, now), now, out);  // P8 may end the watts here
     if (trust_.watts_allowed() && cps) {
       out.push(Command::of(NotifyCps{
-          encode_cps_measurement(watts, crank_.revolutions(), crank_.last_event_time()),
+          encode_cps_measurement(v.watts, crank_.revolutions(), crank_.last_event_time()),
           static_cast<std::uint8_t>(kCpsMeasurementSize)}));
     }
     return;
