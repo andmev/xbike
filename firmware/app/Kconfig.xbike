@@ -248,15 +248,15 @@ config BT_PERIPHERAL_PREF_LATENCY
 
 # --- power adapter begin --- (FW2.5, architecture 5.6)
 config XBIKE_CHARGE_CURRENT_100MA
-	bool "Charge the battery at about 100 mA instead of about 50 mA (open question Q14)"
-	default n
+	bool "Charge the battery at about 100 mA instead of about 50 mA (decided, Q14)"
+	default y
 	help
-	  n (default, today's behaviour): P0.13 is never driven, the BQ25101 charges at about 50 mA
-	  (ISET 2.7 kOhm). y: P0.13 is driven LOW from the first instructions after reset (EARLY
-	  init, src/adapters/power_hw_nrf.cpp), which puts a second 2.7 kOhm in parallel: about
-	  100 mA (95.6-107.4 mA with the datasheet's K_ISET spread; docs/findings.md). The owner has
-	  not decided (Q14); the cell must take 100 mA (0.2 C needs at least 500 mAh). Measure the
-	  charge current on the bench before shipping y.
+	  y (default since Q14 was decided on 2026-12-02): P0.13 is driven LOW from the first
+	  instructions after reset (EARLY init, src/adapters/power_hw_nrf.cpp), which puts a second
+	  2.7 kOhm in parallel with ISET: about 100 mA (95.6-107.4 mA with the datasheet's K_ISET
+	  spread; docs/findings.md). 100 mA is 0.067 C for the 1500 mAh cell and fills much more
+	  per plug-in than 50 mA before the charger's safety timer ends (finding E8). n: P0.13 is
+	  never driven, the BQ25101 charges at about 50 mA (ISET 2.7 kOhm).
 
 config XBIKE_BATTERY_BOOT_SAMPLES
 	int "SAADC conversions of the boot battery measurement (median)"

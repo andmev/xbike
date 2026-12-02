@@ -55,9 +55,9 @@ int xbike_p014_early_low()
 
 SYS_INIT(xbike_p014_early_low, EARLY, 0);
 
-// Charge current (R6, open question Q14; docs/findings.md): the BQ25101's ISET is 2.7 kOhm to GND
-// plus 2.7 kOhm to P0.13. P0.13 left alone (input, disconnected: today's behaviour and the default)
-// = about 50 mA; P0.13 driven LOW = 1.35 kOhm = about 100 mA. Only CONFIG_XBIKE_CHARGE_CURRENT_100MA
+// Charge current (R6; Q14 decided: 100 mA, 2026-12-02; docs/findings.md): the BQ25101's ISET is 2.7 kOhm to GND
+// plus 2.7 kOhm to P0.13. P0.13 left alone (input, disconnected: CONFIG_XBIKE_CHARGE_CURRENT_100MA=n)
+// = about 50 mA; P0.13 driven LOW = 1.35 kOhm = about 100 mA (the default, y). Only that option
 // drives it; System OFF keeps the GPIO configuration, so the choice also holds while the device is
 // off and charging. Nothing else in the firmware names P0.13.
 #if defined(CONFIG_XBIKE_CHARGE_CURRENT_100MA)

@@ -309,7 +309,7 @@ console has no display errors and cadence stays 1 Hz while pressing (14, 15).
 > | Q11 | first press with the display off | **only wakes** |
 > | Q12 | text | **English, few words** |
 > | Q13 | where the box sits on the bike | where the stock console was (decide before FW4) |
-> | Q14 | charge current | the plan proposes 100 mA (decided in FW5, **owner decision pending**); the firmware today charges at **about 50 mA** (pin undriven); the option `CONFIG_XBIKE_CHARGE_CURRENT_100MA` (default n) gives about 100 mA |
+> | Q14 | charge current | **decided 2026-12-02: 100 mA**; the firmware charges at **about 100 mA** by default (`CONFIG_XBIKE_CHARGE_CURRENT_100MA=y`, pin P0.13 driven LOW); `n` gives about 50 mA |
 > | Q15 | grip heart rate to the Watch | **no** (shown on the display later) |
 >
 > Write "ok" or your change next to each in section 9. Q13 and Q14 do not affect the bench.
@@ -415,7 +415,7 @@ Source: `perf-ledger.md` section 8.4. **Most need a current meter (PPK2) or a ba
 | R6-1 | Idle current of the release image | PPK2 on the battery input, release image, display asleep, no Watch, 5 min after boot | within the budget of plan 5.6 (10 to 30 uA plus the display's sleep current) | |
 | R6-2 | Event queue with 16-byte entries | bench image, perf blocks over two cycles (section 7) | `lost_total` 0, `qhw` at most 16, `reed_lat` as before, cadence on the Watch as before | |
 | R6-3 | RNG disabled | bench image (same overlay as release; it has the boot summary), connect the Watch and nRF Connect | advertising and connections as before; the boot summary's `ble <address>` unchanged (see the RNG row in 6.1) | |
-| R6-4 | Charge current option | USB current meter, partly empty cell, default then `CONFIG_XBIKE_CHARGE_CURRENT_100MA=y` | about 50 mA, then about 100 mA (95.6 to 107.4); needs a battery and a meter | |
+| R6-4 | Charge current (Q14 decided: 100 mA) | USB current meter, partly empty cell, default then `CONFIG_XBIKE_CHARGE_CURRENT_100MA=n` | default about 100 mA (95.6 to 107.4), then about 50 mA; needs a battery and a meter | |
 | R6-5 | Sense IMU and microphone stay off | voltmeter on P1.08 and P1.10 | about 0 V (these are small pads on the Sense variant; only if you can reach them) | |
 | R6-6 | Stack high-water marks | bench image, 11 min capture with the thread analyzer lines (section 7), display fitted, a Watch connected | every stack at most 75 % | |
 | R6-7 | USB cost of a debug image on battery | PPK2, debug image, USB unplugged | record the number (about 140 uA expected) | |
@@ -511,8 +511,8 @@ INFO content, `ble_only` sends power since FW3.4, 50 button presses, the display
    release image (no pedalling) can show the 60 s rule; section 4.3 test 10 uses it, and the limitation is stated
    in `firmware-architecture.md` and `build-guide.md`. Owner decision: either the acceptance text of FW3.8 is
    reworded ("on the release image") or the script's idle times grow to more than 60 s. Neither was changed.
-2. **Charge current default (Q14).** The plan proposes 100 mA; the firmware charges at about 50 mA until
-   `CONFIG_XBIKE_CHARGE_CURRENT_100MA=y`. All documents now state this; the choice is the owner's (decided in FW5).
+2. **Charge current default (Q14).** Decided 2026-12-02: 100 mA. The firmware charges at about 100 mA by default
+   (`CONFIG_XBIKE_CHARGE_CURRENT_100MA=y`); `n` gives about 50 mA. Measure it with R6-4.
 
 Not derivable from the repository: how the Watch looks for the power field and what the Watch grants as
 connection parameters (both are the point of FW3.9 and H4); how long a full build takes (it is not stated).

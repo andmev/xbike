@@ -56,7 +56,7 @@ n for a bike that keeps its console),
 `CONFIG_XBIKE_EVENT_QUEUE_DEPTH` (32), `CONFIG_XBIKE_APP_STACK_SIZE` (2048), `CONFIG_XBIKE_APP_THREAD_PRIORITY`
 (-9: cooperative, above the Bluetooth host RX thread and the CHIP thread, below the SoftDevice Controller RX thread),
 `CONFIG_XBIKE_WDT_FEED_INTERVAL_MS` (20000), `CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4` (default n: latency 0; y requests 4, bench check H9) and
-`CONFIG_XBIKE_CHARGE_CURRENT_100MA` (default n: P0.13 undriven, about 50 mA charging; y drives it LOW for about 100 mA, open question Q14). The display and battery options are in `app/Kconfig.xbike`.
+`CONFIG_XBIKE_CHARGE_CURRENT_100MA` (default y since Q14 was decided: P0.13 driven LOW, about 100 mA charging; n leaves it undriven, about 50 mA). The display and battery options are in `app/Kconfig.xbike`.
 
 ## The application spine (`app/src/`)
 

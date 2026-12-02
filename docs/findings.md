@@ -75,7 +75,7 @@ Full log of the 14-stage guided session: [`log-2026-11-26-guided-session.txt`](l
 - The timer clock runs at half speed during thermal regulation or input DPM. The 30-minute pre-charge timer applies only
   below 2.5 V.
 - Consequence for E8: an empty cell needs about 3 USB plug-ins at 50 mA, or 2 at 100 mA. Choosing between 100 mA (drive P0.13 LOW)
-  and a "replug USB" hint is a product decision (Q14, pending): by default the firmware does not drive P0.13 (about 50 mA); `CONFIG_XBIKE_CHARGE_CURRENT_100MA=y` drives it LOW (about 100 mA).
+  and a "replug USB" hint was a product decision (Q14, decided 2026-12-02: 100 mA): by default the firmware drives P0.13 LOW (about 100 mA, `CONFIG_XBIKE_CHARGE_CURRENT_100MA=y`); `n` leaves it undriven (about 50 mA).
 - Sources: TI bq2510x datasheet SLUSBV8C (Aug 2014, revised Nov 2014): §7.5 Electrical Characteristics (K_ISET, t_MAXCH, t_PRECHG),
   §8.3.6 ISET, §8.3.9 Timers, TTDM; Seeed "Seeed Studio XIAO nRF52840 v1.2" KiCad schematic (260828), sheet "02 XIAO Header &
   nRF52840": U2 = BQ25101YFPT, ISET = R18 2.7 kΩ to GND plus R12 2.7 kΩ to P0.13, TS = R20 10 kΩ to GND, /CHG to P0.17.

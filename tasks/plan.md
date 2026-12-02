@@ -147,9 +147,9 @@ to each other**; that pair is always the switch, whichever way the button is tur
 2. **No temperature sensor during charging.** The charger chip's TS input sits on a 10 kΩ resistor,
    so temperature is not monitored. Charge only indoors (0–45 °C), not next to a radiator.
    Do not close the box hermetically.
-3. **Charging current.** By default about 50 mA (P0.13 left alone); 100 mA with P0.13 = LOW. The charger's safety
-   timer (about 10 h) ends before a 1500 mAh cell is full at either setting, so a full charge from empty needs
-   USB to be unplugged and plugged in again once (finding E8). Which current to use is open question Q14.
+3. **Charging current.** By default about 100 mA (P0.13 = LOW; decided, Q14); about 50 mA with `CONFIG_XBIKE_CHARGE_CURRENT_100MA=n` (P0.13 left alone). The charger's safety
+   timer (about 10 h) ends before a 1500 mAh cell is full at either setting (100 mA fills much more per plug-in), so a full charge from empty needs
+   USB to be unplugged and plugged in again once (finding E8). Decided: 100 mA (Q14, 2026-12-02).
 4. **P0.14 (READ_BAT).** The battery is measured through a 1 MΩ / 510 kΩ divider on P0.31 (AIN7). Reading is enabled
    when P0.14 = LOW. **P0.14 is driven OUTPUT LOW from the earliest moment of start-up and never changed**: not
    HIGH and not left floating, because the full battery voltage could then reach the analog pin. A static check
@@ -350,8 +350,8 @@ Decisions needed from the owner. Each has a default that is used if nothing else
 - Q13. Where the box sits on the bike (this sets the wire length to the reed plug and the enclosure shape).
   Default: **where the stock console was**, since the reed and grip cables already end there.
   Decide before stage FW4.
-- Q14. Charge current: keep 50 mA or switch to 100 mA (finding E8: neither fills 1500 mAh within the charger's
-  safety timer in one go)? Default: **100 mA**, decided in FW5.
+- ~~Q14~~ DECIDED 2026-12-02: charge current **100 mA** (finding E8: neither 50 nor 100 mA fills 1500 mAh within the
+  charger's safety timer in one go; 100 mA fills more per plug-in, 0.067 C is safe). `CONFIG_XBIKE_CHARGE_CURRENT_100MA` defaults to y.
 
 - Q4 (still open). A current meter for microamps (about 100 EUR)? Default: **no**.
 

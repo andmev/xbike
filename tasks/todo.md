@@ -537,7 +537,7 @@ on the pulse board inside the box.
 #### FW5.2 🧑🤖 Battery reading and charging
 **Acceptance:**
 - [ ] The device's reading differs from the multimeter by ≤ 0.05 V at three voltages; the charging state is correct.
-- [ ] Charge current decided (Q14) and applied; the battery symbol and "LOW BATTERY" checked at least once.
+- [ ] Charge current decided (Q14: 100 mA, default y) and applied; the battery symbol and "LOW BATTERY" checked at least once.
 **Dependencies:** FW5.1 · **Size:** S
 
 #### FW5.3 🧑🤖 Sleep current (experiments X6 and X8)

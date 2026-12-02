@@ -662,7 +662,7 @@ no float printf is left.
 | R6-1 | Idle current of the release image | PPK2 on the battery input, release image, display asleep, no Watch, 5 min after boot | within the 5.6 budget (10-30 uA plus the display's sleep current): confirms DC/DC, LFXO, QSPI deep power-down, no USB, IMU and microphone unpowered |
 | R6-2 | Event queue with 16-byte entries | bench image, perf block over two cycles (section 6) | `lost_total` 0, `qhw` <= 16, `reed_lat` as before, cadence on the Watch as before; boot as before (Boot is handled directly) |
 | R6-3 | RNG disabled | release image, connect the Watch and nRF Connect | advertising and connections as before; the address unchanged (it comes from FICR) |
-| R6-4 | Charge current option | USB current meter, partly empty cell: release default, then `CONFIG_XBIKE_CHARGE_CURRENT_100MA=y` | default about 50 mA, option about 100 mA (95.6-107.4 mA); ship y only after the owner decides Q14 |
+| R6-4 | Charge current option | USB current meter, partly empty cell: release default, then `CONFIG_XBIKE_CHARGE_CURRENT_100MA=y` | default about 50 mA, option about 100 mA (95.6-107.4 mA); Q14 decided 2026-12-02: y is now the default |
 | R6-5 | Sense IMU and microphone stay off | voltmeter on P1.08 and P1.10 (expect about 0 V), and the R6-1 current | if the idle current is above budget, try P1.08/P1.10 driven LOW in a test image (a pin-map change: the owner decides) |
 | R6-6 | Stack high-water marks | debug image, 11 min capture with the thread analyzer lines (section 6, step 4), panel fitted, a Watch connected | every stack <= 75 % (section 4); then size each stack to >= 2x its worst mark and record it here |
 | R6-7 | USB cost of a debug image, unplugged | PPK2, debug image on battery, USB unplugged | record it (5.6: about 140 uA with CDC); release is not affected (no USB stack) |
@@ -682,9 +682,9 @@ no float printf is left.
   reed; System OFF below 3.30 V.
 - Bluetooth: 0 dBm, 90-120 ms requested, latency 0 (4 behind `CONFIG_XBIKE_BLE_PERIPHERAL_LATENCY_4`, H9),
   peripheral-only controller library.
-- Size: release 177 656 B flash, 51 004 B RAM. Charging: about 50 mA (100 mA behind
-  `CONFIG_XBIKE_CHARGE_CURRENT_100MA`, Q14).
-- Open questions for the owner: Q14 (charge current); stack canaries in release (+2.2 kB, 7c); LTO if flash
+- Size: release 177 656 B flash, 51 004 B RAM. Charging: about 50 mA at that time (100 mA behind
+  `CONFIG_XBIKE_CHARGE_CURRENT_100MA`; since Q14 was decided on 2026-12-02 100 mA is the default).
+- Open questions for the owner: stack canaries in release (+2.2 kB, 7c); LTO if flash
   ever runs short (7a).
 
 ## 9. R5: the new look of the screens (2026-11-30)

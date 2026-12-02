@@ -689,8 +689,8 @@ touch sensor. With both hands on it pulls its output O low for about 2 ms every 
   ≈ 140 µA) [P]; LEDs off; no GPIOTE IN channels. The unused RNG peripheral has no driver (R6; entropy is CryptoCell 310). Clocks and
   regulators (R6 audit, `docs/perf-ledger.md` section 8): REG1 in DC/DC (board default), LFXO 32.768 kHz crystal at the
   conservative 50 ppm setting, HFXO only on request of MPSL (radio; USB in debug images). Charge state read on P0.17 (`pwm0` disabled because it claims that
-  pin). P0.13 is not driven: the charge current today is about 50 mA. The plan proposes 100 mA as the default (open question Q14, owner decision pending, planned for FW5); R6 added
-  `CONFIG_XBIKE_CHARGE_CURRENT_100MA` (default n = today's 50 mA; y drives P0.13 LOW from the EARLY init). The question exists because
+  pin). P0.13 is driven LOW from the EARLY init by default: the charge current is about 100 mA (Q14 decided 2026-12-02); R6 added
+  `CONFIG_XBIKE_CHARGE_CURRENT_100MA` (default y; n leaves P0.13 undriven = about 50 mA). The choice matters because
   the charger's safety timer ends before a 1500 mAh cell is full at either current (`docs/findings.md`, E8).
 - **Budget (plan section 9; all estimates [H], nothing measured yet):**
 
@@ -820,7 +820,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | E5 | Start with an almost empty battery | measured before the radio → System OFF, no reset loop | U, HW |
 | E6 | Flash write at < 3.40 V | deferred until allowed | U |
 | E7 | The cell's protection board cut it off | cold start after charging, the level from flash | HW |
-| E8 | The charger's safety timer ends before 1500 mAh is full | known from the datasheet [P]; 100 mA (`CONFIG_XBIKE_CHARGE_CURRENT_100MA`, off today; the plan proposes it as the default, question Q14, owner decision pending) and replugging USB | HW |
+| E8 | The charger's safety timer ends before 1500 mAh is full | known from the datasheet [P]; 100 mA (`CONFIG_XBIKE_CHARGE_CURRENT_100MA`, the default since Q14 was decided on 2026-12-02) and replugging USB | HW |
 | E9 | Sleep current after any firmware change | measured in the release checklist | HW |
 | E10 | Battery reaches WARNING while the display is on, or the device boots already in WARNING | LOW BATTERY message once per state change and at each wake; the three red blinks once on entering WARNING, at boot too (in place of the green boot flash); riding continues | U |
 | E11 | LOW_BATTERY while the display is lit | `DisplayPower{off}` before `EnterLowBattery`; the panel does not stay lit from the 3V3 rail in System OFF | U, S, HW |
@@ -1028,7 +1028,7 @@ is the reed-switch case family).
 | K17 | OLED burn-in | low | dimming, pixel shift, off when idle | R7 |
 | K18 | Reed bounce or noise on the long wire to the box | medium: wrong cadence | debounce tested; comparison with the console (FW4.3) | R8 |
 | K19 | The Watch does not reconnect after the device slept | medium | a pause longer than 10 min mid-workout is a FW4.4 test | R9 |
-| K20 | The charger's safety timer ends before the cell is full | low | documented; replug USB or 100 mA (option exists, off today; Q14 pending) | R11 |
+| K20 | The charger's safety timer ends before the cell is full | low | documented; replug USB or 100 mA (the default since Q14 was decided on 2026-12-02) | R11 |
 | K21 | The display is the cause of a crash loop, and safe mode keeps it running | low | safe mode shows a notice (FW3.4); if a display fault is ever seen to cause resets, safe mode leaves the display off (not decided in FW3.4: no display fault has been seen; revisit with FW3.6 / FW3.8) | — |
 | K22 | The coast analysis (128 ms of CPU on the app thread, after any stop of 4 s or more) or a flash write / NVS garbage collection (up to about 1 s) during a ride delays a cadence notification and the Bluetooth host thread | low to medium: one late notification (data cumulative and correct, nothing lost); not yet observed with a Watch | measured on the board without a Watch (perf ledger 2.5.1); if it shows: a cheaper fit (fewer steps or iterations) or the analysis off the app thread | — |
 

@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Charge current is now about 100 mA by default (open question Q14 decided on 2026-12-02): `CONFIG_XBIKE_CHARGE_CURRENT_100MA`
+  defaults to y and drives P0.13 LOW. `n` keeps the old 50 mA.
+
 ### Added
 
 - Build variant `batdemo` (`firmware/scripts/build.sh ble_only batdemo`): a debug build that lowers every battery
