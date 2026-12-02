@@ -10,7 +10,9 @@
 # other cases too (for example while you press RESET twice by hand).
 #
 # Test hooks: XBIKE_UF2_VOLUME overrides the volume directory; XBIKE_TOUCH_PORTS replaces the port
-# glob; XBIKE_TOUCH_CMD replaces the touch command (called with the port as its only argument).
+# glob; XBIKE_TOUCH_CMD replaces the touch command (called with the port as its only argument);
+# XBIKE_READY_WAIT (default 5) is the number of seconds to wait for INFO_UF2.TXT to become readable;
+# XBIKE_COPY_RETRY_DELAY (default 2) is the pause in seconds between the 3 copy attempts.
 set -eu
 
 usage() { echo "usage: flash.sh [--wait SECONDS] [--port PORT] <file.uf2>" >&2; exit 2; }
@@ -106,12 +108,28 @@ if [ -z "$vol" ] || [ ! -d "$vol" ]; then
   exit 1
 fi
 
+# The volume can show up in /Volumes before the drive answers (seen on 2026-12-02: the first cp right after
+# the mount failed, a retry a few seconds later worked). Wait up to ready_s seconds until INFO_UF2.TXT can be
+# read; if it never can (a test volume has none), carry on and let the copy retries decide.
+ready_s=${XBIKE_READY_WAIT:-5}
+i=0
+while [ ! -r "$vol/INFO_UF2.TXT" ] && [ "$i" -lt "$ready_s" ]; do
+  sleep 1
+  i=$((i + 1))
+done
+
 # -X: no extended attributes. A plain cp sends macOS metadata after the data; the board reboots as soon as
 # the last UF2 block lands, and the copy that was seen on 2026-12-02 broke off and left an image that did not start.
 cp_flags=
 [ "$(uname)" = Darwin ] && cp_flags=-X  # GNU cp has no -X
-if ! cp $cp_flags "$file" "$vol/"; then
-  echo "flash.sh: the copy failed; press RESET twice and run again." >&2
-  exit 1
-fi
+attempt=1
+until cp $cp_flags "$file" "$vol/"; do
+  if [ "$attempt" -ge 3 ]; then
+    echo "flash.sh: the copy failed 3 times; press RESET twice and run again." >&2
+    exit 1
+  fi
+  echo "flash.sh: the copy failed (attempt $attempt of 3); trying again in ${XBIKE_COPY_RETRY_DELAY:-2} s ..." >&2
+  sleep "${XBIKE_COPY_RETRY_DELAY:-2}"
+  attempt=$((attempt + 1))
+done
 echo "Copied $(basename "$file") to $vol. The board reboots by itself."

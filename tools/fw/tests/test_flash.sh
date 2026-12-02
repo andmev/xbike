@@ -20,10 +20,26 @@ mk 0xF4000 "$tmp/bad.uf2"
 mk 0x27000 "$tmp/good.uf2"
 
 export XBIKE_UF2_VOLUME="$tmp/vol"
+export XBIKE_READY_WAIT=0 XBIKE_COPY_RETRY_DELAY=1   # the test volume has no INFO_UF2.TXT; keep retries quick
 if sh "$flash" "$tmp/bad.uf2" >/dev/null 2>&1; then echo "FAIL: bad file accepted"; exit 1; fi
 [ -z "$(ls "$tmp/vol")" ] || { echo "FAIL: bad file copied"; exit 1; }
 sh "$flash" "$tmp/good.uf2" >/dev/null
 [ -f "$tmp/vol/good.uf2" ] || { echo "FAIL: good file not copied"; exit 1; }
+
+# --- the first copy fails (drive not ready yet), a retry works --------------------------------------
+rm -f "$tmp/vol/good.uf2"
+chmod 555 "$tmp/vol"
+( sleep 1; chmod 755 "$tmp/vol" ) &
+sh "$flash" "$tmp/good.uf2" >"$tmp/outr" 2>&1 || { chmod 755 "$tmp/vol"; cat "$tmp/outr"; echo "FAIL: retry did not flash"; exit 1; }
+wait
+grep -q "attempt 1 of 3" "$tmp/outr" || { echo "FAIL: no retry message"; exit 1; }
+[ -f "$tmp/vol/good.uf2" ] || { echo "FAIL: file not copied after the retry"; exit 1; }
+# a copy that never works fails after 3 attempts
+rm -f "$tmp/vol/good.uf2"
+chmod 555 "$tmp/vol"
+if sh "$flash" "$tmp/good.uf2" >"$tmp/outf" 2>&1; then chmod 755 "$tmp/vol"; echo "FAIL: copy into a read-only volume accepted"; exit 1; fi
+chmod 755 "$tmp/vol"
+grep -q "failed 3 times" "$tmp/outf" || { echo "FAIL: no 3-attempt failure message"; exit 1; }
 
 # --- no volume yet: touch, wait, copy --------------------------------------------------------------
 late="$tmp/late"          # the "volume" that appears only after the touch
