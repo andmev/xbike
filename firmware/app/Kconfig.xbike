@@ -30,6 +30,17 @@ config XBIKE_REED_PULLUP
 	  n: no pull of our own, for a bike that still has its console holding the line at about 3 V
 	  (wiring variant A). Read by the reed adapter (src/adapters/reed_gpio.cpp).
 
+config XBIKE_REED_EDGE_SETTLE_US
+	int "Reed: quiet time after the last edge before the line level is read (us)"
+	range 500 10000
+	default 3000
+	help
+	  The reed adapter (src/adapters/reed_gpio.cpp) does not trust the level read inside the
+	  interrupt (contact bounce). Every edge (re)starts a one-shot timer of this length; when it
+	  fires the settled level is read and, if it changed, posted with the time of the burst's first
+	  edge. A closure shorter than this is not seen. The reasoning for the default is the
+	  DECISION in reed_gpio.cpp.
+
 config XBIKE_DEBUG_BUILD
 	bool "Debug-class build (set by debug.conf, and so by the bench variant)"
 	default n
