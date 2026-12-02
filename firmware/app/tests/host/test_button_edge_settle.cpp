@@ -22,6 +22,7 @@ using namespace xbike::app;
 namespace {
 
 constexpr std::uint64_t kSettle = 164;  // 5 ms rounded up, the adapter's default
+constexpr std::uint64_t kMaxBurst = 984;  // 30 ms rounded up, CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US
 constexpr std::uint64_t kMs = kTicksPerSecond / 1000;  // 32 ticks (rounded down)
 
 struct Transition {
@@ -42,7 +43,7 @@ std::vector<Posted> settle(std::vector<Transition> line, std::uint64_t settle_ti
 {
 	std::stable_sort(line.begin(), line.end(),
 			 [](const Transition &a, const Transition &b) { return a.ticks < b.ticks; });
-	std::array<EdgeSettle, 2> s{EdgeSettle(settle_ticks), EdgeSettle(settle_ticks)};
+	std::array<EdgeSettle, 2> s{EdgeSettle(settle_ticks, kMaxBurst), EdgeSettle(settle_ticks, kMaxBurst)};
 	s[0].start(false);
 	s[1].start(false);
 	std::array<bool, 2> level{false, false};
@@ -246,5 +247,35 @@ TEST_CASE("button settle: a held button stops repeating at its release")
 	CHECK(count(seen, ButtonEventKind::Repeat) >= 4u);
 	for (const Seen &s : seen) {
 		CHECK(s.at <= release + ButtonConfig().debounce_ticks);
+	}
+}
+
+// The burst cap (edge_settle.h): a release whose contact chatters for 100 ms (every 1 ms) is read
+// at the cap instead of only when the line is quiet. Each forced read posts only a change; the
+// last level posted is "released", and the core, which debounces 20 ms, never repeats after the
+// chatter ends.
+TEST_CASE("button settle: a release that chatters past the cap still ends released")
+{
+	std::vector<Transition> line;
+	const std::uint64_t press = kTicksPerSecond;
+	const std::uint64_t release = press + 300 * kMs;
+	add_change(line, press, 0, true, 2);
+	for (std::uint64_t i = 0; i < 100; ++i) {
+		line.push_back(Transition{release + i * kMs, 0, i % 2 == 1, false});
+	}
+	line.push_back(Transition{release + 100 * kMs, 0, false, false});
+	const std::vector<Posted> p = settle(line);
+	REQUIRE(p.size() >= 2u);
+	CHECK(p.front().pressed);
+	CHECK_FALSE(p.back().pressed);
+	// Bounded: at most one post per cap of chatter, plus the press and the quiet end.
+	CHECK(p.size() <= 2u + 100u * kMs / kMaxBurst + 1u);
+	for (std::size_t k = 1; k < p.size(); ++k) {
+		CHECK(p[k].pressed != p[k - 1].pressed);
+		CHECK(p[k].deliver - p[k].ticks <= kMaxBurst);
+	}
+	const std::vector<Seen> seen = core(p, release + 3 * kTicksPerSecond);
+	for (const Seen &s : seen) {
+		CHECK(s.at <= release + 100 * kMs + ButtonConfig().debounce_ticks);
 	}
 }

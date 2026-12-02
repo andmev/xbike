@@ -10,7 +10,9 @@
 //
 // ISR (PORT event): take now_ticks() and (re)start the settle timer. It does NOT read the level
 // (below, "Contact bounce"). Settle timer: read the settled level; if it differs from the last
-// level posted, post ReedEdge stamped with the burst's first edge. Nothing else: no logging, no
+// level posted, post ReedEdge stamped with the burst's first edge, so a ReedEdge reaches the queue
+// up to the settle time (or the burst cap) after the moment it carries: a Tick queued in between
+// carries a later time (the core allows for that: ActivityConfig::late_pulse_ticks). Nothing else: no logging, no
 // debounce of revolutions (the core debounces). The queue never blocks; a full queue counts the
 // loss (R9). With the pull-up the settle timer also gives the settled level to the pull-up policy
 // (a few instructions under irq_lock).
@@ -46,7 +48,10 @@
 // shorter than the ISR latency was the only failure mode and not seen with this reed, is wrong.)
 // So the handler only notes that the line moved, and the level is read once the line is quiet:
 //   * every PORT event: remember the first edge's time (if no burst is open) and restart the
-//     one-shot g_settle_timer at now + CONFIG_XBIKE_REED_EDGE_SETTLE_US;
+//     one-shot g_settle_timer at now + CONFIG_XBIKE_REED_EDGE_SETTLE_US, but never later than
+//     CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US (30 ms) after the burst's first edge: a line that never
+//     goes quiet (noise) is read at that cap (edge_settle.h, DECISION), so the policy below still
+//     learns that it is closed and a noisy closed line still parks;
 //   * the timer: read the level; post it if it differs from the last level posted (EdgeSettle,
 //     edge_settle.h, host-tested), stamped with the burst's first edge, so cadence timing
 //     keeps the true moment of the closure; with the pull-up, give it to the policy.
@@ -65,11 +70,20 @@
 //   * Normal: pull-up on, interrupt on both edges, the ISR and settle path above. Each settled
 //     burst also goes to the policy (its level, its first edge's time, even when the level did not
 //     change: a burst that settles closed restarts the clock), and the policy arms g_pull_timer
-//     kReedParkAfterTicks (5 s) after a closing.
-//   * Timer in Normal: read the line (pull-up on). Closed for 5 s or more -> Parked: FIRST the edge
-//     interrupt off (the driver sets the pin to NOSENSE, so the PORT event fires neither on the low
-//     line nor on a line that drifts once the pull is gone), THEN the pull-up off; an open burst
-//     is dropped and its settle timer stopped.
+//     kReedParkAfterTicks (5 s) after a closing. Exception: a burst read at the cap (still moving)
+//     whose level did not change is NOT given to the policy as an edge, or a noisy closed line
+//     would restart the clock every 30 ms and never park.
+//   * Timer in Normal, no burst open: read the line (pull-up on). Closed for 5 s or more ->
+//     Parked: FIRST the edge interrupt off (the driver sets the pin to NOSENSE, so the PORT event
+//     fires neither on the low line nor on a line that drifts once the pull is gone), THEN the
+//     pull-up off.
+//   * Timer in Normal while a burst is open: no decision. The line is moving (a rider starting
+//     just as the magnet's 5 s run out), and a read now may fall inside a bounce and say "closed"
+//     while the opening is still to be posted: parking then would turn the interrupt off, drop the
+//     burst and post the opening up to a second late, losing pulses. The decision waits for the
+//     burst's read (g_park_check_pending): the settle timer gives a changed or quiet level to the
+//     policy as an edge (which re-arms or clears the timer itself), or, for a burst read at the cap
+//     with the level unchanged, makes the park check right there with that read.
 //   * Timer in Parked (once per second): pull-up on, k_busy_wait(kReedSettleMicros), read.
 //     Closed: pull-up off again. Open: post ReedEdge{closed = false} stamped with the sample's
 //     time, keep the pull-up on, re-enable the edge interrupt (the driver arms SENSE for the
@@ -99,6 +113,7 @@
 #include <zephyr/kernel.h>
 #include <zephyr/logging/log.h>
 
+#include <xbike/activity.h>
 #include <xbike/app_events.h>
 
 #include "../event_queue.h"
@@ -137,8 +152,21 @@ constexpr std::uint64_t kEdgeSettleTicks =
 	(static_cast<std::uint64_t>(CONFIG_XBIKE_REED_EDGE_SETTLE_US) * kTicksPerSecond + 999999U) /
 	1000000U;
 static_assert(kEdgeSettleTicks >= 1U);
-// The core starts with the line open; nothing has been posted yet.
-EdgeSettle g_settle{kEdgeSettleTicks};
+// CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US in ticks, rounded up (30000 us = 984 ticks).
+constexpr std::uint64_t kMaxBurstTicks =
+	(static_cast<std::uint64_t>(CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US) * kTicksPerSecond + 999999U) /
+	1000000U;
+static_assert(kMaxBurstTicks > kEdgeSettleTicks);
+// A ReedEdge reaches the core at most the burst cap after the time it carries. The core does not
+// end a ride on a Tick until that much after the idle timeout, so a closure from before the
+// timeout that is still settling cannot arrive after the ride was ended (xbike/activity.h).
+static_assert(kMaxBurstTicks < ActivityConfig{}.late_pulse_ticks,
+	      "the burst cap must stay below the core's late-pulse margin");
+// Started in init() with the level the core starts with (open).
+EdgeSettle g_settle{kEdgeSettleTicks, kMaxBurstTicks};
+// The park timer fired while a burst was open: the settle timer decides (header comment).
+// ISR context only, under irq_lock().
+bool g_park_check_pending = false;
 
 void on_pull_timer(k_timer *timer);
 K_TIMER_DEFINE(g_pull_timer, on_pull_timer, nullptr);
@@ -187,12 +215,28 @@ void on_edge(const device *, gpio_callback *, uint32_t)
 	irq_unlock(key);
 }
 
-// ISR context (k_timer expiry): the line has been quiet for the settle time.
+// Under irq_lock(), Normal mode, no burst open (or its read in hand): the policy's park check with
+// the line read `closed` at `now`, and the pin changes it asks for.
+void park_check(bool closed, std::uint64_t now)
+{
+	const ReedPullDecision d = g_policy.on_timer(closed, now);
+	if (d.mode == ReedPullMode::Parked) {
+		(void)gpio_pin_interrupt_configure_dt(&kReedPin, GPIO_INT_DISABLE);
+		k_timer_stop(&g_settle_timer);
+		g_settle.cancel();
+		set_pull_up(false);
+	}
+	arm_pull_timer(d.next_timer);
+}
+
+// ISR context (k_timer expiry): the line has been quiet for the settle time, or the burst reached
+// its cap.
 void on_settle_timer(k_timer *)
 {
 	const unsigned int key = irq_lock();
 	if (parked() || !g_settle.burst_open()) {
 		g_settle.cancel();
+		g_park_check_pending = false;
 		irq_unlock(key);
 		return;  // parked since the burst began, or a stale expiry: nothing to settle
 	}
@@ -203,7 +247,13 @@ void on_settle_timer(k_timer *)
 		g_events->post_from_isr(Event::of(s.ticks, ReedEdge{s.active}));
 	}
 	if constexpr (kDevicePullup) {
-		arm_pull_timer(g_policy.on_edge(s.active, s.ticks).next_timer);
+		const bool check = g_park_check_pending;
+		g_park_check_pending = false;
+		if (s.post || !s.forced) {
+			arm_pull_timer(g_policy.on_edge(s.active, s.ticks).next_timer);
+		} else if (check) {
+			park_check(s.active, now_ticks());
+		}
 	}
 	irq_unlock(key);
 }
@@ -250,25 +300,28 @@ void on_pull_timer(k_timer *)
 		irq_unlock(key);
 		return;
 	}
-	const bool was_parked = g_policy.mode() == ReedPullMode::Parked;
-	if (was_parked) {
-		set_pull_up(true);
-		k_busy_wait(kReedSettleMicros);
-	}
-	const std::uint64_t t = now_ticks();
 	// DECISION: a failed read (never seen on this hardware) counts as "open": the safe side is the
 	// pull-up on and the edge interrupt on, which costs current but never a revolution.
+	if (g_policy.mode() == ReedPullMode::Normal) {
+		if (g_settle.burst_open()) {
+			// The line is moving: a read now may fall inside a bounce. The settle timer decides
+			// (header comment, "Timer in Normal while a burst is open").
+			g_park_check_pending = true;
+		} else {
+			park_check(gpio_pin_get_dt(&kReedPin) > 0, now_ticks());
+		}
+		irq_unlock(key);
+		return;
+	}
+	set_pull_up(true);
+	k_busy_wait(kReedSettleMicros);
+	const std::uint64_t t = now_ticks();
 	const bool closed = gpio_pin_get_dt(&kReedPin) > 0;
 	const ReedPullDecision d = g_policy.on_timer(closed, t);
 	std::uint64_t next = d.next_timer;
 	if (d.mode == ReedPullMode::Parked) {
-		if (!was_parked) {
-			(void)gpio_pin_interrupt_configure_dt(&kReedPin, GPIO_INT_DISABLE);
-			k_timer_stop(&g_settle_timer);
-			g_settle.cancel();
-		}
 		set_pull_up(false);
-	} else if (was_parked) {
+	} else {
 		if (d.report_open) {
 			post_level(false, t);
 		}
@@ -287,6 +340,10 @@ class GpioReed final : public Reed {
 			return -ENODEV;
 		}
 		g_events = &events;
+		// The core starts with the reed open and nothing has been posted: the first burst that
+		// settles closed is posted (a magnet resting on the reed at boot reaches the core only
+		// then, or through the catch-up read below).
+		g_settle.start(false);
 		constexpr gpio_flags_t pull = kDevicePullup ? GPIO_PULL_UP : 0;
 		int err = gpio_pin_configure_dt(&kReedPin, GPIO_INPUT | pull);
 		if (err != 0) {
