@@ -57,7 +57,8 @@ jobs:
           version = sys.argv[1]
           text = open("CHANGELOG.md", encoding="utf-8").read()
           m = re.search(r"^## \[" + re.escape(version) + r"\][^\n]*\n(.*?)(?=^## \[|\Z)", text, re.S | re.M)
-          body = m.group(1).strip() if m else "See CHANGELOG.md."
+          body = m.group(1) if m else "See CHANGELOG.md."
+          body = re.sub(r"^\[[^\]]+\]: \S+\s*$", "", body, flags=re.M).strip()  # link references at the end of the file
           print(body)
           print()
           print("Install: download the `.uf2`, press RESET twice on the board, copy the file onto the drive that appears.")
