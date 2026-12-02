@@ -33,20 +33,34 @@ Every UF2 has passed `tools/fw/check_uf2.py`: it cannot touch the bootloader.
 
 ## Cutting a release (maintainer)
 
-1. CI on `develop` is green; the hardware checklist below is done on a real board.
-2. Move the "Unreleased" notes in `CHANGELOG.md` under a new heading `## [x.y.z] - YYYY-MM-DD`.
+1. CI on `develop` is green; the hardware checklist below is done on a real board (or the open items are named in
+   the changelog).
+2. Move the "Unreleased" notes in `CHANGELOG.md` under a new heading `## [x.y.z] - YYYY-MM-DD`, and add the
+   compare and tag links at the bottom.
 3. Merge `develop` into `main` (fast-forward).
 4. Tag and push: `git tag -a vX.Y.Z -m "vX.Y.Z" && git push origin vX.Y.Z`.
 5. The workflow builds, checks and publishes the release with the changelog section as notes. Tags with a
    suffix (`-rc.1`, `-alpha.1`) are published as pre-releases.
 
+## Release notes
+
+The notes of a release are the matching section of [`CHANGELOG.md`](../CHANGELOG.md). The workflow extracts the
+section whose heading matches `## [x.y.z]` exactly, so keep that format. Write the section before tagging.
+
 ## Hardware checklist before a release
 
-- [ ] The UF2 flashes by drag and drop, and a double press of RESET still enters the bootloader afterwards
-- [ ] Cadence appears on an Apple Watch in an Indoor Cycle workout; a 12-minute pause is survived
-- [ ] Battery level is shown; the low-battery path was exercised at least once on this hardware revision
-- [ ] Sleep current measured after the last firmware change (target: 30 µA or less when idle)
+- [ ] The UF2 flashes by drag and drop, and a double press of RESET still enters the bootloader afterwards; the
+      10 s two-button gesture also enters it
+- [ ] Cadence and power appear on an Apple Watch in an Indoor Cycle workout; a 12-minute pause is survived
 - [ ] The level and the settings survive the update; the display and both buttons work
+- [ ] Battery (needs a fitted cell): the reading matches a multimeter within 0.05 V; LOW BATTERY and the power-off
+      below 3.30 V were exercised at least once on this hardware revision
+- [ ] Sleep current (needs a fitted cell): measured on the release build after the last firmware change, display
+      asleep, Bluetooth idle (target: 30 uA or less)
+
+The first two items and the third are done on a USB-powered prototype. The last two cannot be done before a battery
+is fitted. A release made before that (such as v1.0.0) must say so under "Known limitations" in its changelog
+section, and the two boxes stay unticked until measured; the first release after the measurements ticks them.
 
 ## Installing a release (users)
 
