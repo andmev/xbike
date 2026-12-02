@@ -29,6 +29,8 @@ and its `.profdata` gives every region with count 0 and every branch with one si
 | `test_pulse_probe_edges.cpp`: a fall before any rise measures no high level | a capture that starts with the line high |
 | `test_ble_address.cpp` (changed) | B7 repair of an all-0 / all-1 address now runs at run time: with constant arguments the compiler folded the call, so the repair branch never ran in the test binary although the test checked its result |
 
+The tests the mutation campaign of the same check led to: `docs/mutation-report.md`, "Release check v1.0.0".
+
 ## What stays uncovered, and why
 
 ### Implicit `default` of a switch over every enumerator

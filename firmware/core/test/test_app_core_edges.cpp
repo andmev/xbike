@@ -148,6 +148,16 @@ TEST_CASE("app_core edges: level 1 is a valid stored level") {
   CHECK(s.core.trust().state() == TrustState::ASSUMED);
 }
 
+TEST_CASE("app_core edges: level 16 is a valid stored level; 17 is not and gives the default 1") {
+  Sim s;
+  s.boot(product_boot(16));
+  CHECK(s.core.trust().level() == 16);
+  CHECK(s.core.trust().state() == TrustState::ASSUMED);
+  Sim t;
+  t.boot(product_boot(17));
+  CHECK(t.core.trust().level() == 1);
+}
+
 TEST_CASE("app_core edges: a heavy-only coast agrees with a heavy level (P5)") {
   Sim s;
   s.boot(product_boot(16));
@@ -288,6 +298,23 @@ TEST_CASE("app_core edges: without trusted watts the CPS policy sends nothing to
     CHECK(s.count(CommandType::NotifyCsc, m) >= 9);
     CHECK(s.count(CommandType::NotifyCps, m) == 0);
     CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+  }
+}
+
+// The "connected" confirmation follows a subscription to cadence or to power: a Watch may subscribe to either.
+TEST_CASE("app_core edges: a subscription to CSC alone or CPS alone shows the connected confirmation") {
+  for (const bool csc : {true, false}) {
+    CAPTURE(csc);
+    Sim s;
+    s.boot(product_boot(8));
+    s.pulse(s.now + 1 * kSec);
+    s.pulse(s.now + 750 * kSec / 1000);
+    s.pedal(80, 20);  // the display is on, LEVEL? is over
+    REQUIRE(s.core.ui_view().screen == UiScreen::Ride);
+    s.send(BleConnected{1});
+    CHECK(s.core.ui_view().connected_step == 0);
+    s.send(BleSubscribed{1, csc ? BleCharacteristic::Csc : BleCharacteristic::Cps, true});
+    CHECK(s.core.ui_view().connected_step > 0);
   }
 }
 
