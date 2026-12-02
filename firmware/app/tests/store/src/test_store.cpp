@@ -556,7 +556,8 @@ ZTEST(store, test_1000_level_changes_at_the_core_rate_limit_wear_estimate)
 	const fixture::SimCounters c0 = fixture::counters();
 	constexpr unsigned kChanges = 1000;
 	for (unsigned i = 0; i < kChanges; ++i) {
-		const std::uint8_t level = static_cast<std::uint8_t>(1 + i % 16);  // always a new level
+		// Start at 2: a fresh device is already at level 1 (the default since 2026-12-02), so 1 first would be no change.
+		const std::uint8_t level = static_cast<std::uint8_t>(1 + (i + 1) % 16);  // always a new level
 		t += 11 * kSec;
 		HomeSetpointWritten w{};
 		w.centi_degrees = setpoint_from_level(level);
