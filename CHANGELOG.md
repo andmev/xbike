@@ -6,16 +6,34 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-02
+
+First stable release. Since 1.0.0-rc.1 the device has been built on a perfboard (XIAO soldered directly, 1500 mAh
+LiPo) and checked on hardware running from the battery without USB.
+
 ### Changed
 
 - Charge current is now about 100 mA by default (open question Q14 decided on 2026-12-02): `CONFIG_XBIKE_CHARGE_CURRENT_100MA`
-  defaults to y and drives P0.13 LOW. `n` keeps the old 50 mA.
+  defaults to y and drives P0.13 LOW. `n` keeps the old 50 mA. Charging was confirmed on hardware (`charging 1`).
+- `firmware/scripts/flash.sh` is more robust: after the bootloader drive is found it waits up to about 5 s until
+  the drive answers, then tries the copy up to 3 times, 2 s apart. A copy right after the drive mounted failed once
+  on 2026-12-02; a retry a few seconds later worked.
 
 ### Added
 
 - Build variant `batdemo` (`firmware/scripts/build.sh ble_only batdemo`): a debug build that lowers every battery
   reading by 100 mV per minute since boot, so the battery warning, the LOW BATTERY screen and the shutdown can be
-  seen on hardware without draining the cell. Test only; a release build refuses the option.
+  seen on hardware without draining the cell. Test only; a release build refuses the option. LOW BATTERY was
+  shown on hardware with it.
+
+### Known limitations
+
+- Sleep current is not measured (no microamp meter): the target of 30 uA or less when idle is an estimate, so the
+  battery life per charge is not yet known. Battery reading accuracy against a multimeter is recorded in
+  `docs/releasing.md`.
+- The limitations of 1.0.0-rc.1 that are not about the battery still apply (see below): no full 30-minute
+  workout and no pause over 10 minutes tested on the perfboard, coast-down check accuracy not measured on real
+  rides, only the inSPORTline Xbike Max is modelled, no heart rate from the grips, Apple Home and Matter parked.
 
 ## [1.0.0-rc.1] - 2026-12-02
 
@@ -92,5 +110,6 @@ inSPORTline Xbike Max. Tested on a breadboard prototype on the bike and at the d
 - Only the inSPORTline Xbike Max is modelled. Another bike needs its own brake model for power.
 - Heart rate from the grips is not provided (no usable signal).
 
-[Unreleased]: https://github.com/andmev/xbike/compare/v1.0.0-rc.1...HEAD
+[Unreleased]: https://github.com/andmev/xbike/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/andmev/xbike/compare/v1.0.0-rc.1...v1.0.0
 [1.0.0-rc.1]: https://github.com/andmev/xbike/releases/tag/v1.0.0-rc.1

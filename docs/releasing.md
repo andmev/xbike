@@ -58,9 +58,18 @@ section whose heading matches `## [x.y.z]` exactly, so keep that format. Write t
 - [ ] Sleep current (needs a fitted cell): measured on the release build after the last firmware change, display
       asleep, Bluetooth idle (target: 30 uA or less)
 
-The first two items and the third are done on a USB-powered prototype. The last two cannot be done before a battery
-is fitted. A release made before that (such as v1.0.0) must say so under "Known limitations" in its changelog
-section, and the two boxes stay unticked until measured; the first release after the measurements ticks them.
+### Results for v1.0.0 (2026-12-02)
+
+Perfboard prototype with the XIAO soldered directly and a 1500 mAh LiPo; the release image on USB (rc.1) and the
+`batdemo` variant for the low-battery path.
+
+- [x] Runs from the battery without USB.
+- [x] Charging confirmed (`charging 1`) with the 100 mA build.
+- [x] Display, both buttons, reed, grips, Watch cadence and power checked.
+- [x] LOW BATTERY shown on hardware with the `batdemo` variant.
+- [ ] Battery reading compared with a multimeter (within 0.05 V): TBD
+- [ ] Sleep current: **not measured** (no microamp meter; open question Q4, default no). Known gap, stated under
+      "Known limitations" in the 1.0.0 changelog section. The first release after a measurement ticks it.
 
 ## Installing a release (users)
 

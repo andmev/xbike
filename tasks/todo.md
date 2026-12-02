@@ -528,19 +528,24 @@ on the pulse board inside the box.
 
 ### Stage FW5. Battery and first release
 
-#### FW5.1 🧑 Solder the battery (⚠️ polarity)
+#### FW5.1 🧑 Solder the battery (⚠️ polarity) ✅ done 2026-12-02
 **Acceptance:**
-- [ ] Polarity measured with the multimeter before soldering; red to BAT+, black to BAT−; no short between the pads.
-- [ ] The device runs without USB; the charge LED lights with USB.
+- [x] Polarity measured with the multimeter before soldering; red to BAT+, black to BAT−; no short between the pads.
+- [x] The device runs without USB; the charge LED lights with USB.
+**Notes:** the first battery joint was bad and was resoldered. A wiring slip put 5 V reversed on the display and
+killed one SSD1306 panel; the XIAO, grips and reed survived. Lesson: check 5V↔GND and 3V3↔GND with the meter
+before every first power-up.
 **Dependencies:** checkpoint FW4 · **Size:** S · **Risk:** R1
 
-#### FW5.2 🧑🤖 Battery reading and charging
+#### FW5.2 🧑🤖 Battery reading and charging (mostly done 2026-12-02)
 **Acceptance:**
-- [ ] The device's reading differs from the multimeter by ≤ 0.05 V at three voltages; the charging state is correct.
-- [ ] Charge current decided (Q14: 100 mA, default y) and applied; the battery symbol and "LOW BATTERY" checked at least once.
+- [ ] The device's reading differs from the multimeter by ≤ 0.05 V at three voltages (TBD: reading accuracy not yet
+      recorded); the charging state is correct (`charging 1` confirmed).
+- [x] Charge current decided (Q14: 100 mA, default y) and applied; the battery symbol and "LOW BATTERY" checked at
+      least once (LOW BATTERY shown on hardware with the `batdemo` variant).
 **Dependencies:** FW5.1 · **Size:** S
 
-#### FW5.3 🧑🤖 Sleep current (experiments X6 and X8)
+#### FW5.3 🧑🤖 Sleep current (experiments X6 and X8) (open: no microamp meter, Q4 default no)
 **Acceptance:**
 - [ ] Release build, display asleep, Bluetooth off: current on the battery side measured and recorded with the
       method. Target ≤ 30 µA plus the display's sleep current.
@@ -579,6 +584,14 @@ Perfboard prototype (2026-12-02): XIAO soldered directly with the battery wires 
 and grip headers. Checked step by step: display (`disp_err=0`), buttons 2→4→2 with no lost events, 34 reed edges
 with no loss, grips and the celebration, Watch cadence and power on the release image. `docs/build-guide.md` and
 `docs/perfboard.svg` still show the old frame (rotated 180°) and female sockets.
+
+#### ✅ v1.0.0 prepared (2026-12-02)
+Everything for the final `v1.0.0` except the tag: `CHANGELOG.md` has the `[1.0.0]` section, `docs/releasing.md`
+records the results. The version comes from the tag (`release.yml` strips the `v` and passes it as
+`XBIKE_FW_VERSION`); no file holds it. Checked on the perfboard prototype with the 1500 mAh LiPo: runs from the
+battery without USB, charging at 100 mA, display, buttons, reed, grips, Watch cadence and power, LOW BATTERY with
+`batdemo`. Open: battery reading against the multimeter (TBD) and sleep current (not measured, a known gap).
+Also in this release: `flash.sh` waits for the drive and retries the copy.
 
 #### FW5.6 🤖 Release v0.1.0
 **Acceptance:**
