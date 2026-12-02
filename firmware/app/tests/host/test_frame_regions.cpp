@@ -267,3 +267,26 @@ TEST_CASE("regions: split_rows covers every region in order, within the cap, in 
   for (int i = 0; i < 4; ++i) CHECK(w.parts[i] == Region{static_cast<std::uint8_t>(2 * i), 2, 0, 128});
   CHECK(split_rows(kWholePanel, 1024).count == 1);
 }
+
+// Region::valid() is the precondition of DisplayDevice::write(), what the SSD1306 driver accepts. Each bound at
+// the last value inside and the first outside. Run-time values: a constant region would be folded by the compiler.
+TEST_CASE("regions: valid() accepts the panel and refuses empty or out-of-panel regions") {
+  const auto check = [](std::uint8_t page0, std::uint8_t pages, std::uint8_t col0, std::uint8_t cols) {
+    const Region r{page0, pages, col0, cols};
+    return r.valid();
+  };
+  CHECK(check(0, 8, 0, 128));       // the whole panel
+  CHECK(check(7, 1, 127, 1));       // its last byte
+  CHECK_FALSE(check(0, 0, 0, 1));   // no pages
+  CHECK_FALSE(check(0, 1, 0, 0));   // no columns
+  CHECK_FALSE(check(7, 2, 0, 1));   // one page past the bottom
+  CHECK_FALSE(check(0, 1, 127, 2)); // one column past the right edge
+}
+
+// A cap below one row of the region cannot be met by splitting rows (columns are never split): one page per
+// write, the smallest writes possible, rather than none.
+TEST_CASE("regions: split_rows with a cap below one row writes page by page") {
+  const RegionWrites w = split_rows(Region{2, 3, 0, 128}, 64);
+  REQUIRE(w.count == 3);
+  for (int i = 0; i < 3; ++i) CHECK(w.parts[i] == Region{static_cast<std::uint8_t>(2 + i), 1, 0, 128});
+}

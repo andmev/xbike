@@ -7,6 +7,7 @@
 
 #include "../src/screen_font.h"
 #include "third_party/doctest.h"
+#include "xbike/ui_view.h"
 
 using namespace xbike;
 
@@ -165,4 +166,23 @@ TEST_CASE("screen_font: kerning pulls in its pairs by one pixel and leaves every
   CHECK(font::kerning('\0', '\0') == 0);
   CHECK(font::kCaptionTracking == 2);
   CHECK(font::kValueTracking == 1);
+}
+
+// The celebration's lookups (FW3.14) at their edges: as many steps as the UI model counts, a step past the last
+// shows the last step's frame, a frame past the last has no pictures, and every step shows something.
+TEST_CASE("screen_font: the celebration lookups are bounded at both ends") {
+  CHECK(font::celebrate_steps() == kCelebrateSteps);
+  const std::size_t last = font::celebrate_frame_of_step(kCelebrateSteps - 1u);
+  CHECK(font::celebrate_frame_of_step(kCelebrateSteps) == last);
+  CHECK(font::celebrate_frame_of_step(255) == last);
+  std::size_t frames = 0;
+  for (std::size_t step = 0; step < kCelebrateSteps; ++step) {
+    const std::size_t frame = font::celebrate_frame_of_step(step);
+    CAPTURE(step);
+    CHECK(font::celebrate_item_count(frame) > 0);
+    frames = frame + 1 > frames ? frame + 1 : frames;
+  }
+  // Past the last frame used: nothing (the generator's frames are all used by some step).
+  CHECK(font::celebrate_item_count(frames) == 0);
+  CHECK(font::celebrate_item_count(1000) == 0);
 }

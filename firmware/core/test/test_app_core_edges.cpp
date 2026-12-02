@@ -148,6 +148,16 @@ TEST_CASE("app_core edges: level 1 is a valid stored level") {
   CHECK(s.core.trust().state() == TrustState::ASSUMED);
 }
 
+TEST_CASE("app_core edges: level 16 is a valid stored level; 17 is not and gives the default 1") {
+  Sim s;
+  s.boot(product_boot(16));
+  CHECK(s.core.trust().level() == 16);
+  CHECK(s.core.trust().state() == TrustState::ASSUMED);
+  Sim t;
+  t.boot(product_boot(17));
+  CHECK(t.core.trust().level() == 1);
+}
+
 TEST_CASE("app_core edges: a heavy-only coast agrees with a heavy level (P5)") {
   Sim s;
   s.boot(product_boot(16));
@@ -266,6 +276,45 @@ TEST_CASE("app_core edges: with a trusted level the CPS policy adds nothing: one
   CHECK(cps == s.count(CommandType::NotifyCsc, m));
   for (std::size_t i = m; i < s.log.size(); ++i) {
     if (s.log[i].c.type == CommandType::NotifyCps) CHECK(s.log[i].c.cps.len == kCpsMeasurementSize);
+  }
+}
+
+// The CPS policy for "power unknown" (X3) fills in only for a link that subscribed to CPS: a CSC-only link gets
+// its CSC and nothing else, whatever the policy.
+TEST_CASE("app_core edges: without trusted watts the CPS policy sends nothing to a link without CPS") {
+  for (const CpsPolicy policy : {CpsPolicy::ZeroWatts, CpsPolicy::CadenceOnly}) {
+    CAPTURE(static_cast<int>(policy));
+    AppConfig cfg;
+    cfg.cps_policy = policy;
+    Sim s(cfg);
+    Boot b = default_boot();
+    b.restored_level = 16;
+    s.boot(b);
+    start_ride(s, 1, /*csc=*/true, /*cps=*/false);
+    s.pedal(140, 45);  // implausible watts for long: CONFLICT (P8)
+    REQUIRE(s.core.trust().state() == TrustState::CONFLICT);
+    const std::size_t m = s.mark();
+    s.pedal(80, 10);
+    CHECK(s.count(CommandType::NotifyCsc, m) >= 9);
+    CHECK(s.count(CommandType::NotifyCps, m) == 0);
+    CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
+  }
+}
+
+// The "connected" confirmation follows a subscription to cadence or to power: a Watch may subscribe to either.
+TEST_CASE("app_core edges: a subscription to CSC alone or CPS alone shows the connected confirmation") {
+  for (const bool csc : {true, false}) {
+    CAPTURE(csc);
+    Sim s;
+    s.boot(product_boot(8));
+    s.pulse(s.now + 1 * kSec);
+    s.pulse(s.now + 750 * kSec / 1000);
+    s.pedal(80, 20);  // the display is on, LEVEL? is over
+    REQUIRE(s.core.ui_view().screen == UiScreen::Ride);
+    s.send(BleConnected{1});
+    CHECK(s.core.ui_view().connected_step == 0);
+    s.send(BleSubscribed{1, csc ? BleCharacteristic::Csc : BleCharacteristic::Cps, true});
+    CHECK(s.core.ui_view().connected_step > 0);
   }
 }
 

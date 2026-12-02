@@ -252,6 +252,60 @@ Observations for the owner (behaviour kept, pinned by tests, not changed here):
 - `Battery::percent()`'s charging clamp to 99 % is dead code with today's table (at most 96 % below 4.15 V).
 - `AppCore::on_boot` maps 0 pulses per revolution to 1, as Crank and CoastDetector already do.
 
+## Release check v1.0.0: the files changed since 2026-11-30
+
+A targeted campaign on the core files changed since 2026-11-30, plus `app_core_ui.cpp` and `cadence.cpp`:
+`firmware/scripts/dev.sh --no-ncs python3 tools/fw/mutate.py --suite core --files core/src/grip_touch.cpp
+core/src/ui_model.cpp core/src/screen_render.cpp core/src/level_trust.cpp core/src/app_core.cpp
+core/src/app_core_home.cpp core/src/app_core_ui.cpp core/src/screen_font.cpp core/src/screen_font.h
+core/src/cadence.cpp --max-per-file 20 --seed 1` (194 mutants, 220 s with 3 jobs). `power_model.cpp` has not
+changed since then. Uncovered lines and branches of the same check: `docs/coverage-report.md`.
+
+| Module | Mutants | Killed | Survived | No compile | Equivalent (TCE) | Timeouts | Score before | Score after |
+|---|---|---|---|---|---|---|---|---|
+| `core/src/app_core.cpp` | 20 | 18 | 2 | 0 | 0 | 0 | 90.0 % | 90.0 % |
+| `core/src/app_core_home.cpp` | 20 | 19 | 1 | 0 | 0 | 0 | 95.0 % | 95.0 % |
+| `core/src/app_core_ui.cpp` | 20 | 17 | 1 | 2 | 0 | 0 | 88.9 % | 94.4 % |
+| `core/src/cadence.cpp` | 20 | 16 | 2 | 1 | 1 | 0 | 88.9 % | 88.9 % |
+| `core/src/grip_touch.cpp` | 20 | 17 | 1 | 0 | 2 | 0 | 83.3 % | 94.4 % |
+| `core/src/level_trust.cpp` | 20 | 18 | 1 | 1 | 0 | 0 | 94.7 % | 94.7 % |
+| `core/src/screen_font.cpp` | 20 | 2 | 1 | 8 | 9 | 0 | 66.7 % | 66.7 % |
+| `core/src/screen_font.h` | 14 | 13 | 0 | 1 | 0 | 0 | 100.0 % | 100.0 % |
+| `core/src/screen_render.cpp` | 20 | 18 | 2 | 0 | 0 | 0 | 90.0 % | 90.0 % |
+| `core/src/ui_model.cpp` | 20 | 17 | 1 | 2 | 0 | 1 | 94.4 % | 94.4 % |
+| **total** | 194 | 155 | 12 | 15 | 12 | 1 | **91.0 %** | **92.8 %** |
+
+`screen_font.cpp` scores low on a small sample because 17 of its 20 mutants fall in the `constexpr` table
+checks, which run only inside `static_assert`: they either break the build (no compile) or do not change the
+binary (equivalent).
+
+Killed by new tests (3):
+
+| Where | Mutant | Test |
+|---|---|---|
+| `app_core_ui.cpp:123` | `any_subscriber(false)` to `(true)`: only a CPS subscription counts for the screen | `test_app_core_edges.cpp`: a subscription to CSC alone or CPS alone shows the connected confirmation |
+| `grip_touch.cpp:9` | `<=` to `<` in `made_safe`: a release equal to the maximum spacing is kept | `test_grip_touch.cpp`: odd configurations are made safe (a release equal to the maximum spacing) |
+| `grip_touch.cpp:72` | delete `line_low_ = false` in `reset()` | `test_grip_touch.cpp`: after reset() with the line low, the first low report is a pulse |
+
+Also added, though no sampled mutant needed them: `app_core edges: level 16 is a valid stored level`, and
+`app_buttons: bootloader under queue pressure while idle` (no 1 Hz Tick to fall back on).
+
+The 12 survivors, all equivalent:
+
+| Where | Mutant | Why it cannot change behaviour |
+|---|---|---|
+| `app_core.cpp:15` | `>=` to `>` at `kMinLevel` in `valid_level` | a restored level 1 then counts as "none", and `LevelTrust::on_boot` gives the default level, which is 1, ASSUMED: the same |
+| `app_core.cpp:224` | delete `ride_rpm_ = 0` in `became_idle` | already listed as `app_core.cpp:206` (the line moved): the Ticks of the 10 minutes before idle set it to 0 |
+| `app_core_home.cpp:46` | `trust_.on_boot(0)` to `on_boot(1)` after a Matter factory reset | 0 is "not set", which gives the default level 1, ASSUMED; 1 gives the same level and state |
+| `app_core_ui.cpp:110` | `return true` when EnterBootloader did not fit | the queue is then full: every push that `update_timer`, `sync_grip_power` and the display flush would make fails too, and none of them changes state on a failed push. The retry comes from the next handled event as before |
+| `cadence.cpp:15, 17` | first-revolution `return`, `<` to `<=` | already listed |
+| `grip_touch.cpp:29` | delete `run_ = 0` on a Released | the next pulse comes more than `release_ticks` after the last, and `made_safe` keeps that above the maximum spacing: it is outside the window and sets `run_ = 1` itself |
+| `level_trust.cpp:59` | delete `return Neutral` | already listed |
+| `screen_font.cpp:162` | `item[0] < 4` to `<= 4` | `celebration_ok()` (a `static_assert`) refuses any picture index of 4 or more in the generated table |
+| `screen_render.cpp:27` | `end = col + 0` | already listed as `screen_render.cpp:28` (the line moved) |
+| `screen_render.cpp:57` | `-` for `+` in the checkerboard parity | already listed as `screen_render.cpp:38-40` (moved): the same parity |
+| `ui_model.cpp:108` | delete `chord_held_ = false` at BothHeld10s | already listed as `ui_model.cpp:101, 102` (moved): the chip resets into the bootloader |
+
 ## CI
 
 The `mutation` job in `.github/workflows/firmware.yml` runs a deterministic sample (`--max-per-file 12

@@ -427,6 +427,21 @@ TEST_CASE("grip: odd configurations are made safe (never a Touched and a Release
   CHECK(g.on_edge(true, 1001).event == GripEvent::Released);
   CHECK(g.on_edge(false, 1002).event == GripEvent::None);
   CHECK(g.on_edge(true, 1501).event == GripEvent::Touched);
+  // A release equal to the maximum spacing is raised too: a pulse at exactly the maximum spacing continues the
+  // hold, it never ends it.
+  GripConfig equal;
+  equal.release_ticks = equal.max_spacing_ticks;
+  CHECK(GripTouch(equal).config().release_ticks == equal.max_spacing_ticks + 1U);
+}
+
+TEST_CASE("grip: after reset() with the line low, the first low report is a pulse") {
+  // The board is switched off at the end of a ride (reset()) possibly in the middle of a pulse; the next ride's
+  // first falling edge must count, or a hold would need one pulse more.
+  Rig r;
+  r.edge(true, 0);
+  r.g.reset();
+  r.hold(sec(1), 8);
+  CHECK(r.count(GripEvent::Touched) == 1);
 }
 
 TEST_CASE("grip: performance guard: fixed small state, no history, O(1) per edge") {

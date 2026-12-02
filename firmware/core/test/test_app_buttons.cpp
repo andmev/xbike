@@ -624,6 +624,24 @@ TEST_CASE("app_buttons: bootloader under queue pressure: dark first, bounded ret
   }
 }
 
+// While IDLE no 1 Hz Tick comes: a restart whose EnterBootloader did not fit the queue must arm its own retry
+// (a deadline Tick at once), or the device would wait for the next unrelated event (an hour's battery sample).
+TEST_CASE("app_buttons: bootloader under queue pressure while idle: the retry is a timer, not the next event") {
+  for (std::size_t capacity : {std::size_t{1}, std::size_t{2}, std::size_t{3}}) {
+    CAPTURE(capacity);
+    Sim s(AppConfig{}, capacity);
+    s.boot(product_boot(8));
+    s.idle(5 * kSec);
+    REQUIRE(s.core.state() == DeviceState::Idle);
+    s.bounce(ButtonId::Up, true);
+    s.idle(30 * kMs);
+    s.bounce(ButtonId::Down, true);
+    s.idle(10 * kSec + 500 * kMs);
+    CHECK(s.bootloader);
+    CHECK(s.display == UiBrightness::Off);
+  }
+}
+
 TEST_CASE("app_buttons: confirming a VERIFIED level at ride start keeps it VERIFIED (5.3)") {
   AppConfig cfg;
   cfg.trust.shadow_mode = false;

@@ -261,6 +261,37 @@ TEST_CASE("app_core coast steps: a dropped fit leaves no step Tick behind") {
   }
 }
 
+TEST_CASE("app_core coast steps: a step Tick cancel that did not fit the queue goes out with the next event") {
+  Sim s;
+  Boot b = default_boot();  // Matter on: Home levels are accepted
+  b.restored_level = 6;
+  s.boot(b);
+  start_ride(s);
+  pedal_and_coast(s, 6, 90);
+  REQUIRE(until_fitting(s));
+  s.idle(3 * kMs);  // between two steps
+  REQUIRE(s.core.coast().busy());
+  const std::uint64_t armed = s.timer_at;
+  REQUIRE(armed != kNever);
+  // The Home level drops the fit, but its commands meet a full queue: nothing goes out, the step Tick stays armed.
+  CommandQueue full(0);
+  s.core.handle(Event::of(s.now, HomeSetpointWritten{900, LevelSource::Home}), full);
+  CHECK_FALSE(s.core.coast().busy());
+  CHECK(full.size() == 0);
+  const std::uint64_t nd = s.core.next_deadline();
+  REQUIRE((nd == kNoDeadline || nd - s.now >= kSec));  // ACTIVE: nothing the 1 Hz Tick does not serve
+  // The next event, before the stale step Tick: the cancel is sent now.
+  const std::size_t m = s.mark();
+  s.send(ThreadState{ThreadLink::Attached});
+  bool cancelled = false;
+  for (std::size_t i = m; i < s.log.size(); ++i) {
+    if (s.log[i].c.type == CommandType::ArmTimer) cancelled = s.log[i].c.arm_timer.delay_ticks == kNoDeadline;
+  }
+  CHECK(cancelled);
+  CHECK(s.timer_at == kNever);
+  CHECK(s.now < armed);
+}
+
 TEST_CASE("app_core coast steps: confirming a trusted level while the fit runs lets it finish and count") {
   // The LEVEL? prompt of a ride start is still up (15 s) when a short ride's stop is found; a press
   // then confirms the level already trusted (ASSUMED): level and trust do not change, so the coast
