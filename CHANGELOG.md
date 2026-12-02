@@ -74,8 +74,6 @@ inSPORTline Xbike Max. Tested on a breadboard prototype on the bike and at the d
   minutes, and the comparison of cadence with the console. The prototype is a breadboard; there is no enclosure.
 - The coast-down level check is built from 95 recorded coast-downs and simulator-tested; its accuracy on real
   rides is not yet measured.
-- The build guide and wiring diagram still show the earlier Y-adapter wiring in places; the reed wiring above is
-  the current one.
 - Apple Home and Matter are parked: not part of this release.
 - Only the inSPORTline Xbike Max is modelled. Another bike needs its own brake model for power.
 - Heart rate from the grips is not provided (no usable signal).
