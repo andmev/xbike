@@ -6,7 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-## [1.0.0] - 2026-12-02
+## [1.0.0-rc.1] - 2026-12-02
+
+Release candidate for 1.0.0. Verified on the bike with USB power. The final 1.0.0 follows once the battery
+checks in `docs/releasing.md` are done on hardware.
 
 First release. A XIAO nRF52840 with a display and two buttons that gives an Apple Watch cadence and power from an
 inSPORTline Xbike Max. Tested on a breadboard prototype on the bike and at the desk; see "Known limitations".
@@ -78,5 +81,5 @@ inSPORTline Xbike Max. Tested on a breadboard prototype on the bike and at the d
 - Only the inSPORTline Xbike Max is modelled. Another bike needs its own brake model for power.
 - Heart rate from the grips is not provided (no usable signal).
 
-[Unreleased]: https://github.com/andmev/xbike/compare/v1.0.0...HEAD
-[1.0.0]: https://github.com/andmev/xbike/releases/tag/v1.0.0
+[Unreleased]: https://github.com/andmev/xbike/compare/v1.0.0-rc.1...HEAD
+[1.0.0-rc.1]: https://github.com/andmev/xbike/releases/tag/v1.0.0-rc.1

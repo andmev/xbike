@@ -76,7 +76,7 @@ Later updates: hold both buttons for 10 seconds (the display counts down), then 
 
 ## Status and known limitations
 
-Version 1.0.0 works at the desk and on a breadboard prototype on the bike. Honestly not done yet:
+Version 1.0.0-rc.1 (the release candidate) works at the desk and on a breadboard prototype on the bike. Honestly not done yet:
 
 - **Battery operation is not verified**: no battery is fitted, so the battery reading, charging, the low-battery
   path and the sleep current have not been measured. Use USB power.
