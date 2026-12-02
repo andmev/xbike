@@ -104,6 +104,15 @@ config XBIKE_GRIP_DEMO
 	  grip_gpio.cpp posts a 1.5 s train of 10 Hz pulses every 15 s from a k_timer, and main.cpp sets
 	  the celebration cooldown to 5 s, so the animation can be looked at with nothing wired.
 
+config XBIKE_TRACE_RIDE
+	bool "Bench: log every reed edge and display frame with its time (never in a release image)"
+	depends on XBIKE_DEBUG_BUILD
+	default n
+	help
+	  y: the app thread logs "trace:" lines for each reed edge (accepted pulses, activity, screen,
+	  cadence on screen) and each display frame, to measure the delay from the first pedal turn to
+	  the picture. Diagnostic only.
+
 config XBIKE_PERF_STATS
 	bool "Bench: performance counters on the debug console (never in a release image)"
 	depends on XBIKE_DEBUG_BUILD
