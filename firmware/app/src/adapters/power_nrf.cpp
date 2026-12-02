@@ -35,6 +35,7 @@
 #include <xbike/app_events.h>
 
 #include "../event_queue.h"
+#include "battery_test_ramp.h"
 #include "power_hw.h"
 
 LOG_MODULE_DECLARE(xbike_app, CONFIG_XBIKE_LOG_LEVEL);
@@ -61,6 +62,21 @@ const voltage_divider_dt_spec g_divider = VOLTAGE_DIVIDER_DT_SPEC_GET(XBIKE_VBAT
 const gpio_dt_spec g_charge = GPIO_DT_SPEC_GET(DT_PATH(zephyr_user), xbike_charge_gpios);
 const device *const g_p014_port = DEVICE_DT_GET(DT_PARENT(XBIKE_P014_HOG));
 constexpr gpio_pin_t kP014Pin = DT_GPIO_HOG_PIN_BY_IDX(XBIKE_P014_HOG, 0);
+
+// Test only (batdemo, CONFIG_XBIKE_BATTERY_TEST_RAMP_MV_PER_MIN > 0): lowers the reading handed to
+// the core by ramp * minutes since boot. With the default 0 it returns the reading unchanged.
+std::uint16_t test_ramped(std::uint16_t raw)
+{
+	if constexpr (CONFIG_XBIKE_BATTERY_TEST_RAMP_MV_PER_MIN > 0) {
+		const std::uint16_t out = ramped_battery_mv(
+			raw, CONFIG_XBIKE_BATTERY_TEST_RAMP_MV_PER_MIN,
+			static_cast<std::uint64_t>(k_uptime_get()));
+		LOG_INF("battery test: raw %u mV, reported %u mV", raw, out);
+		return out;
+	} else {
+		return raw;
+	}
+}
 
 std::uint16_t median(std::uint16_t *v, std::size_t n)
 {
@@ -173,7 +189,7 @@ BootPower NrfPower::measure_boot()
 		v[i] = read_mv();
 	}
 	BootPower p;
-	p.battery_mv = median(v, kBootSamples);
+	p.battery_mv = test_ramped(median(v, kBootSamples));
 	p.usb_present = power_hw::vbus_present();
 	p.charging = charging();
 	LOG_INF("boot battery %u mV, usb %d, charging %d", p.battery_mv, p.usb_present, p.charging);
@@ -204,7 +220,7 @@ void NrfPower::burst_step(k_work *)
 		return;
 	}
 	BatterySample s{};
-	s.millivolts = median(self.burst_, kBurstSamples);
+	s.millivolts = test_ramped(median(self.burst_, kBurstSamples));
 	s.usb_present = power_hw::vbus_present();
 	s.charging = self.charging();
 	atomic_set(&self.busy_, 0);

@@ -419,6 +419,7 @@ Source: `perf-ledger.md` section 8.4. **Most need a current meter (PPK2) or a ba
 | R6-5 | Sense IMU and microphone stay off | voltmeter on P1.08 and P1.10 | about 0 V (these are small pads on the Sense variant; only if you can reach them) | |
 | R6-6 | Stack high-water marks | bench image, 11 min capture with the thread analyzer lines (section 7), display fitted, a Watch connected | every stack at most 75 % | |
 | R6-7 | USB cost of a debug image on battery | PPK2, debug image, USB unplugged | record the number (about 140 uA expected) | |
+| R6-8 | Battery warning, LOW BATTERY and shutdown without draining the cell | `firmware/scripts/build.sh ble_only batdemo`, flash `firmware/out/ble_only-batdemo.uf2` with a charged cell fitted, then **unplug USB** (USB present counts as charging and keeps the state OK). Every reading is lowered by 100 mV per minute since boot | the battery symbol shows the warning below 3.50 V, then the LOW BATTERY screen, then the display goes off and the chip enters System OFF after about (V - 3.3 V) / 0.1 V minutes (a cell at 3.9 V: about 6 min); plugging USB in wakes it. Never ride with this image | |
 
 ---
 

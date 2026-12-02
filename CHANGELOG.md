@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Build variant `batdemo` (`firmware/scripts/build.sh ble_only batdemo`): a debug build that lowers every battery
+  reading by 100 mV per minute since boot, so the battery warning, the LOW BATTERY screen and the shutdown can be
+  seen on hardware without draining the cell. Test only; a release build refuses the option.
+
 ## [1.0.0-rc.1] - 2026-12-02
 
 Release candidate for 1.0.0. Verified on the bike with USB power. The final 1.0.0 follows once the battery

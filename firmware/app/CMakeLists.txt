@@ -92,6 +92,17 @@ if(NOT CONFIG_XBIKE_DEBUG_BUILD)
     endif()
   endforeach()
 endif()
+# battery test ramp (batdemo): a fake battery drop. Same rule: never in a release image.
+if(NOT CONFIG_XBIKE_DEBUG_BUILD)
+  foreach(xbike_conf ${merge_config_files})
+    file(STRINGS ${xbike_conf} xbike_ramp_hit REGEX "^CONFIG_XBIKE_BATTERY_TEST_RAMP_MV_PER_MIN=[1-9]")
+    if(xbike_ramp_hit)
+      message(FATAL_ERROR "CONFIG_XBIKE_BATTERY_TEST_RAMP_MV_PER_MIN>0 in ${xbike_conf}, but this is not "
+                          "a debug-class build (CONFIG_XBIKE_DEBUG_BUILD=n): the fake battery drop is "
+                          "for the batdemo variant only, never for a release image")
+    endif()
+  endforeach()
+endif()
 if(CONFIG_XBIKE_PERF_STATS)
   target_sources(app PRIVATE src/perf_stats.cpp)
 endif()

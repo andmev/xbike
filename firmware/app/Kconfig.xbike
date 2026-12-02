@@ -282,6 +282,17 @@ config XBIKE_BATTERY_BURST_SPACING_MS
 	help
 	  Spreads the burst over a few radio events, so a TX/RX current sag spoils at most one or two
 	  conversions and the median drops them.
+
+config XBIKE_BATTERY_TEST_RAMP_MV_PER_MIN
+	int "Test only: lower every battery reading by this many mV per minute since boot (0 = off)"
+	range 0 1000
+	default 0
+	help
+	  Test only (the "batdemo" build variant, app/batdemo.conf). Every battery reading handed to the
+	  core (the boot measurement and every SampleBattery burst) is lowered by ramp * minutes since
+	  boot mV (k_uptime based, saturating at 0), so a full cell walks through WARNING,
+	  NO_FLASH_WRITES and LOW_BATTERY in a few minutes. The core is untouched; only the power
+	  adapter applies the offset. Never in a release image: CMakeLists.txt stops the configuration.
 # --- power adapter end ---
 
 # --- display adapter begin --- (FW3.6, architecture 3.3, 5.4)
