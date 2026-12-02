@@ -10,7 +10,10 @@
 namespace xbike {
 
 enum class TrustState : std::uint8_t {
-  NO_LEVEL,  // no level ever set (or reset): no watts
+  // DECISION: no longer entered by LevelTrust (owner, 2026-12-02: no stored level means level 1,
+  // ASSUMED). Kept only because UiStatus defaults to it before the first status and the screen
+  // renderer still draws "--" for level 0; removing it would ripple through ui_model and the renderer.
+  NO_LEVEL,
   ASSUMED,   // level set by the rider (or restored from flash): watts allowed
   VERIFIED,  // recent coasts agree with the level: watts allowed
   CONFLICT,  // coasts / plausibility contradict the level: no watts until the rider sets or confirms it
@@ -29,6 +32,7 @@ enum class ConflictReason : std::uint8_t { None, Coast, Plausibility };
 
 constexpr std::uint8_t kMinLevel = 1;
 constexpr std::uint8_t kMaxLevel = 16;
+constexpr std::uint8_t kDefaultLevel = 1;  // no stored level: level 1, ASSUMED (owner, 2026-12-02)
 
 struct LevelTrustConfig {
   std::uint8_t agree_tolerance = 2;            // |estimate - level| <= this agrees; larger disagrees
@@ -52,7 +56,7 @@ class LevelTrust {
  public:
   explicit LevelTrust(const LevelTrustConfig& cfg = LevelTrustConfig{});
 
-  // restored_level: 1..16 from flash, anything else (0) = none.
+  // restored_level: 1..16 from flash, anything else (0) = none: the level is then kDefaultLevel (ASSUMED).
   TrustChange on_boot(std::uint8_t restored_level);
   // Invalid levels (outside 1..16) and Device-sourced writes are ignored entirely.
   // EXTENSION POINT (auto-correction, later task): a Device write that carries a corrected
@@ -62,7 +66,7 @@ class LevelTrust {
   TrustChange on_power_sample(std::uint16_t watts, std::uint64_t ticks);
 
   TrustState state() const { return state_; }
-  std::uint8_t level() const { return level_; }  // 0 = none
+  std::uint8_t level() const { return level_; }  // always 1..16
   bool watts_allowed() const { return state_ == TrustState::ASSUMED || state_ == TrustState::VERIFIED; }
   // Shadow mode only: the current disagreement streak is long enough that CONFLICT would be entered.
   bool would_conflict() const { return would_conflict_; }
@@ -81,8 +85,8 @@ class LevelTrust {
   void enter_conflict(ConflictReason reason);
 
   LevelTrustConfig cfg_;
-  TrustState state_ = TrustState::NO_LEVEL;
-  std::uint8_t level_ = 0;
+  TrustState state_ = TrustState::ASSUMED;
+  std::uint8_t level_ = kDefaultLevel;
   std::uint32_t agree_streak_ = 0;
   std::uint32_t disagree_streak_ = 0;
   bool would_conflict_ = false;

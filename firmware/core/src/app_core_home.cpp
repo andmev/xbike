@@ -9,10 +9,9 @@ namespace xbike {
 void AppCore::home_boot(CommandQueue& out) {
   if (!home_available()) return;
   out.push(Command::of(StartMatter{}));
-  if (trust_.level() != 0) {  // M4: the stored level is what Home shows after a reboot
-    report_level(out);
-    out.push(Command::of(ReportHomeMode{kHomeModeHeat}));
-  }
+  // M4: the level in use (stored, or the default 1) is what Home shows after a reboot.
+  report_level(out);
+  out.push(Command::of(ReportHomeMode{kHomeModeHeat}));
 }
 
 void AppCore::on_setpoint(const HomeSetpointWritten& s, std::uint64_t now, CommandQueue& out) {
@@ -42,7 +41,7 @@ void AppCore::on_matter(const MatterState& m, std::uint64_t now, CommandQueue& o
   if (m.phase == MatterPhase::InitFailed) {
     matter_failed_ = true;  // M12: run as ble_only
   } else if (m.phase == MatterPhase::FactoryReset) {
-    // 7.3 M7 + 5.3: after a Matter reset the state is NO_LEVEL. The stored level is erased at
+    // 7.3 M7 + 5.3: after a Matter reset the level is the default 1 (ASSUMED). The stored level is erased at
     // once (no 10 s wait): the stack reboots right after a factory reset.
     trust_changed(trust_.on_boot(0), now, out);
     level_journal_pending_ = false;  // the button level it would name is gone

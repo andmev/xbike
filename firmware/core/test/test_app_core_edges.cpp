@@ -443,13 +443,18 @@ TEST_CASE("app_core edges: the INFO fields come from the boot and the live state
   CHECK(t.core.ui_view().battery_percent == 65);  // 3.90 V
 }
 
-TEST_CASE("app_core edges: U17 the first level set from NO_LEVEL is a trust state change in the journal") {
+TEST_CASE("app_core edges: U17 on a fresh device '-' at 1 stays 1, the first '+' gives 2, no trust change") {
   Sim s;
   s.boot(product_boot(0));
-  s.press(ButtonId::Up);  // wake
-  s.press(ButtonId::Up);  // level 1
   REQUIRE(s.core.trust().level() == 1);
-  CHECK(s.journal_count(JournalType::TrustStateChanged) == 1);
+  s.press(ButtonId::Up);  // wake
+  s.press(ButtonId::Down);  // "-" at level 1 stays at 1
+  CHECK(s.core.trust().level() == 1);
+  CHECK(s.core.trust().state() == TrustState::ASSUMED);
+  s.press(ButtonId::Up);  // the first "+" gives 2
+  CHECK(s.core.trust().level() == 2);
+  CHECK(s.core.trust().state() == TrustState::ASSUMED);
+  CHECK(s.journal_count(JournalType::TrustStateChanged) == 0);  // ASSUMED before and after
 }
 
 TEST_CASE("app_core edges: confirming level 1 at the LEVEL? prompt is journaled like any other level") {

@@ -83,12 +83,14 @@ TEST_CASE("app_core: normal boot starts BLE side first, then Matter, and restore
   const Logged* arm = s.last(CommandType::ArmTimer);
   CHECK(arm->t + arm->c.arm_timer.delay_ticks == 3600 * kSec);
   CHECK(s.core.next_deadline() == 3600 * kSec);
-  // Without a stored level there is nothing to report to Home.
+  // Without a stored level the default level 1 is reported to Home (owner, 2026-12-02).
   Sim n;
   n.boot();
-  CHECK(n.count(CommandType::ReportHomeSetpoint) == 0);
+  REQUIRE(n.last(CommandType::ReportHomeSetpoint) != nullptr);
+  CHECK(n.last(CommandType::ReportHomeSetpoint)->c.home_setpoint.centi_degrees == 100);
   CHECK(n.count(CommandType::StartMatter) == 1);
-  CHECK(n.core.trust().state() == TrustState::NO_LEVEL);
+  CHECK(n.core.trust().state() == TrustState::ASSUMED);
+  CHECK(n.core.trust().level() == 1);
 }
 
 TEST_CASE("app_core: boot below 3.30 V enters LOW_BATTERY before anything radio-related (E5)") {
@@ -135,8 +137,9 @@ TEST_CASE("app_core scenario (a): full workout") {
   s.boot();
   // Level 8 set in Home before the ride (architecture appendix A.2: Home must accept the level
   // before the first turn).
+  const std::size_t boot_reports = s.count(CommandType::ReportHomeSetpoint);  // the default level 1, at boot
   s.at(5 * kSec, HomeSetpointWritten{800, LevelSource::Home});
-  CHECK(s.count(CommandType::ReportHomeSetpoint) == 0);  // exact value: no write-back
+  CHECK(s.count(CommandType::ReportHomeSetpoint) == boot_reports);  // exact value: no write-back
   REQUIRE(s.last(CommandType::ReportHomeLocalTemperature) != nullptr);
   CHECK(s.last(CommandType::ReportHomeLocalTemperature)->c.home_local_temperature.centi_degrees == 800);
   s.idle(30 * kSec);
@@ -445,9 +448,9 @@ TEST_CASE("app_core scenario (e): Thread detaches and Matter changes state mid-r
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
 
-TEST_CASE("app_core scenario (f): Matter factory reset clears the level (7.3 M7, 5.3 NO_LEVEL)") {
+TEST_CASE("app_core scenario (f): Matter factory reset resets the level to the default 1 (7.3 M7, 5.3)") {
   // docs/firmware-architecture.md 7.3 M7: after removal from Home / 5 slow RESETs Matter is erased
-  // and the state is NO_LEVEL; 5.3: NO_LEVEL = "level never set or after a reset"; appendix A.3: the reset
+  // and the level is the default 1, ASSUMED (owner, 2026-12-02; it was NO_LEVEL before); appendix A.3: the reset
   // does not touch the BLE address, the power table or the journal.
   Sim s;
   Boot b = default_boot();
@@ -459,8 +462,8 @@ TEST_CASE("app_core scenario (f): Matter factory reset clears the level (7.3 M7,
   const std::size_t journal_before = s.core.journal().size();
   const std::size_t m = s.mark();
   s.send(MatterState{MatterPhase::FactoryReset});
-  CHECK(s.core.trust().state() == TrustState::NO_LEVEL);
-  CHECK(s.core.trust().level() == 0);
+  CHECK(s.core.trust().state() == TrustState::ASSUMED);
+  CHECK(s.core.trust().level() == 1);
   // The stored level is erased at once: the stack reboots right after a factory reset.
   REQUIRE(s.first(CommandType::PersistLevel, m) != nullptr);
   CHECK(s.first(CommandType::PersistLevel, m)->c.persist_level.level == 0);
@@ -469,7 +472,7 @@ TEST_CASE("app_core scenario (f): Matter factory reset clears the level (7.3 M7,
   CHECK(s.core.journal().size() > journal_before);  // journal kept
   const std::uint64_t t = s.now;
   s.pedal(80, 60);
-  CHECK(s.watts_between(t + 1, s.now).empty());  // no CPS without a level
+  CHECK(all_within(s.watts_between(t + 1, s.now), power_watts(1, 80.0F) - 1, power_watts(1, 80.0F) + 1));  // level 1
   CHECK(all_within(s.rpm_between(t + 1, s.now), 79.0, 81.0));
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
   // Re-commissioned, a new level from Home brings the watts back.
@@ -578,13 +581,19 @@ TEST_CASE("app_core: crash history is not written while flash writes are forbidd
   CHECK(s.last(CommandType::PersistCrashLoop)->c.persist_crash_loop.count == 1);
 }
 
-TEST_CASE("app_core P1: no level ever set -> no CPS at all") {
+TEST_CASE("app_core P1: no level ever set -> level 1, watts from the level-1 power table (owner, 2026-12-02)") {
   Sim s;
   s.boot();
+  CHECK(s.core.trust().level() == 1);
+  CHECK(s.core.trust().state() == TrustState::ASSUMED);
   start_ride(s);
-  s.pedal(80, 5 * 60);
-  CHECK(s.count(CommandType::NotifyCps) == 0);
-  CHECK(s.count(CommandType::NotifyCsc) >= 299);
+  const std::uint64_t t = s.now;
+  s.pedal(60, 60);
+  CHECK(s.count(CommandType::NotifyCps) > 0);
+  const auto w = s.watts_between(t + 5 * kSec, s.now);
+  REQUIRE(!w.empty());
+  CHECK(all_within(w, power_watts(1, 60.0F) - 1, power_watts(1, 60.0F) + 1));
+  CHECK(s.count(CommandType::NotifyCsc) >= 55);
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
 
@@ -592,8 +601,12 @@ TEST_CASE("app_core: CPS policies while watts are not allowed (X3 alternatives)"
   AppConfig zero;
   zero.cps_policy = CpsPolicy::ZeroWatts;
   Sim z(zero);
-  z.boot();
+  Boot zb = default_boot();
+  zb.restored_level = 16;
+  z.boot(zb);
   start_ride(z);
+  z.pedal(140, 45);  // implausible watts for long: CONFLICT (P8), the only way to "power unknown" now
+  REQUIRE(z.core.trust().state() == TrustState::CONFLICT);
   z.pedal(80, 10);
   const Logged* c = z.last(CommandType::NotifyCps);
   REQUIRE(c != nullptr);
@@ -606,8 +619,12 @@ TEST_CASE("app_core: CPS policies while watts are not allowed (X3 alternatives)"
   AppConfig cad;
   cad.cps_policy = CpsPolicy::CadenceOnly;
   Sim k(cad);
-  k.boot();
+  Boot kb = default_boot();
+  kb.restored_level = 16;
+  k.boot(kb);
   start_ride(k);
+  k.pedal(140, 45);
+  REQUIRE(k.core.trust().state() == TrustState::CONFLICT);
   k.pedal(80, 10);
   const Logged* p = k.last(CommandType::NotifyCps);
   const Logged* q = k.last(CommandType::NotifyCsc);
@@ -845,7 +862,8 @@ TEST_CASE("app_core: boot edge cases") {
   b.restored_level = 40;  // invalid stored level: none
   s.boot(b);
   CHECK(s.core.state() == DeviceState::Idle);
-  CHECK(s.core.trust().state() == TrustState::NO_LEVEL);
+  CHECK(s.core.trust().state() == TrustState::ASSUMED);  // invalid stored level: the default, 1
+  CHECK(s.core.trust().level() == 1);
   CHECK(s.core.persisted_level() == 0);
   const std::size_t m = s.mark();
   s.send(default_boot());

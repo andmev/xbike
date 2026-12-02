@@ -256,7 +256,7 @@ specification (plan section 5) unless marked "proposed".
 | While riding | stays on, dimmed | default, open question Q10 (alternative: off 30 s after the last press) |
 | Off | 60 s after pedalling stops, read as: after the last accepted pulse; when nobody pedalled, 60 s after the last press | plan; the "nobody pedalled" half is proposed |
 | LEVEL? prompt | at ride start (activity `BecameActive`): the level inverted with "LEVEL?", for 15 s or until a press | plan; "ride start = BecameActive" is this document's reading |
-| No level stored (NO_LEVEL) | the level shows as "--"; no power; the first press sets level 1 | plan; the starting level is proposed (the plan does not say) |
+| No level stored | level 1 is used and shown ("1"); power is sent from it; the first "+" gives 2, "-" at 1 stays at 1 | owner, 2026-12-02 (it was "--" and no power) |
 | Pixel shift | the whole picture moves by one pixel once per minute while the display is on, cycling through 4 offsets inside a 2 × 2 pixel square and wrapping | plan; the offset pattern is proposed |
 | Messages | "LOW BATTERY" below 3.50 V; "CHECK LEVEL" while trust is CONFLICT. While coast shadow mode is on only the plausibility cap can cause CONFLICT, so a coast disagreement is journaled, never shown | plan; the shadow-mode reading is this document's |
 | Several messages due at once | shown one after another: LOW BATTERY, CHECK LEVEL, LEVEL? | proposed |
@@ -405,11 +405,14 @@ All in `firmware/core` (`include/xbike/<name>.h`, `src/<name>.cpp`, `test/test_<
   buttons; what it shows when power stops while cadence continues; whether it keeps the connection outside a
   workout; a workout started before the first revolution; Appearance `0x0484` versus `0x0483`. The product build
   sends CPS since FW3.4; power on the Watch has not been seen yet.
-- **"Power unknown"** (NO_LEVEL, CONFLICT, safe mode): the specification has no "no data" value [P]. The default
+- **"Power unknown"** (CONFLICT, safe mode): the specification has no "no data" value [P]. The default
   (`CpsPolicy::Suppress`) is to send **no** Cycling Power Measurement and let cadence go through CSC; the
   alternatives `ZeroWatts` and `CadenceOnly` are implemented for X3 to choose from. **Chosen 2026-11-30 by the
   owner after X3: `Suppress`.** Reason: a 0 W value would be shown and stored in Health as real power and pull the
   workout's average power down; X3 showed the Watch displays every 0 W it receives as 0.
+  - **Note, 2026-12-02:** the owner chose level 1 as the default ("if I don't set the level, that means level 1,
+    and power is computed from it"). A device with no stored level is now level 1 in state `ASSUMED` and sends
+    power, so "power unknown" now arises only from `CONFLICT` (and safe mode). `NO_LEVEL` is no longer entered.
 
 ### 5.3 Level and trust in the watts
 
@@ -418,8 +421,8 @@ keeps a **trust state** and sends power only while it trusts the level (`level_t
 
 | State | Set by (today in the code / planned) | Power on the Watch |
 |---|---|---|
-| `NO_LEVEL` | boot with no stored level (first boot, settings lost or corrupt) | no; the display shows "--" |
-| `ASSUMED` | boot with a stored level; a level set by the rider (every button step is a rider decision; a press that confirms CHECK LEVEL too) | yes |
+| `NO_LEVEL` | not entered any more (owner, 2026-12-02: no stored level is level 1, `ASSUMED`). Kept in the enum only because `UiStatus` defaults to it and the renderer still draws "--" for level 0 | no |
+| `ASSUMED` | boot with a stored level, or with none (level 1: first boot, settings lost or corrupt, Matter reset); a level set by the rider (every button step is a rider decision; a press that confirms CHECK LEVEL too) | yes |
 | `VERIFIED` | 2 coast results in a row agree with the level (`agreements_to_verify`) | yes |
 | `CONFLICT` | the plausibility cap; or 2 disagreeing coast results in a row once shadow mode is off | no, until the rider sets the level again; CSC continues |
 
@@ -776,7 +779,7 @@ Note: the case family **U** (7.7) and the level code **U** share a letter; case 
 | B7 | Address after a reboot, a reflash or a settings wipe | unchanged | U, HW [M for reboot and reflash] |
 | B8 | The Watch started a workout **before** the first revolution | picks up the sensor once advertising starts | A (X3) |
 | B9 | Both services in one device: whether it is visible, where cadence comes from | visible as "Xbike" with cadence [M]; source of cadence open | A (X3) |
-| B10 | Power stops (NO_LEVEL, CONFLICT, safe mode) | the Watch does not show frozen watts; cadence stays | A (X3) |
+| B10 | Power stops (CONFLICT, safe mode) | the Watch does not show frozen watts; cadence stays | A (X3) |
 | B11 | A third-party phone connects (no encryption) | allowed; with 2 links advertising stops | S |
 | B12 | Matter commissioning over Bluetooth during a Watch connection | optional track only (appendix A.4) | — |
 | B13 | Connection parameters rejected | the device works with the central's parameters; the request (90–120 ms, latency 0, 6 s) obeys Apple's general and Watch rules, checked at compile time | U (host), HW |
@@ -792,7 +795,7 @@ unchanged. The product build never posts Home events and never executes Home com
 ### 7.4 Power
 | # | Case | Expected behavior | Level |
 |---|---|---|---|
-| P1 | The level is not set (NO_LEVEL) | no power; the display shows "--" | U |
+| P1 | The level is not set | level 1 (ASSUMED): power is computed from it (owner, 2026-12-02; it was no power and "--") | U |
 | P2 | Cadence 0 / < 20 rpm | 0 W | U |
 | P3 | Cadence outside the measured range (> 130 rpm) | clamped to the model's range, journaled once (`PowerClampHigh`) | U |
 | P4 | Level change in the middle of a revolution | the new level from the next notification | U |
@@ -856,7 +859,7 @@ unchanged. The product build never posts Home events and never executes Home com
 | U14 | One button stuck pressed (held > 60 s, proposed) | marked stuck: no more repeats, ignored until released, journaled (new record type, planned); the other button and cadence work; costs about 0.25 mA while held | U, S |
 | U15 | A button already held at boot | no press until it is released and pressed again | U, S |
 | U16 | Both buttons held at boot | no gesture (no loop into the bootloader after a reset) | U |
-| U17 | First boot, no stored level | NO_LEVEL: "--", no power; the first press sets level 1 (proposed), then normal steps | U |
+| U17 | First boot, no stored level | level 1, ASSUMED, power sent; the first "+" gives 2, "-" at 1 stays 1 (owner, 2026-12-02) | U |
 | U18 | A press during the LEVEL? prompt | level ±1, prompt ends, ride screen | U |
 | U19 | Timeouts at their exact tick: prompt 15 s, dim 30 s, off 60 s, pixel shift 60 s, repeat 0.6 s / 0.25 s, chord 2 s / 10 s | each happens at T, not at T − 1 or T + 1 | U |
 | U20 | A button edge and a `Tick` with the same timestamp | the same result in either order | U |
@@ -1118,7 +1121,7 @@ Thread together). Nothing below runs in the product build.
 | Pair with Home | after start an unpaired device advertises for pairing for 15 min; the QR code is generated at build time |
 | Reopen the pairing window | one press of RESET |
 | Reset Matter | "Remove Accessory" in Home (the device erases its fabric data and reboots); or **5 slow RESETs**, each 2–10 s after the previous boot (the detection primitive is implemented: `consecutive_short_resets()`, 5.5); or a USB console command in debug |
-| What the reset does not touch | the Bluetooth address, the power table, the journal; the trust state becomes NO_LEVEL |
+| What the reset does not touch | the Bluetooth address, the power table, the journal; the level becomes the default 1 (`ASSUMED`) |
 
 With the buttons now on the device these gestures would move to a button gesture; not designed.
 
@@ -1131,7 +1134,7 @@ With the buttons now on the device these gestures would move to a button gesture
 | M4 | Reboot | the stored level is restored and reported to Home | U, S |
 | M5 | Frequent level changes (turning the dial or the Digital Crown) | one flash write 10 s after the last (same rule as U6) | U |
 | M6 | An unpaired device | 15 min of pairing advertising; cadence always works | HW |
-| M7 | Removal from Home / 5 slow RESETs | Matter erased, ready for pairing, same Bluetooth address, state NO_LEVEL | U, HW, A |
+| M7 | Removal from Home / 5 slow RESETs | Matter erased, ready for pairing, same Bluetooth address, level 1 ASSUMED | U, HW, A |
 | M8 | The hub rebooted / Thread vanished | reattach with pauses; cadence and power with the last level go on | U, HW |
 | M9 | After our reboot Home shows "No Response" for up to 18 min | the level comes from memory; no reboots without need | A (X5) |
 | M10 | Level change during a ride (radio busy with Bluetooth) | arrives within ≤ 10 s | HW (X4) |

@@ -37,33 +37,44 @@ TEST_CASE("level_trust: defaults") {
   CHECK(c.max_sample_gap_seconds == 5);
   CHECK(c.shadow_mode);
   LevelTrust t;
-  CHECK(t.state() == TrustState::NO_LEVEL);
-  CHECK(t.level() == 0);
-  CHECK_FALSE(t.watts_allowed());
+  // Owner, 2026-12-02: a level never set is level 1, ASSUMED.
+  CHECK(t.state() == TrustState::ASSUMED);
+  CHECK(t.level() == 1);
+  CHECK(t.watts_allowed());
   CHECK_FALSE(t.would_conflict());
   CHECK(t.last_conflict_reason() == ConflictReason::None);
 }
 
 TEST_CASE("level_trust: boot") {
   auto t = make();
-  auto ch = t.on_boot(0);
-  CHECK(t.state() == TrustState::NO_LEVEL);
+  auto ch = t.on_boot(0);  // nothing stored: level 1, ASSUMED (owner, 2026-12-02)
+  CHECK(t.state() == TrustState::ASSUMED);
+  CHECK(t.level() == 1);
+  CHECK(t.watts_allowed());
   CHECK_FALSE(ch.state_changed);
   CHECK_FALSE(ch.level_changed);
   ch = t.on_boot(9);
   CHECK(t.state() == TrustState::ASSUMED);
   CHECK(t.level() == 9);
   CHECK(t.watts_allowed());
-  CHECK(ch.state_changed);
+  CHECK_FALSE(ch.state_changed);  // ASSUMED before and after
   CHECK(ch.level_changed);
-  ch = t.on_boot(0);  // back to nothing
-  CHECK(t.state() == TrustState::NO_LEVEL);
-  CHECK(t.level() == 0);
-  CHECK(ch.state_changed);
+  ch = t.on_boot(0);  // back to nothing: level 1
+  CHECK(t.state() == TrustState::ASSUMED);
+  CHECK(t.level() == 1);
+  CHECK_FALSE(ch.state_changed);
   CHECK(ch.level_changed);
-  t.on_boot(17);  // invalid restored value = none
-  CHECK(t.state() == TrustState::NO_LEVEL);
-  CHECK(t.level() == 0);
+  t.on_boot(9);
+  t.on_boot(17);  // invalid restored value = none = level 1
+  CHECK(t.state() == TrustState::ASSUMED);
+  CHECK(t.level() == 1);
+  // a coast-verified level is trusted less after a reset: back to ASSUMED
+  est(t, 1);
+  est(t, 1);
+  REQUIRE(t.state() == TrustState::VERIFIED);
+  ch = t.on_boot(0);
+  CHECK(t.state() == TrustState::ASSUMED);
+  CHECK(ch.state_changed);
 }
 
 TEST_CASE("level_trust: Home level set") {
@@ -72,7 +83,7 @@ TEST_CASE("level_trust: Home level set") {
   CHECK(t.state() == TrustState::ASSUMED);
   CHECK(t.level() == 7);
   CHECK(t.watts_allowed());
-  CHECK(ch.state_changed);
+  CHECK_FALSE(ch.state_changed);  // a fresh device is already ASSUMED at level 1
   CHECK(ch.level_changed);
   // same level again: nothing changes
   ch = t.on_level_set(7, LevelSource::Rider, 6);
@@ -97,7 +108,8 @@ TEST_CASE("level_trust: invalid levels are ignored") {
   }
   auto n = make();
   n.on_level_set(0, LevelSource::Rider, 1);
-  CHECK(n.state() == TrustState::NO_LEVEL);
+  CHECK(n.state() == TrustState::ASSUMED);
+  CHECK(n.level() == 1);
 }
 
 TEST_CASE("level_trust: the optional Home path is a rider source under its old name") {
@@ -130,10 +142,10 @@ TEST_CASE("level_trust: Device source never loops") {
   // and in CONFLICT it does not leave
   u.on_level_set(10, LevelSource::Device, 4);
   CHECK(u.state() == TrustState::CONFLICT);
-  // on NO_LEVEL it does not create a level
+  // on a fresh device it does not change the default level
   auto n = make();
   n.on_level_set(10, LevelSource::Device, 4);
-  CHECK(n.state() == TrustState::NO_LEVEL);
+  CHECK(n.level() == 1);
 }
 
 TEST_CASE("level_trust: estimate agreement and verification") {
@@ -283,13 +295,18 @@ TEST_CASE("level_trust: LightOnly") {
   CHECK(l.disagreements() == 0);
 }
 
-TEST_CASE("level_trust: coast results are ignored without a trusted level") {
-  auto n = make();
+TEST_CASE("level_trust: coast results are ignored in CONFLICT") {
+  auto n = with_level(8);
+  est(n, 1);
+  est(n, 1);
+  REQUIRE(n.state() == TrustState::CONFLICT);
+  const auto agreements = n.agreements();
+  const auto disagreements = n.disagreements();
   est(n, 5);
   n.on_coast_result(TrustCoastKind::HeavyOnly, 0, 0);
-  CHECK(n.state() == TrustState::NO_LEVEL);
-  CHECK(n.agreements() == 0);
-  CHECK(n.disagreements() == 0);
+  CHECK(n.state() == TrustState::CONFLICT);
+  CHECK(n.agreements() == agreements);
+  CHECK(n.disagreements() == disagreements);
   auto c = with_level(8);
   est(c, 1);
   est(c, 1);
@@ -430,11 +447,11 @@ TEST_CASE("level_trust: a sample gap longer than 5 s resets the timer") {
   CHECK(t.state() == TrustState::CONFLICT);
 }
 
-TEST_CASE("level_trust: power is ignored without a trusted level and after conflict") {
+TEST_CASE("level_trust: a fresh device (level 1) is judged by power like any other, and not again after conflict") {
   auto n = make();
   for (std::uint64_t s = 0; s <= 60; ++s) n.on_power_sample(900, s * kSec);
-  CHECK(n.state() == TrustState::NO_LEVEL);
-  CHECK(n.conflicts_entered() == 0);
+  CHECK(n.state() == TrustState::CONFLICT);
+  CHECK(n.conflicts_entered() == 1);
   auto t = with_level(10);
   for (std::uint64_t s = 0; s <= 31; ++s) t.on_power_sample(900, s * kSec);
   REQUIRE(t.state() == TrustState::CONFLICT);

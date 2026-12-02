@@ -30,8 +30,8 @@ TrustChange LevelTrust::on_boot(std::uint8_t restored_level) {
     level_ = restored_level;
     state_ = TrustState::ASSUMED;
   } else {
-    level_ = 0;
-    state_ = TrustState::NO_LEVEL;
+    level_ = kDefaultLevel;  // owner, 2026-12-02: not set means level 1
+    state_ = TrustState::ASSUMED;
   }
   return {state_ != old_state, level_ != old_level};
 }

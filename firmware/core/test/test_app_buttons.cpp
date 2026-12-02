@@ -127,22 +127,27 @@ TEST_CASE("app_buttons: ride start with a stored level: power from the first sec
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
 
-TEST_CASE("app_buttons: first boot with no level: no power until a press, then level 1") {
+TEST_CASE("app_buttons: first boot with no level: level 1 ASSUMED, watts from the first pulse (owner, 2026-12-02)") {
   Sim s;
   s.boot(product_boot(0));
+  CHECK(s.core.trust().level() == 1);
+  CHECK(s.core.trust().state() == TrustState::ASSUMED);
   start_riding(s);
+  const std::uint64_t t0 = s.now;
   s.idle(10 * kSec);
-  CHECK(s.count(CommandType::NotifyCps) == 0);
-  CHECK(s.core.ui_view().level == 0);
-  CHECK(s.core.ui_view().screen == UiScreen::LevelPrompt);
-  CHECK_FALSE(s.core.ui_view().power_valid);
-  s.press(ButtonId::Down);  // the first press selects level 1, whichever button (U17)
+  CHECK(s.count(CommandType::NotifyCps) > 0);
+  CHECK(all_within(s.watts_between(t0 + 3 * kSec, s.now), power_watts(1, 80.0F) - 1, power_watts(1, 80.0F) + 1));
+  CHECK(s.core.ui_view().level == 1);
+  CHECK(s.core.ui_view().screen == UiScreen::LevelPrompt);  // still a reminder to set the level
+  CHECK(s.core.ui_view().power_valid);
+  s.press(ButtonId::Down);  // the prompt: a press confirms level 1
   CHECK(s.core.trust().level() == 1);
   CHECK(s.core.trust().state() == TrustState::ASSUMED);
   const std::uint64_t t = s.now;
   s.idle(5 * kSec);
   CHECK(all_within(s.watts_between(t, s.now), power_watts(1, 80.0F) - 1, power_watts(1, 80.0F) + 1));
   s.press(ButtonId::Up);
+  CHECK(s.core.trust().level() == 2);  // the first "+" from the default gives 2
   CHECK(s.core.trust().level() == 2);
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
@@ -394,8 +399,7 @@ TEST_CASE("app_buttons: 30 days idle, then a ride") {
   Sim s;
   s.boot(product_boot(0));
   s.press(ButtonId::Up);  // wakes
-  s.press(ButtonId::Up);  // level 1
-  s.press(ButtonId::Up);  // level 2
+  s.press(ButtonId::Up);  // level 2 (the default is 1)
   CHECK(s.core.trust().level() == 2);
   const std::uint32_t wakes = s.deadline_ticks;
   s.idle(30ULL * 24 * 3600 * kSec);
@@ -686,13 +690,14 @@ TEST_CASE("app_buttons: a level from Home during a coast discards it too (P11, o
   CHECK(agreements(true) == 0);
 }
 
-TEST_CASE("app_buttons: NO_LEVEL: a press on LEVEL? selects level 1, never a Confirm record") {
+TEST_CASE("app_buttons: default level 1: a press on LEVEL? confirms it with a Confirm record") {
   Sim s;
   s.boot(product_boot(0));
   start_riding(s);
   s.press(ButtonId::Up);
   CHECK(s.core.trust().level() == 1);
-  CHECK(level_sets(s, LevelSetOrigin::Confirm) == 0);
+  CHECK(s.core.trust().state() == TrustState::ASSUMED);
+  CHECK(level_sets(s, LevelSetOrigin::Confirm) == 1);
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
 }
 
@@ -705,7 +710,7 @@ TEST_CASE("app_buttons: a Matter factory reset drops a pending button LevelSet r
   s.press(ButtonId::Up);  // 9, journaled when it settles
   s.send(MatterState{MatterPhase::FactoryReset});
   s.idle(20 * kSec);
-  CHECK(s.core.trust().level() == 0);
+  CHECK(s.core.trust().level() == 1);  // reset: the default level
   CHECK(level_sets(s, LevelSetOrigin::Button) == 0);
   CHECK(s.core.persisted_level() == 0);
   CHECK_MESSAGE(s.cadence_never_blocked(), s.diag());
