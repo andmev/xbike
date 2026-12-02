@@ -66,4 +66,6 @@ section, and the two boxes stay unticked until measured; the first release after
 
 1. Download the `.uf2` and `SHA256SUMS`; check with `shasum -a 256 -c SHA256SUMS`.
 2. Connect the board over USB and press RESET twice quickly. A drive named `XIAO-SENSE` (or similar) appears.
-3. Copy the `.uf2` onto the drive. The board restarts by itself.
+3. Copy the `.uf2` onto the drive. The board restarts by itself. On a Mac, copy with `cp -X file.uf2 /Volumes/XIAO-SENSE/`
+   (or `firmware/scripts/flash.sh`): a plain `cp` can stop half-way with `fcopyfile failed`, and the board then
+   does not start. If that happens, press RESET twice and copy again.

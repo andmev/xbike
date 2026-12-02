@@ -575,6 +575,11 @@ to the bootloader (needs a fast double press); cadence and power on the Watch wi
 survived the update; display, buttons, grips and the real reed. Open for the final `v1.0.0`: battery reading and
 LOW BATTERY on hardware, sleep current (FW5.1–FW5.3).
 
+Perfboard prototype (2026-12-02): XIAO soldered directly with the battery wires first, display, buttons, 1 kΩ, reed
+and grip headers. Checked step by step: display (`disp_err=0`), buttons 2→4→2 with no lost events, 34 reed edges
+with no loss, grips and the celebration, Watch cadence and power on the release image. `docs/build-guide.md` and
+`docs/perfboard.svg` still show the old frame (rotated 180°) and female sockets.
+
 #### FW5.6 🤖 Release v0.1.0
 **Acceptance:**
 - [ ] The hardware checklist in `docs/releasing.md` is done; `CHANGELOG.md` updated; tag pushed; the release workflow

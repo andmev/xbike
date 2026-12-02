@@ -106,5 +106,10 @@ if [ -z "$vol" ] || [ ! -d "$vol" ]; then
   exit 1
 fi
 
-cp "$file" "$vol/"
+# -X: no extended attributes. A plain cp sends macOS metadata after the data; the board reboots as soon as
+# the last UF2 block lands, and the copy that was seen on 2026-12-02 broke off and left an image that did not start.
+if ! cp -X "$file" "$vol/"; then
+  echo "flash.sh: the copy failed; press RESET twice and run again." >&2
+  exit 1
+fi
 echo "Copied $(basename "$file") to $vol. The board reboots by itself."
