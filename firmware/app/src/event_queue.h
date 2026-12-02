@@ -1,13 +1,20 @@
 #pragma once
 // The one event queue into the app thread (docs/firmware-architecture.md 3.1 rule 2, 3.3).
 //
-// Producers: reed ISR, BLE callbacks, battery work, the CHIP thread, the spine's timers. Every
-// producer only posts; nothing else touches AppCore. Posting never blocks: a full queue drops the
-// event and counts it in lost(). The single consumer is the app thread (app_thread.h).
+// Producers: the reed's and buttons' settle timers (and their other posting paths), BLE callbacks,
+// battery work, the CHIP thread, the spine's timers. Every producer only posts; nothing else
+// touches AppCore. Posting never blocks: a full queue drops the event and counts it in lost(). The
+// single consumer is the app thread (app_thread.h).
 //
-// Time: every event carries now_ticks(), 64-bit ticks of 1/32768 s since boot. It is the kernel
-// uptime itself (CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, asserted in event_queue.cpp), so the core's
-// kTicksPerSecond and the kernel's ticks are the same unit.
+// Time: every event carries a time in now_ticks() units, 64-bit ticks of 1/32768 s since boot. It
+// is the kernel uptime itself (CONFIG_SYS_CLOCK_TICKS_PER_SEC=32768, asserted in event_queue.cpp),
+// so the core's kTicksPerSecond and the kernel's ticks are the same unit. Most events carry
+// now_ticks() at the moment they are posted. ReedEdge and ButtonEdge from a settle timer carry the
+// time of their burst's FIRST edge, taken in the GPIO ISR, and are posted up to the settle time (at
+// most the burst cap, CONFIG_XBIKE_EDGE_SETTLE_MAX_BURST_US) later (adapters/edge_settle.h). So
+// times in the queue are NOT always in order: a Tick posted in between carries a later time than
+// the edge behind it. The core allows for that (xbike/activity.h late_pulse_ticks; button.h takes an
+// older stamp as the newest).
 //
 // Storage (R6): the k_msgq holds 16-byte PackedEvents (event_pack.h), not 96-byte Events. A Boot,
 // which only tests post (main() hands it to the core directly), waits in one side slot: a second
