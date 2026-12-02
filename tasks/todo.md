@@ -568,6 +568,13 @@ on the pulse board inside the box.
 - [ ] No resets, no lost workouts; the shadow-mode table updated.
 **Dependencies:** FW5.2–FW5.4 · **Size:** S
 
+#### ✅ v1.0.0-rc.1 published (2026-12-02)
+Pre-release `v1.0.0-rc.1` on GitHub from ad37323 (`main` fast-forwarded; CI green on all six jobs). Hardware
+checklist (`docs/releasing.md`) on the breadboard prototype on the bike, release image: UF2 by copy and double RESET
+to the bootloader (needs a fast double press); cadence and power on the Watch with a 12-minute pause; level 5
+survived the update; display, buttons, grips and the real reed. Open for the final `v1.0.0`: battery reading and
+LOW BATTERY on hardware, sleep current (FW5.1–FW5.3).
+
 #### FW5.6 🤖 Release v0.1.0
 **Acceptance:**
 - [ ] The hardware checklist in `docs/releasing.md` is done; `CHANGELOG.md` updated; tag pushed; the release workflow
