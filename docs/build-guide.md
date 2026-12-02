@@ -239,36 +239,39 @@ for the whole stage, except for the last check.
 
 ## The layout
 
-Columns are letters from the left (A, B, C … Z, AA, AB …), rows are numbers from the top. Component side up.
+Columns are the letters printed on the board: **A at the right edge**, then B, C … Z towards the left, and **AA at the left edge** (27 columns). Rows are numbers from the top (1 … 22). Component side up.
 
 | Part | Where |
 |---|---|
-| XIAO | in two 1×7 female sockets, **row 3** (5V … D7) and **row 9** (D0 … D6), starting at the **leftmost column** (A … G), USB to the left |
+| XIAO | in two 1×7 female sockets, **row 3** (5V … D7) and **row 9** (D0 … D6), starting at the **leftmost column** (AA, Z, Y, X, W, V, U), USB to the left |
 | Display socket | **row 2**, columns **N, M, L, K = GND, VCC, SCL, SDA** |
-| Buttons | below the display, "−" on the left, "+" on the right, legs on a diagonal |
+| Buttons | legs 5 holes apart across and 2 down: **"−" legs in T15, O15, T17, O17**; **"+" legs in J15, E15, J17, E17**. The signal leg is the top left one (T15, J15), the ground leg the bottom right one (O17, E17); the other two stay unconnected |
 | R1 1 kΩ | standing in **column AA, rows 12–16** |
-| Header pins | **row 21**: 2 pins for the reed plug, 4 pins for the grip board (**+ E O −**) |
-| Ground bus | a bare wire along **row 19**, on the back |
+| Header pins | **row 21**: reed plug in **AA21** (to R1) and **Z21** (ground); grip board in **X21, W21, V21, U21** = **+ E O −** |
+| Ground bus | a bare wire along **row 19**, from Z19 to E19, on the back |
 
-So the XIAO's GND is at B3, 3V3 at C3, and 5V at A3 (nothing goes there).
+So the XIAO's 5V is at AA3 (nothing goes there), GND at Z3, 3V3 at Y3, D7 at U3; D0 at AA9, D1 at Z9, D2 at Y9, D4 at W9, D5 at V9, D6 at U9.
+
+On the back the board is mirrored: with the board turned over like a page of a book, the USB end is on the right.
 
 ## The ten insulated wires
 
 | # | Colour | From | To |
 |---|---|---|---|
-| 1 | black | XIAO GND | ground bus |
-| 2 | black | display GND | ground bus |
-| 3 | red | 3V3 | display VCC |
-| 4 | red | 3V3 | grip header + |
-| 5 | yellow | D4 | display SDA |
-| 6 | green | D5 | display SCL |
-| 7 | blue | D1 | button "+" |
-| 8 | white | D2 | button "−" |
-| 9 | orange | D6 | grip header O |
-| 10 | purple | D7 | grip header E |
+| 1 | black | XIAO GND (Z3) | ground bus (Y19) |
+| 2 | black | display GND (N2) | ground bus (N19) |
+| 3 | red | 3V3 (Y3) | display VCC (M2) |
+| 4 | red | 3V3 (Y3) | grip header + (X21) |
+| 5 | yellow | D4 (W9) | display SDA (K2) |
+| 6 | green | D5 (V9) | display SCL (L2) |
+| 7 | blue | D1 (Z9) | button "+" signal leg (J15) |
+| 8 | white | D2 (Y9) | button "−" signal leg (T15) |
+| 9 | orange | D6 (U9) | grip header O (V21) |
+| 10 | purple | D7 (U3) | grip header E (W21) |
 
-On the back: D0 to the top of R1, the bottom of R1 to one reed pin, the other reed pin to the bus, the grip
-header − to the bus, and the other leg of each button to the bus.
+Bare links on the back: D0 (AA9) to the top of R1 (AA12); the bottom of R1 (AA16) to the reed pin AA21; the reed
+pin Z21 to the bus (Z19); the grip header − (U21) to the bus (U19); each button's ground leg (O17, E17) to the bus
+(O19, E19). The links in columns AA and Z run side by side: check they do not touch.
 
 ## B1. Sockets
 

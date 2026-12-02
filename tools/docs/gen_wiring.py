@@ -284,19 +284,19 @@ def wiring_svg() -> str:
 # perfboard.svg: the prototype layout
 # --------------------------------------------------------------------------------------------------------------
 
-COLS = 30  # A .. AD
+COLS = 27  # AA (left edge), Z, Y ... B, A (right edge): as printed on the board
 ROWS = 22
 P = 26  # hole pitch in px
 OX, OY = 90, 150  # centre of hole A1
 
 
 def col_name(i: int) -> str:
-    """0 -> A, 25 -> Z, 26 -> AA."""
-    return chr(65 + i) if i < 26 else "A" + chr(65 + i - 26)
+    """Column index from the left -> the letter printed on the board: 0 -> AA, 1 -> Z, ..., 26 -> A."""
+    return "AA" if i == 0 else chr(ord("Z") - (i - 1))
 
 
 def col_index(name: str) -> int:
-    return ord(name) - 65 if len(name) == 1 else 26 + ord(name[1]) - 65
+    return 0 if name == "AA" else 1 + ord("Z") - ord(name)
 
 
 def hole(name: str) -> tuple[float, float]:
@@ -310,15 +310,15 @@ def perfboard_svg() -> str:
     width = OX + COLS * P + 380
     height = OY + ROWS * P + 110
     s = Svg(width, height, "Xbike prototype on a perfboard: layout",
-            "Perfboard seen from the component side. XIAO in two 1x7 female sockets in rows 3 and 9, columns A to "
-            "G, USB to the left. Display socket row 2, columns K to N (SDA, SCL, VCC, GND). Buttons below the "
-            "display. R1 in column AA, rows 12 to 16. Header pins in row 21 for the reed (2) and the grip board "
-            "(4). Ground bus along row 19 on the back. Ten insulated wires.")
+            "Perfboard seen from the component side, columns as printed on the board (A at the right edge, AA at the "
+            "left). XIAO in two 1x7 female sockets in rows 3 and 9, columns AA to U, USB to the left. Display socket "
+            "row 2, columns N, M, L, K (GND, VCC, SCL, SDA). Buttons: minus T15/O17, plus J15/E17. R1 in column AA, "
+            "rows 12 to 16. Header pins in row 21: reed AA and Z, grip board X, W, V, U (+ E O -). Ground bus along "
+            "row 19 on the back. Ten insulated wires.")
     s.text(30, 40, "Xbike prototype on a perfboard", 26, "700")
-    s.text(30, 66, "Component side. Columns A, B, C ... from the left, rows 1, 2, 3 ... from the top. "
+    s.text(30, 66, "Component side. Columns as printed on the board: A at the right edge, AA at the left; rows 1 ... 22 from the top. "
                    "Steps and checks: docs/build-guide.md, stage B.", 15, "400", "#333333")
-    s.text(30, 90, "Exact holes are given for the XIAO, the display socket, R1, the header row and the bus; "
-                   "the buttons and the header columns are approximate.", 15, "400", "#333333")
+    s.text(30, 90, "Every hole is exact: the same layout as the build guide, stage B.", 15, "400", "#333333")
 
     # Board and holes.
     s.rect(OX - P, OY - P, COLS * P + P, ROWS * P + P, "#f3e2b8", "#a8864a", 8, 2)
@@ -336,14 +336,14 @@ def perfboard_svg() -> str:
 
     # Ground bus on the back, row 19.
     s.comment("ground bus: bare wire on the back along row 19")
-    y19 = hole("A19")[1]
-    s.wire([(hole("B19")[0], y19), (hole("AC19")[0], y19)], "#7f7f7f", 5, "10 6")
-    s.text(hole("AC19")[0] + 14, y19 + 5, "row 19: bare-wire ground bus (back)", 13, "700", INK)
+    y19 = hole("AA19")[1]
+    s.wire([(hole("Z19")[0], y19), (hole("E19")[0], y19)], "#7f7f7f", 5, "10 6")
+    s.text(hole("E19")[0] + 14, y19 + 5, "row 19: bare-wire ground bus (back)", 13, "700", INK)
 
     # XIAO in sockets.
-    s.comment("XIAO in two 1x7 female sockets, rows 3 and 9, columns A to G")
-    ax, ay = hole("A3")
-    gx, gy = hole("G9")
+    s.comment("XIAO in two 1x7 female sockets, rows 3 and 9, columns AA to U")
+    ax, ay = hole("AA3")
+    gx, gy = hole("U9")
     s.rect(ax - 46, (ay + gy) / 2 - 20, 36, 40, "#d9d9de", INK, 3)  # USB-C body, overhangs to the left
     s.rect(ax - 16, ay - 18, gx - ax + 32, gy - ay + 36, "#e8f1fb", "#1565c0", 8, 2.5)
     s.text((ax + gx) / 2, (ay + gy) / 2 - 4, "XIAO nRF52840", 13, "700", "#0d3c78", "middle")
@@ -359,19 +359,19 @@ def perfboard_svg() -> str:
         s.text(x, y + 20, name, 10, "700", "#0d3c78", "middle")
 
     # Display socket, row 2, K..N = SDA, SCL, VCC, GND.
-    s.comment("display socket row 2: K SDA, L SCL, M VCC, N GND")
-    kx, ky = hole("K2")
-    nx, _ = hole("N2")
+    s.comment("display socket row 2: N GND, M VCC, L SCL, K SDA")
+    kx, ky = hole("N2")
+    nx, _ = hole("K2")
     s.rect(kx - 14, ky - 14, nx - kx + 28, 28, "#2c2c2e", INK, 4)
-    for col, name in zip("KLMN", ("SDA", "SCL", "VCC", "GND")):
+    for col, name in zip("NMLK", ("GND", "VCC", "SCL", "SDA")):
         x, y = hole(f"{col}2")
         s.dot(x, y, 5, "#f5c542", INK)
         s.text(x, y - 18, name, 10, "700", INK, "middle")
     s.text(nx + 22, ky + 4, "display socket (the module plugs in here)", 12, "700", INK)
 
     # Buttons below the display (approximate).
-    s.comment("buttons below the display, approximate holes")
-    buttons = {"−": ("J5", "L7"), "+": ("N5", "P7")}
+    s.comment("buttons below the display: signal leg top left, ground leg bottom right")
+    buttons = {"−": ("T15", "O17"), "+": ("J15", "E17")}
     for name, (a, b) in buttons.items():
         x1, y1 = hole(a)
         x2, y2 = hole(b)
@@ -394,27 +394,26 @@ def perfboard_svg() -> str:
 
     # Header pins, row 21.
     s.comment("header pins row 21: grip + E O minus, reed 2 pins")
-    header = {"R21": "+", "S21": "E", "T21": "O", "U21": "−", "AA21": "reed", "AB21": "reed"}
+    header = {"X21": "+", "W21": "E", "V21": "O", "U21": "−", "AA21": "reed", "Z21": "reed"}
     for h, name in header.items():
         x, y = hole(h)
         s.rect(x - 9, y - 9, 18, 18, "#1c1c1e", INK, 2, 1)
         s.dot(x, y, 3.5, "#f5c542", INK)
         s.text(x, y + 26, name, 11, "700", INK, "middle")
-    s.text((hole("R21")[0] + hole("U21")[0]) / 2, hole("R21")[1] + 46, "grip board header", 12, "700",
+    s.text((hole("X21")[0] + hole("U21")[0]) / 2, hole("X21")[1] + 46, "grip board header", 12, "700",
            "#145c29", "middle")
-    s.text((hole("AA21")[0] + hole("AB21")[0]) / 2, hole("AA21")[1] + 46, "reed plug", 12, "700", C_REED,
+    s.text((hole("AA21")[0] + hole("Z21")[0]) / 2, hole("AA21")[1] + 46, "reed plug", 12, "700", C_REED,
            "middle")
 
     # Links on the back (thin dashed): reed path and grounds.
     s.comment("links on the back")
     back = "#7f7f7f"
-    a9 = hole("A9")
-    s.path(f"M{a9[0]:g} {a9[1]:g} Q {hole('M12')[0]:g} {hole('A12')[1]:g} {r_top[0]:g} {r_top[1]:g}", back, 2,
-           "5 4")
+    a9 = hole("AA9")
+    s.wire([a9, r_top], back, 2, "5 4")
     s.wire([r_bot, hole("AA21")], back, 2, "5 4")
-    s.wire([hole("AB21"), (hole("AB21")[0], y19)], back, 2, "5 4")
+    s.wire([hole("Z21"), (hole("Z21")[0], y19)], back, 2, "5 4")
     s.wire([hole("U21"), (hole("U21")[0], y19)], back, 2, "5 4")
-    for h in ("L7", "P7"):
+    for h in ("O17", "E17"):
         x, _ = hole(h)
         s.wire([hole(h), (x, y19)], back, 2, "5 4")
 
@@ -430,16 +429,16 @@ def perfboard_svg() -> str:
         s.add(f'<circle cx="{lx:g}" cy="{ly:g}" r="10" fill="#ffffff" stroke="{color}" stroke-width="2.5"/>')
         s.text(lx, ly + 4, label, 11, "700", INK, "middle")
 
-    curve("B3", "H19", C_GND, -60, "1")
-    curve("N2", "R19", C_GND, 90, "2")
-    curve("C3", "M2", C_3V3, 40, "3")
-    curve("C3", "R21", C_3V3, 160, "4")
-    curve("E9", "K2", C_SDA, -40, "5")
-    curve("F9", "L2", C_SCL, -10, "6")
-    curve("B9", "P7", C_PLUS, -30, "7")
-    curve("C9", "L7", C_MINUS, -50, "8")
-    curve("G9", "T21", C_O, -40, "9")
-    curve("G3", "S21", C_E, 30, "10")
+    curve("Z3", "Y19", C_GND, -60, "1")
+    curve("N2", "N19", C_GND, 90, "2")
+    curve("Y3", "M2", C_3V3, 40, "3")
+    curve("Y3", "X21", C_3V3, -160, "4")
+    curve("W9", "K2", C_SDA, -40, "5")
+    curve("V9", "L2", C_SCL, -10, "6")
+    curve("Z9", "J15", C_PLUS, -30, "7")
+    curve("Y9", "T15", C_MINUS, -50, "8")
+    curve("U9", "V21", C_O, -40, "9")
+    curve("U3", "W21", C_E, 30, "10")
 
     # Wire list.
     tx = OX + COLS * P + 30

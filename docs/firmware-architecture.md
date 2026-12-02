@@ -18,7 +18,7 @@
 
 | # | Function | For whom | State without it | Status |
 |---|---|---|---|---|
-| 1 | Counts crank revolutions from the reed switch, tapped through a Y adapter (the console keeps working) | — | nothing works | implemented; real reed input not yet run on hardware (FW4) |
+| 1 | Counts crank revolutions from the reed switch, wired straight to the device through 1 kΩ to D0 (the console is removed; the device pulls the line up itself) | — | nothing works | implemented; real reed verified on the bike 2026-12-02 (bounce fix, settled edges) |
 | 2 | Bluetooth sensor: Cycling Speed and Cadence (`0x1816`), Cycling Power (`0x1818`), Battery, Device Information, Diagnostics | Apple Watch | no data in the workout | implemented; cadence on the Watch [M]; power sent by the product build since FW3.4, not yet seen on the Watch |
 | 3 | The resistance level 1–16 is set with two buttons and shown on a 0.96" OLED with cadence, power, battery and connection | rider | power off, cadence works | implemented (FW3.1 to FW3.6, R5); not yet run on a board |
 | 4 | Power = measured brake model of the level × cadence (plan section 9), guarded by a plausibility cap and a coast-down check in shadow mode | Watch → Health | cadence only | implemented in the core and wired in the product build (FW3.4) |

@@ -48,8 +48,7 @@ it next to the knob. No iPhone app, no cloud, no account, no hub.
 Display: GND, 3V3, SDA to D4, SCL to D5. Buttons between D1 (+) or D2 (-) and GND. The reed signal goes through
 the 1 kOhm resistor to D0, the other reed wire to GND; the device pulls the line up itself. Grip board (optional):
 D6 and D7. Step by step, with checks: [`docs/build-guide.md`](docs/build-guide.md); diagram: [`docs/wiring.svg`](docs/wiring.svg).
-Note: the guide and the diagram still show the earlier wiring with the console and a Y adapter in places; the
-wiring above is current. **Read the battery safety rules before fitting a battery**: there is no reverse-polarity
+**Read the battery safety rules before fitting a battery**: there is no reverse-polarity
 protection.
 
 ## Install
