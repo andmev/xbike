@@ -1,0 +1,84 @@
+[00:00:00.149,200] <inf> xbike_app: trace: frame t=149 screen=6 rpm=0
+[00:00:00.230,407] <inf> xbike_app: trace: frame t=230 screen=6 rpm=0
+[00:00:00.265,808] <inf> xbike_app: trace: frame t=265 screen=6 rpm=0
+[00:00:36.155,853] <inf> xbike_app: trace: t=36155 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:36.313,385] <inf> xbike_app: trace: t=36313 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:37.943,542] <inf> xbike_app: trace: t=37943 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:38.064,453] <inf> xbike_app: trace: t=38064 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:39.570,739] <inf> xbike_app: trace: t=39570 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:39.688,385] <inf> xbike_app: trace: t=39688 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:41.123,565] <inf> xbike_app: trace: t=41123 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:41.238,311] <inf> xbike_app: trace: t=41238 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:42.691,223] <inf> xbike_app: trace: t=42691 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:42.807,678] <inf> xbike_app: trace: t=42807 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:44.276,672] <inf> xbike_app: trace: t=44276 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:44.395,172] <inf> xbike_app: trace: t=44395 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:45.830,688] <inf> xbike_app: trace: t=45830 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:45.939,971] <inf> xbike_app: trace: t=45939 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:47.294,006] <inf> xbike_app: trace: t=47293 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:47.400,878] <inf> xbike_app: trace: t=47400 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:48.772,308] <inf> xbike_app: trace: t=48772 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:48.880,950] <inf> xbike_app: trace: t=48880 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:50.227,355] <inf> xbike_app: trace: t=50227 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:50.332,794] <inf> xbike_app: trace: t=50332 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:51.596,282] <inf> xbike_app: trace: t=51596 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:51.694,671] <inf> xbike_app: trace: t=51694 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:52.875,305] <inf> xbike_app: trace: t=52875 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:52.968,292] <inf> xbike_app: trace: t=52968 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:54.120,269] <inf> xbike_app: trace: t=54120 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:54.212,585] <inf> xbike_app: trace: t=54212 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:55.341,857] <inf> xbike_app: trace: t=55341 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:55.434,478] <inf> xbike_app: trace: t=55434 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:56.598,693] <inf> xbike_app: trace: t=56598 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:56.694,488] <inf> xbike_app: trace: t=56694 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:57.893,615] <inf> xbike_app: trace: t=57893 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:00:57.989,562] <inf> xbike_app: trace: t=57989 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:01:00.342,926] <inf> xbike_app: trace: t=60342 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:01:00.431,610] <inf> xbike_app: trace: t=60431 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:01:01.553,710] <inf> xbike_app: trace: t=61553 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:01:01.644,653] <inf> xbike_app: trace: t=61644 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:01:02.770,080] <inf> xbike_app: trace: t=62769 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:01:02.859,283] <inf> xbike_app: trace: t=62859 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:01:03.985,260] <inf> xbike_app: trace: t=63985 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:01:04.077,026] <inf> xbike_app: trace: t=64076 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:01:05.211,212] <inf> xbike_app: trace: t=65210 reed=0 acc=0 active=0 screen=0 rpm=0
+[00:01:05.213,256] <inf> xbike_app: trace: t=65210 reed=1 acc=1 active=0 screen=1 rpm=0
+[00:01:05.213,317] <inf> xbike_app: trace: frame t=65213 screen=1 rpm=0
+[00:01:05.215,606] <inf> xbike_app: trace: t=65211 reed=1 acc=1 active=0 screen=1 rpm=0
+[00:01:05.301,574] <inf> xbike_app: trace: t=65301 reed=0 acc=1 active=0 screen=1 rpm=0
+[00:01:06.424,194] <inf> xbike_app: trace: t=66424 reed=0 acc=1 active=0 screen=1 rpm=0
+[00:01:06.513,854] <inf> xbike_app: trace: t=66513 reed=0 acc=1 active=0 screen=1 rpm=0
+[00:01:07.665,191] <inf> xbike_app: trace: t=67665 reed=0 acc=1 active=0 screen=1 rpm=0
+[00:01:07.757,171] <inf> xbike_app: trace: t=67756 reed=0 acc=1 active=0 screen=1 rpm=0
+[00:01:08.923,187] <inf> xbike_app: trace: t=68922 reed=0 acc=1 active=0 screen=1 rpm=0
+[00:01:08.925,689] <inf> xbike_app: trace: t=68923 reed=1 acc=2 active=1 screen=2 rpm=0
+[00:01:08.925,811] <inf> xbike_app: trace: frame t=68925 screen=2 rpm=0
+[00:01:08.928,527] <inf> xbike_app: trace: t=68923 reed=1 acc=2 active=1 screen=2 rpm=0
+[00:01:08.949,127] <inf> xbike_app: trace: frame t=68949 screen=2 rpm=0
+[00:01:09.014,617] <inf> xbike_app: trace: t=69014 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:10.176,177] <inf> xbike_app: trace: t=70175 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:10.271,423] <inf> xbike_app: trace: t=70271 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:11.457,366] <inf> xbike_app: trace: t=71457 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:11.551,025] <inf> xbike_app: trace: t=71550 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:12.708,404] <inf> xbike_app: trace: t=72708 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:12.800,201] <inf> xbike_app: trace: t=72800 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:13.925,445] <inf> xbike_app: trace: t=73925 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:14.013,366] <inf> xbike_app: trace: t=74013 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:15.113,433] <inf> xbike_app: trace: t=75113 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:15.200,958] <inf> xbike_app: trace: t=75200 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:16.306,396] <inf> xbike_app: trace: t=76306 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:16.394,744] <inf> xbike_app: trace: t=76394 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:17.487,365] <inf> xbike_app: trace: t=77487 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:17.574,707] <inf> xbike_app: trace: t=77574 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:18.664,245] <inf> xbike_app: trace: t=78664 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:18.751,525] <inf> xbike_app: trace: t=78751 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:19.826,599] <inf> xbike_app: trace: t=79826 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:19.912,658] <inf> xbike_app: trace: t=79912 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:21.010,528] <inf> xbike_app: trace: t=81010 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:21.098,236] <inf> xbike_app: trace: t=81098 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:22.217,895] <inf> xbike_app: trace: t=82217 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:22.308,135] <inf> xbike_app: trace: t=82307 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:23.552,459] <inf> xbike_app: trace: t=83552 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:23.676,177] <inf> xbike_app: trace: t=83676 reed=0 acc=2 active=1 screen=2 rpm=0
+[00:01:23.925,354] <inf> xbike_app: trace: frame t=83925 screen=1 rpm=0
+[00:02:05.213,317] <inf> xbike_app: trace: frame t=125213 screen=1 rpm=0

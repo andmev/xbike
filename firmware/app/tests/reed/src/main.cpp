@@ -14,6 +14,14 @@
 // the real line. The test therefore keeps the physical level in g_physical and puts it back from a
 // pin callback of its own: gpio_emul calls every callback of the pin after a reconfiguration, and
 // before the adapter's read that follows it.
+//
+// Contact bounce: the adapter reads the line only once it has been quiet for the settle time
+// (CONFIG_XBIKE_REED_EDGE_SETTLE_US, 3 ms) and posts the settled level stamped with the burst's
+// FIRST edge (reed_gpio.cpp, "Contact bounce"). A burst that settles at the level already posted
+// posts nothing. The nRF failure measured on the bike (the handler runs during a bounce, reads
+// "open", and the line then settles LOW with no further event) is reproduced with silent steps:
+// a level change made with the edge interrupt off, which gpio_emul does not report, like a LATCH
+// bit the nRF driver wipes.
 #include <zephyr/device.h>
 #include <zephyr/drivers/gpio.h>
 #include <zephyr/drivers/gpio/gpio_emul.h>
@@ -170,20 +178,33 @@ void reset_seen()
 struct Step {
 	std::uint32_t delay_ticks;  // since the previous step (>= 1)
 	int level;                  // physical level to apply
+	bool silent = false;        // apply it without an interrupt (see the header comment)
 };
 struct Stamp {
 	std::uint64_t before, after;  // now_ticks() around the gpio_emul_input_set() that made the edge
 };
-constexpr std::size_t kMaxSteps = 2400;
+constexpr std::size_t kMaxSteps = 4800;
 Step g_script[kMaxSteps];
 Stamp g_stamp[kMaxSteps];
 std::size_t g_len, g_pos;
 K_SEM_DEFINE(g_script_done, 0, 1);
 
+// A level change the adapter gets no interrupt for (Normal mode only: it re-enables the interrupt).
+void drive_silently(int level)
+{
+	(void)gpio_pin_interrupt_configure_dt(&kPin, GPIO_INT_DISABLE);
+	drive(level);
+	(void)gpio_pin_interrupt_configure_dt(&kPin, GPIO_INT_EDGE_BOTH);
+}
+
 void script_fire(k_timer *timer)
 {
 	g_stamp[g_pos].before = now_ticks();
-	drive(g_script[g_pos].level);
+	if (g_script[g_pos].silent) {
+		drive_silently(g_script[g_pos].level);
+	} else {
+		drive(g_script[g_pos].level);
+	}
 	g_stamp[g_pos].after = now_ticks();
 	if (++g_pos >= g_len) {
 		k_sem_give(&g_script_done);
@@ -210,9 +231,22 @@ void add_pulse(std::uint32_t gap_before, std::uint32_t closed)
 
 constexpr std::uint32_t ms(std::uint32_t m) { return m * kTicksPerSecond / 1000; }
 
-// ---- an instantaneous burst inside one ISR (R10) ---------------------------------------------
+// A contact change to `level` after `gap` ticks, followed by `bounces` spikes back to the old level
+// (1 tick = 30 us apart). Returns the index of the step that made the first edge.
+std::size_t add_change(std::uint32_t gap, int level, int bounces)
+{
+	const std::size_t first = g_len;
+	g_script[g_len++] = Step{gap, level};
+	for (int i = 0; i < bounces; ++i) {
+		g_script[g_len++] = Step{1, level == kLow ? kHigh : kLow};
+		g_script[g_len++] = Step{1, level};
+	}
+	return first;
+}
 
-constexpr int kBurst = 100;
+// ---- an instantaneous burst inside one ISR ---------------------------------------------
+
+constexpr int kBurst = 101;  // ends LOW
 void burst_fire(k_timer *)
 {
 	for (int i = 0; i < kBurst; ++i) {
@@ -281,36 +315,38 @@ ZTEST(reed, test_a_100_revolutions_at_80_rpm_reach_the_csc_notifications)
 	zassert_equal(g_ble.crank_revs(), 100, "crank count in the last CSC notification");
 }
 
-// R9: 1000 pulses, 2000 edges, from 1-tick (30 us) contact-bounce spikes to a full 750 ms
-// revolution, in an irregular order. Every edge arrives as an event, in order, once, with the
-// timestamp taken inside the ISR.
-ZTEST(reed, test_b_2000_edges_arrive_in_order_none_lost)
+// R9, bounce: 300 pulses of 5 ms to 750 ms in an irregular order, each edge followed by 0-3
+// bounce spikes of 1 tick (30 us), and now and then a burst of spikes on the open line that never
+// lasts the settle time. Every pulse arrives as exactly one closing and one opening, in order,
+// stamped with the time of its FIRST edge (taken in the ISR); the spikes post nothing.
+ZTEST(reed, test_b_bouncing_pulses_arrive_once_each_stamped_at_the_first_edge)
 {
-	static const std::uint32_t kDur[10] = {1, 2, 3, 7, ms(1), ms(2), ms(5), ms(10), ms(100), ms(750)};
+	static const std::uint32_t kDur[5] = {ms(5), ms(10), ms(24), ms(100), ms(750)};
+	static std::size_t first_step[600];
 	reset_seen();
 	g_len = 0;
-	for (int i = 0; i < 1000; ++i) {
-		std::uint32_t gap = kDur[(i * 3 + 1) % 10];
-		std::uint32_t closed = kDur[(i * 7) % 10];
-		if (i % 50 < 10) {  // ten pulses in a row at bounce timescale: a bounce burst
-			gap = 1 + i % 3;
-			closed = 1 + i % 2;
+	std::size_t n = 0;
+	for (int i = 0; i < 300; ++i) {
+		if (i % 25 == 0) {  // spikes on the open line, each far shorter than the settle time
+			for (int k = 0; k < 4; ++k) {
+				g_script[g_len++] = Step{ms(1), kLow};
+				g_script[g_len++] = Step{1, kHigh};
+			}
 		}
-		add_pulse(gap, closed);
+		first_step[n++] = add_change(kDur[(i * 3 + 1) % 5], kLow, i % 4);
+		first_step[n++] = add_change(kDur[(i * 7) % 5], kHigh, (i + 1) % 4);
 	}
-	zassert_equal(g_len, 2000u);
+	zassert_true(g_len <= kMaxSteps);
 	const std::uint32_t lost_before = event_queue().lost();
 	run_script();
 
 	zassert_equal(event_queue().lost(), lost_before, "events lost");
-	zassert_equal(seen_count(), 2000u);
-	std::uint64_t last = 0;
-	for (std::size_t k = 0; k < 2000; ++k) {
+	zassert_equal(seen_count(), 600u, "events: %zu", seen_count());
+	for (std::size_t k = 0; k < 600; ++k) {
 		zassert_equal(g_seen[k].closed, k % 2 == 0, "edge %zu has the wrong level", k);
-		zassert_true(g_seen[k].ticks > last, "edge %zu: time not increasing", k);
-		last = g_seen[k].ticks;
-		zassert_true(g_seen[k].ticks >= g_stamp[k].before && g_seen[k].ticks <= g_stamp[k].after,
-			     "edge %zu: timestamp not taken in the ISR", k);
+		const Stamp &st = g_stamp[first_step[k]];
+		zassert_true(g_seen[k].ticks >= st.before && g_seen[k].ticks <= st.after,
+			     "edge %zu: not stamped at its first edge", k);
 	}
 }
 
@@ -345,37 +381,31 @@ ZTEST(reed, test_c_line_held_closed_for_an_hour_produces_no_events)
 	zassert_true(edge_interrupt_on());
 }
 
-// R10: a burst of 100 edges inside one interrupt, faster than the app thread can drain (the
-// queue holds CONFIG_XBIKE_EVENT_QUEUE_DEPTH). The ISR never blocks, the overflow is counted, what
-// was accepted is the start of the burst in order, and the system goes on.
-ZTEST(reed, test_d_burst_faster_than_the_queue_drains_is_counted)
+// A burst of 101 edges inside one interrupt (a worst-case bounce): the adapter only restarts its
+// settle timer, posts nothing from the interrupt, and the queue never fills. The line ends closed:
+// one closing, stamped in that interrupt. A normal opening follows.
+ZTEST(reed, test_d_burst_inside_one_interrupt_settles_to_one_event)
 {
 	reset_seen();
 	const std::uint32_t lost_before = event_queue().lost();
+	const std::uint64_t before = now_ticks();
 	k_timer_start(&g_burst_timer, K_MSEC(1), K_NO_WAIT);
 	zassert_ok(k_sem_take(&g_script_done, K_SECONDS(5)));
 	k_sleep(K_MSEC(50));
+	const std::uint64_t after = now_ticks();
 
-	const std::uint32_t lost = event_queue().lost() - lost_before;
-	// The queue holds `depth` events, plus the first one goes straight to the waiting app thread.
-	zassert_true(lost >= static_cast<std::uint32_t>(kBurst - CONFIG_XBIKE_EVENT_QUEUE_DEPTH - 1),
-		     "lost %u", lost);
-	zassert_equal(seen_count() + lost, static_cast<std::size_t>(kBurst));
-	for (std::size_t k = 0; k < seen_count(); ++k) {
-		zassert_equal(g_seen[k].closed, k % 2 == 0, "accepted edge %zu out of order", k);
-	}
+	zassert_equal(event_queue().lost(), lost_before, "events lost");
+	zassert_equal(seen_count(), 1u, "events: %zu", seen_count());
+	zassert_true(g_seen[0].closed);
+	zassert_true(g_seen[0].ticks >= before && g_seen[0].ticks <= after);
 	zassert_equal(event_queue().used(), 0u);
 
-	// Still alive: a normal pulse after the burst goes through.
-	reset_seen();
-	const std::uint32_t lost_after = event_queue().lost();
 	g_len = 0;
-	add_pulse(ms(10), ms(5));
+	g_script[g_len++] = Step{ms(10), kHigh};
 	run_script();
 	zassert_equal(seen_count(), 2u);
-	zassert_true(g_seen[0].closed);
 	zassert_false(g_seen[1].closed);
-	zassert_equal(event_queue().lost(), lost_after);
+	zassert_equal(event_queue().lost(), lost_before);
 }
 
 namespace {
@@ -552,4 +582,121 @@ ZTEST(reed, test_g_closure_while_the_interrupt_is_re_armed_is_counted_once)
 	zassert_equal(seen_count(), 4u);
 	zassert_false(g_seen[3].closed);
 	zassert_equal(g_core.accepted_pulses() - accepted_before, 2u);
+}
+
+namespace {
+
+// A closing the way the nRF driver delivered it on the bike: the line goes LOW with no interrupt
+// yet, the interrupt runs during a bounce with the line HIGH, and the line settles LOW with no
+// further interrupt (the driver wiped that LATCH bit). Returns the index of the step that made the
+// interrupt: the closing's first edge as the adapter sees it.
+std::size_t add_nrf_closing(std::uint32_t gap)
+{
+	g_script[g_len++] = Step{gap, kLow, true};
+	const std::size_t first = g_len;
+	g_script[g_len++] = Step{1, kHigh};
+	g_script[g_len++] = Step{1, kLow, true};
+	return first;
+}
+
+} // namespace
+
+// The failure measured on the bike (tools/hil/data/reed-trace-2026-12-02-breadboard.log): each
+// closure's only interrupt read the line "open". Five revolutions at about 60 rpm, each closing
+// delivered that way and each opening with bounce: exactly one closing, stamped at its interrupt,
+// and one opening, stamped at its first edge, per revolution; the core counts 5 pulses. (Reading
+// the level in the interrupt posted "open, open, closed, open" per revolution here.)
+ZTEST(reed, test_h_closure_read_open_by_the_interrupt_is_posted_closed)
+{
+	reset_seen();
+	const std::uint32_t accepted_before = g_core.accepted_pulses();
+	std::size_t first_step[10];
+	g_len = 0;
+	for (std::size_t i = 0; i < 5; ++i) {
+		first_step[2 * i] = add_nrf_closing(ms(900));
+		first_step[2 * i + 1] = add_change(ms(100), kHigh, 2);
+	}
+	run_script();
+
+	zassert_equal(seen_count(), 10u, "events: %zu", seen_count());
+	for (std::size_t k = 0; k < 10; ++k) {
+		zassert_equal(g_seen[k].closed, k % 2 == 0, "edge %zu has the wrong level", k);
+		const Stamp &st = g_stamp[first_step[k]];
+		zassert_true(g_seen[k].ticks >= st.before && g_seen[k].ticks <= st.after,
+			     "edge %zu: not stamped at its first edge", k);
+	}
+	zassert_equal(g_core.accepted_pulses() - accepted_before, 5u);
+	zassert_equal(through_core(0, 10).revolutions, 5u);
+}
+
+// R16 with bounce: 20, 60, 120, 180 and 250 rpm, the reed closed for a tenth of the revolution
+// (24 ms at 250 rpm). Every other closing is delivered the nRF way (test_h), the others with three
+// bounce spikes; every opening has two. No revolution is lost or added, the cadence never goes
+// above the pedalling rate, and the line never parks.
+ZTEST(reed, test_i_20_to_250_rpm_with_bounce_lose_and_add_no_revolution)
+{
+	static const std::uint32_t kRpm[5] = {20, 60, 120, 180, 250};
+	for (const std::uint32_t rpm : kRpm) {
+		reset_seen();
+		const std::uint32_t accepted_before = g_core.accepted_pulses();
+		const std::uint32_t period = 60U * kTicksPerSecond / rpm;
+		const std::uint32_t closed = period / 10U;
+		std::size_t first_step[40];
+		g_len = 0;
+		for (std::size_t i = 0; i < 20; ++i) {
+			first_step[2 * i] = i % 2 == 0 ? add_nrf_closing(period - closed)
+						       : add_change(period - closed, kLow, 3);
+			first_step[2 * i + 1] = add_change(closed, kHigh, 2);
+		}
+		run_script();
+		zassert_equal(seen_count(), 40u, "%u rpm: edges %zu", rpm, seen_count());
+		for (std::size_t k = 0; k < 40; ++k) {
+			zassert_equal(g_seen[k].closed, k % 2 == 0, "%u rpm: edge %zu", rpm, k);
+			const Stamp &st = g_stamp[first_step[k]];
+			zassert_true(g_seen[k].ticks >= st.before && g_seen[k].ticks <= st.after,
+				     "%u rpm: edge %zu not stamped at its first edge", rpm, k);
+		}
+		zassert_equal(g_core.accepted_pulses() - accepted_before, 20u, "%u rpm: pulses", rpm);
+		const ChainResult r = through_core(0, 40);
+		zassert_equal(r.revolutions, 20u, "%u rpm", rpm);
+		zassert_true(r.max_rpm <= static_cast<float>(rpm) + 0.5F, "%u rpm: max %d", rpm,
+			     static_cast<int>(r.max_rpm));
+		zassert_equal(pull_up_on(), kDevicePullup, "%u rpm: pull-up", rpm);
+		zassert_true(edge_interrupt_on(), "%u rpm: interrupt", rpm);
+	}
+}
+
+// R14, R15 with bounce: a bouncing closure that stays (the magnet rests on the reed) parks the
+// line after 5 s with no further event; a bouncing release is reported once (with the pull-up: at
+// the next sample), and the next bouncing revolution is counted once, stamped at its first edges.
+ZTEST(reed, test_j_park_and_release_with_bounce)
+{
+	reset_seen();
+	const std::uint32_t accepted_before = g_core.accepted_pulses();
+	g_len = 0;
+	(void)add_change(ms(300), kLow, 3);  // past the core's dead zone after test_i
+	run_script();
+	zassert_equal(seen_count(), 1u);
+	zassert_true(g_seen[0].closed);
+
+	k_sleep(K_SECONDS(7));
+	zassert_equal(seen_count(), 1u, "events while the line was held: %zu", seen_count());
+	zassert_false(pull_up_on(), "no pull-up while parked (or none at all)");
+	zassert_equal(edge_interrupt_on(), !kDevicePullup);
+
+	g_len = 0;
+	(void)add_change(ms(10), kHigh, 3);  // released, bouncing
+	const std::size_t c = add_change(ms(1500), kLow, 3);
+	const std::size_t o = add_change(ms(100), kHigh, 2);
+	run_script();
+	zassert_equal(seen_count(), 4u, "events: %zu", seen_count());
+	zassert_false(g_seen[1].closed, "the release");
+	zassert_true(g_seen[2].closed);
+	zassert_false(g_seen[3].closed);
+	zassert_true(g_seen[1].ticks < g_seen[2].ticks);
+	zassert_true(g_seen[2].ticks >= g_stamp[c].before && g_seen[2].ticks <= g_stamp[c].after);
+	zassert_true(g_seen[3].ticks >= g_stamp[o].before && g_seen[3].ticks <= g_stamp[o].after);
+	zassert_equal(g_core.accepted_pulses() - accepted_before, 2u);
+	zassert_equal(pull_up_on(), kDevicePullup);
+	zassert_true(edge_interrupt_on());
 }

@@ -9,3 +9,9 @@ FitShow module, against the Watch" and "Pulse board alone on the device".
 - `pulse-2026-11-30-board-only.log`: board powered from the device's 3V3, `E` driven high by D7, `O` with the internal
   pull-up, FitShow and console unplugged, radio silent. 14:25–14:29: hands off, hold at rest, 30 squats, hold
   (Watch 81–83 in the holds).
+
+# Reed trace on the bike (2026-12-02)
+
+- `reed-trace-2026-12-02-breadboard.log`: debug build with `CONFIG_XBIKE_TRACE_RIDE`, the bike's reed through 1 kOhm to
+  D0 and GND, internal pull-up on. About 38 pedal revolutions: each pass gave two edges 90-120 ms apart, both read
+  `reed=0`; only 2 closures read `reed=1`. Cause and fix: `firmware/app/src/adapters/reed_gpio.cpp`, "Contact bounce".
