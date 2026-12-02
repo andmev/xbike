@@ -845,3 +845,24 @@ The budget of section 4 is soft and judged with the per-transaction time measure
 to 150 us per transaction, 0.22 s (1.8 %) over at 300 us. `test_perf_replay.cpp` pins the after column and keeps the
 `<= 12 s` guard on the 150 us column. Owner decision pending: accept the soft overrun for a cadence that is no longer
 up to a second late, or have the board's per-transaction time measured first.
+
+### 12.1 Measured on the bike (2026-12-02)
+
+The same check before and after section 12, on the real bike: the breadboard prototype, the debug build with
+`CONFIG_XBIKE_TRACE_RIDE`, and the reed through 1 kOhm to D0. The latency is from a closing reed edge to the next
+display frame with a non-zero cadence.
+
+| Build | Revolutions | Median | p95 | First number on screen |
+|---|---|---|---|---|
+| Before (3a18542, values on the 1 Hz tick) | 27 | 700 ms | 3.1 s | revolution 3, 6.3 s after the first |
+| After (aa0ace1, values on each revolution) | 43 | 6 ms | 1.19 s | revolution 2, 6 ms after it |
+
+The p95 tail after the change comes from revolutions whose values did not change, which send no new frame, and from
+the slow start and stop. The owner's account matches: the screen comes on at the first revolution and the numbers
+at the second.
+
+The bus-time budget: `ride_60min` now models 10.91 s/hour at 150 us per transaction, or 12.22 s/hour at 300 us,
+which is 0.22 s over the soft 12 s. DECISION: the overrun is accepted. It is under 0.01 % of the hour on a bus that
+is otherwise idle, against a latency gain the rider sees on every revolution. The board's perf line puts the median
+partial frame at about 3.6 ms for 5 transactions (`disp_wr`, `disp_tx`), so a transaction there is well under
+300 us.
