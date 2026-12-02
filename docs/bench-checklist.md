@@ -74,7 +74,8 @@ Two firmware images are used today (the files appear in `firmware/out/` after a 
 
 ## 2. Solder the display and the two buttons (FW3.7)
 
-Follow [`build-guide.md`](build-guide.md) A2, A3, A4 and A5 and keep [`wiring.svg`](wiring.svg) open. Summary
+Follow [`build-guide.md`](build-guide.md) stage A (breadboard) and stage B (perfboard) and keep
+[`wiring.svg`](wiring.svg) and [`perfboard.svg`](perfboard.svg) open. Summary
 (pins checked against `firmware/app/boards/xiao_ble.overlay` and `tasks/plan.md` 4.1; they agree):
 
 | Wire | From | To | Chip pin |
@@ -85,9 +86,12 @@ Follow [`build-guide.md`](build-guide.md) A2, A3, A4 and A5 and keep [`wiring.sv
 | Display SCL | **D5** | display SCL | P0.05, `i2c1` |
 | Button UP "+" | **D1** to GND, two **diagonal** legs | | P0.03, pull-up inside the chip |
 | Button DOWN "-" | **D2** to GND, two **diagonal** legs | | P0.28, pull-up inside the chip |
-| D0 (reed), D3 (reserved), 5V, everything else | **nothing** | | D0 = P0.02 stays empty on the bench |
+| Grip board `+` / `−` / `O` / `E` | 3V3 / GND / **D6** / **D7** | grip header | P1.11 (O), P1.12 (E); optional on the bench (build guide A4) |
+| Reed (D0) | one reed wire through 1 kΩ to **D0**, the other to GND | | P0.02, pull-up inside the chip; empty on the bench unless you try the reed (build guide A5) |
+| D3 (reserved), 5V, everything else | **nothing** | | |
 
-The board has one GND pad: all grounds meet on the **ground bus** (a bare wire soldered to GND), build guide A4.
+The board has one GND pad: all grounds meet on the **ground bus** (on the perfboard, a bare wire along row 19 on
+the back), build guide stage B.
 The display module has its own regulator and pull-ups: add no resistors.
 
 Steps:
@@ -100,9 +104,9 @@ Steps:
    it beeps all the time: you hold two legs of the same side; use the other diagonal.
 3. **Do**: solder button UP's pin wire to **D1** and button DOWN's pin wire to **D2**. **See**: nothing touches D0,
    D3 or the neighbouring pad. **If not**: re-melt and clean.
-4. **Do**: build the ground bus (build guide A4): the bare wire on the GND pad, away from the 3V3 pad, then the
-   three ground wires (display, UP, DOWN) onto it. Leave the fourth spot free for later. **See**: a bus that touches
-   nothing else. **If not**: bend it away from the 3V3 pad.
+4. **Do**: build the ground bus (build guide B2): the bare wire along row 19 on the back, then the ground wires
+   (XIAO GND, display GND, both buttons) onto it. **See**: a bus that touches nothing else, and GND to 3V3 does not
+   beep. **If not**: find the solder bridge to the 3V3 line.
 5. **Do (check with a multimeter before power, USB unplugged, continuity mode)**: write down each result.
 
 | # | Probes | Expected | Result |

@@ -4,76 +4,123 @@ Who this is for: you, with no electronics experience. We go slowly: **one action
 every stage.** If a check fails, **stop**. Do not go on. Write down what you see and ask for help (open an issue or
 ask the maintainer).
 
-The device is a small board with a **display** and **two buttons**. You set the resistance level of the bike on the
-device (press "+" or "−" to match the knob), and the board sends cadence and power to your Apple Watch.
+The device is a small board with a **display** and **two buttons**. It **replaces the bike's console**: the console
+is unplugged and put away, and the device reads the pedals from the bike's reed switch and the hands from the
+handlebar grips. You set the resistance level of the bike on the device (press "+" or "−" to match the knob), and
+the device sends cadence and power to your Apple Watch.
 
 The order of work matters, and it is deliberate:
 
-1. **Stage A, on the desk.** Solder the display and the two buttons, test everything from the USB cable. No bike, no
-   battery.
-2. **Stage B, on the bike.** Measure the bike's plug, build the Y adapter, connect it. Still powered from USB.
-3. **Stage C, battery, last.** Only when everything works. The battery is the dangerous part, so it comes last.
+1. **Stage A, on the desk, on a breadboard.** No soldering. Plug everything in with jumper wires and check it
+   from the USB cable: display, buttons, the grips, the Watch, the reed switch.
+2. **Stage B, on the desk, on a perfboard.** Solder the same circuit for good, one step at a time, with a
+   multimeter check after each step.
+3. **Stage C, on the bike.** Unplug the console, plug the reed switch and the grip board into the device. Still
+   powered from USB.
+4. **Stage D, battery, optional and last.** Not verified yet. The battery is the dangerous part, so it comes last.
 
-Wiring diagram (open it and keep it next to you at every soldering step): [`wiring.svg`](wiring.svg).
+Drawings (open them and keep them next to you):
 
-Bringing up the release-candidate firmware at the desk, step by step: [`bench-checklist.md`](bench-checklist.md).
+- [`wiring.svg`](wiring.svg): what connects to what.
+- [`perfboard.svg`](perfboard.svg): where each part sits on the perfboard (stage B).
 
-Firmware state today: the display and the two buttons are implemented and covered by simulator tests, in every
-build (`bench`, `debug`, `release`; the product line is `ble_only`). They have not been run on a board yet:
-the desk run is stage FW3.7 to FW3.9 of [`tasks/todo.md`](../tasks/todo.md), described in
-[`bench-checklist.md`](bench-checklist.md). If a check does not behave as written, report it (see "What to report"
-in A6). Steps marked FW4 or FW5 (the bike, the battery) are still ahead.
+Both are drawn by [`tools/docs/gen_wiring.py`](../tools/docs/gen_wiring.py); change the script, not the files.
+
+Bringing up the firmware at the desk, test by test: [`bench-checklist.md`](bench-checklist.md).
+
+State today: the console-free wiring in this guide was **verified on the real bike on 2026-12-02**, powered from
+USB: display, buttons, the grip celebration, cadence from the reed switch, cadence and power on the Watch. The
+battery (stage D) is **not verified yet** (stage FW5 of [`tasks/todo.md`](../tasks/todo.md)). If a check does not
+behave as written, report it (see "What to report" at the end).
 
 ---
 
 ## 0. What you need and the safety rules
 
-### Everything is already in hand
-Nothing has to be bought.
+### Parts and tools
 
 | Item | Purpose |
 |---|---|
 | Seeed XIAO nRF52840 (the "Sense" variant is fine). A second board stays sealed in its bag as a spare | the brain of the device |
-| 0.96" OLED display, 128×64, with 4 header pins (in order seen from the front: GND, VCC, SCL, SDA) | shows the level, cadence, power |
+| 0.96" OLED display SSD1306, 128×64, I2C, 4 header pins (in order seen from the front: GND, VCC, SCL, SDA) | shows the level, cadence, power |
 | 2 tactile buttons 12×12 mm, 4 legs each | "+" and "−" |
-| LiPo battery 1S 3.7 V 1500 mAh with a protection circuit (2 wires: red, black) | power, **soldered last** |
-| 2 male-to-female jumper wires (2.54 mm), one black and one red | the Y adapter in the bike plug |
-| 1 kΩ resistor | protects the board input from the bike |
-| Thin wire in at least two colours (about 1 m in total), a short bare wire (a cut resistor leg is fine) | wiring |
-| Soldering iron, solder, flux, heat-shrink tubing (2–3 mm and 5–6 mm), masking tape | soldering |
+| The grip pulse board **SH601-M1**, taken out of the console, with the handlebar grip cable still plugged into it | senses the hands on the grips |
+| 1 kΩ resistor (R1) | protects the D0 input on the reed line |
+| Solderless breadboard and male-to-male and male-to-female jumper wires | stage A |
+| Perfboard (2.54 mm), two 1×7 female header sockets, one 1×4 female socket for the display, 6 male header pins | stage B |
+| Thin insulated wire in black, red, yellow, green, blue, white, orange, purple; a piece of bare wire for the ground bus (a cut resistor leg is fine) | stage B |
+| Soldering iron, solder, flux, heat-shrink tubing, masking tape | soldering |
 | Multimeter ZL128B (auto-ranging) | checks |
-| USB-C cable to the Mac | flashing and power |
+| USB-C data cable to the Mac | flashing and power |
+| Optional, stage D: LiPo battery 1S 3.7 V 1500 mAh with a protection circuit (2 wires: red, black) | power without USB, **not verified yet** |
+
+### The XIAO pins
+
+Hold the XIAO **component side up, USB-C to the left**. Then:
+
+| Row | Pins, starting next to the USB connector |
+|---|---|
+| Top row | **5V, GND, 3V3, D10, D9, D8, D7** |
+| Bottom row | **D0, D1, D2, D3, D4, D5, D6** |
+
+**Never connect 5V to anything.** It is the raw USB voltage and would destroy the display, the grip board and the
+inputs.
+
+### All the connections
+
+| From | To | Notes |
+|---|---|---|
+| Display VCC | **3V3** | never 5V |
+| Display GND | **GND** | |
+| Display SDA | **D4** | |
+| Display SCL | **D5** | no resistors: the module has its own |
+| Button "+" (right on the box) | **D1**, other leg **GND** | internal pull-up, no resistor |
+| Button "−" (left on the box) | **D2**, other leg **GND** | internal pull-up, no resistor |
+| Grip board **+** | **3V3** | |
+| Grip board **−** | **GND** | |
+| Grip board **O** | **D6** (P1.11) | internal pull-up |
+| Grip board **E** | **D7** (P1.12) | the device switches the board on only while you ride |
+| Reed plug, one wire | **R1 1 kΩ → D0** (P0.02) | no polarity: either wire |
+| Reed plug, the other wire | **GND** | |
+| 5V, D3, D8, D9, D10 | nothing | |
+
+The reed switch is a plain contact, so it has no plus or minus. The device provides the pull-up on D0 itself
+(`CONFIG_XBIKE_REED_PULLUP`, on by default): no extra resistor to 3V3 is needed.
 
 ### Safety rules (read once, obey always)
-1. **Battery.** Red = "+", black = "−". If you swap them, the board burns out at once: it has no reverse-polarity
-   protection.
-2. **Nothing on the 5V pin.** The display takes power from the **3V3** pin only, never from 5V and never from a
-   battery pad.
-3. **While soldering, USB is unplugged and the battery is not connected.** You plug USB in only for the checks
-   that say so.
-4. Bare battery wire ends must never touch each other. Tape the ends, one at a time.
-5. Charge only indoors, not next to a radiator, and do not seal the box tight.
-6. Soldering iron: 320–350 °C. Touch a pad for no longer than 3 seconds, or it will lift off the board.
-7. A button connects a pin to GND and nothing else. Never connect a button to 3V3 or 5V.
-8. If anything smells hot or a part gets warm by itself: unplug USB, stop, ask.
+1. **Nothing on the 5V pin.** The display and the grip board take power from the **3V3** pin only, never from 5V
+   and never from a battery pad.
+2. **While soldering or rewiring, USB is unplugged and the battery is not connected.** You plug USB in only for the
+   checks that say so.
+3. A button connects a pin to GND and nothing else. Never connect a button to 3V3 or 5V.
+4. Soldering iron: 320–350 °C. Touch a pad for no longer than 3 seconds, or it will lift off the board.
+5. If anything smells hot or a part gets warm by itself: unplug USB, stop, ask.
+6. **Battery (stage D only).** Red = "+", black = "−". If you swap them, the board burns out at once: it has no
+   reverse-polarity protection. Bare battery wire ends must never touch each other: tape the ends, one at a time.
+   Charge only indoors, not next to a radiator, and do not seal the box tight.
 
-### Soldering basics (for the small board)
+### Soldering basics
 - Fix the board and the wire so they cannot move (a "third hand", or tape to the table).
 - **Tinning** means coating a clean wire end with a little solder first. Strip 2–3 mm of insulation, touch it with
-  the hot iron and add a tiny amount of solder until the copper is shiny and wet. Do the same on the pad. Then
-  touch the two together with the iron: the solder flows and joins them in about 2 seconds.
+  the hot iron and add a tiny amount of solder until the copper is shiny and wet. Then touch the wire to the pad
+  with the iron: the solder flows and joins them in about 2 seconds.
 - Use **flux** on every joint. Use **very little solder**: a joint is a small shiny cone, not a ball.
-- The pads are close together. **A blob of solder between two neighbouring pads is a short circuit.** After every
-  joint look at it with a bright light, ideally with a magnifier or a phone camera zoomed in.
+- **A blob of solder between two neighbouring holes is a short circuit.** After every joint look at it with a
+  bright light, ideally with a magnifier or a phone camera zoomed in.
 - Let a joint cool for 5 seconds without moving it. Then pull the wire gently: it must not move.
+
+### The multimeter
+- **Continuity** is the mode with the speaker symbol: the meter beeps when the two probes are joined by a wire.
+  Always with USB unplugged.
+- **Resistance** (Ω) shows a number; the reed path through R1 reads about 1 kΩ.
 
 ---
 
-# Stage A. On the desk (USB power only, no bike, no battery)
+# Stage A. On the desk, on a breadboard (USB power, no soldering)
+
+Everything in this stage is plugged in, so a mistake costs nothing. Unplug USB before you move any wire.
 
 ## A1. First power-up and flashing
-
-This was already done once on your board, so this section is a reminder.
 
 1. Connect USB-C to the Mac. The small LED shows the board is alive.
 2. To flash a program, the board must be in its **update mode**: a drive named **XIAO-SENSE** (or **XIAO BOOT**)
@@ -85,9 +132,9 @@ This was already done once on your board, so this section is a reminder.
      `firmware/scripts/flash.sh <file.uf2>`. The script restarts the board into the update mode by itself and
      copies the file. It does **not** work with the factory program or with a release build: use the double press
      then, or run the script with `--wait 30` and double-press RESET while it waits.
-   - **Both buttons held for 10 seconds** (any current build, after the buttons are soldered). This is for the
+   - **Both buttons held for 10 seconds** (any current build, once the buttons are connected). This is for the
      finished box, where RESET is hard to reach. The display counts down the last 5 seconds (`UPDATE IN 5` to
-     `1`). It is implemented but its first run on a board is stage FW3.8.
+     `1`).
 3. Copy the file `firmware/out/ble_only-bench.uf2` (the "bench" build, made with
    `firmware/scripts/build.sh ble_only bench`) onto the drive, or flash it with the script. The board restarts
    by itself.
@@ -98,323 +145,227 @@ without pulses), but the display turns off 60 seconds after the last pulse, so o
 never turns off**. To see the display turn off and wake again, flash the **release build** (nothing pedals
 there) or the debug build.
 
-**Check:** the board restarts and, on the Apple Watch, "Xbike" appears under Health Devices.
+## A2. Display on the breadboard
 
----
+1. USB unplugged. Push the XIAO into the breadboard across the centre gap, so that each pin has its own column.
+2. Push the display in, or connect it with four jumper wires: **VCC → 3V3, GND → GND, SDA → D4, SCL → D5**.
+3. Plug in USB.
 
-## A2. Solder the display
+**Check:** the display shows the boot mark, then the ride screen. If it stays dark: SDA and SCL swapped, or VCC
+not on 3V3 (see "If something does not work").
 
-Look at [`wiring.svg`](wiring.svg), the "A2 Display" part. Four wires, four pins:
-
-| Display pin (front view, left to right) | Goes to the board pin |
-|---|---|
-| GND | **GND** (through the ground bus, step A4) |
-| VCC | **3V3** (right row, third from the top) |
-| SCL | **D5** (left row, sixth from the top) |
-| SDA | **D4** (left row, fifth from the top) |
-
-The board seen from above with USB-C at the top: left column from top to bottom **D0, D1, D2, D3, D4, D5, D6**;
-right column from top to bottom **5V, GND, 3V3, D10, D9, D8, D7**.
-
-The display has its own 3.3 V regulator (the small part marked 662K) and its own 4.7 kΩ resistors on the bus. You
-add **no** resistors and **no** capacitors. Its I2C address is 0x3C (the number 0x78 printed on it is the same
-address in another notation).
-
-**Choose how the wires meet the display's header pins.** Pick one:
-- **Female jumper ends (easiest, no soldering on the display).** Take four jumper wires, cut off the male ends,
-  and solder the cut ends to the board. The female ends push onto the display's header pins. Good for the first
-  test; the connection can wobble, so fix it with tape in the box.
-- **Soldering to the header pins.** Solder four wires straight onto the pins that are already on the display.
-  A firmer connection for the final box.
-
-**Wire length:** about **8–10 cm** each, so that the display can sit in the lid of a box later. Use four wires in
-four different colours, and put a tape flag with the name (GND, VCC, SCL, SDA) on the display end of each.
-
-Steps, one at a time:
-
-1. USB unplugged. Cut the four wires, 8–10 cm each. Strip 2–3 mm at both ends.
-2. Tin both ends of every wire (see "Soldering basics").
-3. Tin the board pads you need now: **3V3, D4, D5** (not GND yet: that is step A4). Use very little solder and do
-   not let a pad touch the next one.
-4. Solder **VCC → 3V3**. Look at the joint. Is there any solder touching the **GND** or **D10** pad next to it?
-   If yes, remove it with the iron before going on.
-5. Solder **SDA → D4**. Look: nothing between D4 and D3 or D5.
-6. Solder **SCL → D5**. Look: nothing between D5 and D4 or D6.
-7. Attach the **GND** wire to the display, and leave its other end free for now (it goes to the ground bus in A4).
-   Attach the display ends of the other three wires the same way (header pins or female ends).
-8. Pull each wire gently. None may move.
-
-**Check (multimeter on continuity, the symbol with the speaker, USB unplugged):**
-- A tape-flagged wire's display end ↔ its board pad: **beeps** (VCC↔3V3, SDA↔D4, SCL↔D5).
-- **3V3 ↔ the GND pad: must NOT beep.**
-- **D4 ↔ D5: must NOT beep.**
-
-If a check fails, stop. Most often it is a solder blob between two pads.
-
----
-
-## A3. Solder the two buttons
-
-Look at [`wiring.svg`](wiring.svg), the "A3 Two buttons" part.
+## A3. Buttons on the breadboard
 
 A 12×12 mm tactile button has **four legs**. Inside, the two legs on one side are already joined to each other,
 and the two legs on the other side are joined to each other. Pressing the button joins one side with the other.
-That is why you must use **two legs that are diagonal to each other** (for example top-left and bottom-right):
-that pair is always the switch, whichever way the button is turned. Two legs on the same side would be joined
-all the time, which is useless.
+Use **two legs that are diagonal to each other** (for example top-left and bottom-right): that pair is always the
+switch, whichever way the button is turned.
 
-**Find the right legs with the multimeter** (continuity mode, before soldering anything):
-1. Put one probe on one leg and the other probe on a **diagonal** leg.
-2. The meter must be **silent while the button is not pressed** and **beep only while you press it**. That pair
-   is your switch. If it beeps all the time, you have two legs of the same side: try the diagonal one.
-3. Mark the pair you will use with a dot of marker on the button.
+**Find the right legs with the multimeter** (continuity mode): one probe on a leg, the other on the **diagonal**
+leg. The meter must be **silent while the button is not pressed** and **beep only while you press it**. Mark the
+pair with a dot of marker.
 
-You need two wires per button: one to a board pin, one to the ground bus. About **8–10 cm** each, in two colours
-you can tell apart; flag them "UP pin", "UP gnd", "DOWN pin", "DOWN gnd".
+1. USB unplugged. Button **"+"**: one leg of the pair to **D1**, the diagonal leg to **GND**.
+2. Button **"−"**: one leg of the pair to **D2**, the diagonal leg to **GND**.
+3. Plug in USB.
 
-Steps for **button UP ("+")**:
-1. Cut two wires, strip and tin both ends. Tin the two diagonal legs lightly.
-2. Solder wire 1 to one leg and wire 2 to the diagonal leg. Hold each joint still for 5 seconds.
-3. Solder the other end of wire 1 to the board pad **D1**. Look at the joint: nothing between D1 and D0 or D2.
-4. Leave the other end of wire 2 free for now (it goes to the ground bus in A4).
+**Check:** "+" raises the level by one, "−" lowers it by one, always between 1 and 16. Holding a button repeats the
+step four times a second after about 0.6 s. If the display is off, the first press only wakes it.
 
-Steps for **button DOWN ("−")**: the same, but wire 1 goes to **D2**. Look: nothing between D2 and D1 or D3.
+## A4. The grip board and the celebration
 
-The pad **D3** stays empty: it is reserved for a third button that is not fitted in this build.
+1. USB unplugged. Leave the handlebar grip cable plugged into the grip board.
+2. Connect its four-pin header **+ E O −** with female jumper wires: **+ → 3V3, − → GND, O → D6, E → D7**.
+3. Plug in USB, wait for the bench build to start pedalling (about 20 s), then take hold of both grips.
 
-**Check (continuity, USB unplugged):**
-- Button UP: board pad **D1** ↔ the free end of its ground wire: **silent**; **beeps only while the button is
-  pressed**.
-- Button DOWN: board pad **D2** ↔ the free end of its ground wire: **silent**; **beeps only while pressed**.
-- **D1 ↔ D2: must NOT beep**, pressed or not.
+**Check:** within about 1–2 seconds the display shows the short animation of two raised hands, then the ride screen
+again. It does not play again for 10 minutes, and never with hands off. The board is powered only while a ride is
+active: D7 switches it on, and nothing about the grips is sent to the Watch.
 
----
+## A5. The reed switch on the breadboard
 
-## A4. The common ground (one GND pin, many wires)
+You can try the real reed switch before stage C with a spare reed switch or a long pair of wires to the bike.
+**Use tinned wire ends** (or jumper pins), never loose copper strands: on the first try a loose strand in the
+breadboard lost contact and the pulses stopped.
 
-Look at the panel "A4 Common ground" in [`wiring.svg`](wiring.svg).
+1. USB unplugged. One reed wire → **R1 1 kΩ** → **D0**. The other reed wire → **GND**. Either way round.
+2. Flash the **debug build** (real reed input, no simulated pedalling):
+   `firmware/scripts/build.sh ble_only debug`, then `firmware/scripts/flash.sh firmware/out/ble_only-debug.uf2`.
+3. Close the reed switch (a magnet, or the pedals turning).
 
-The board has **only one GND pin** (right column, second from the top), but four wires must end on it: the display
-GND, the ground of button UP, the ground of button DOWN, and, later, the ground of the reed branch (stage B). You
-solve this with a **ground bus**: one short piece of bare wire soldered to the GND pad, and every ground wire is
-soldered onto that bare wire.
+**Check:** two closings within 10 seconds start a ride: the display wakes and cadence appears.
 
-Steps, one at a time:
-1. Take a piece of bare solid wire about **3 cm** long (a cut-off resistor leg works). Straighten it.
-2. Tin the GND pad lightly. Solder one end of the bare wire to it, so that the wire lies along the board edge,
-   **not touching any other pad** (the 3V3 pad is next to GND: keep the wire away from it; if needed, bend the
-   wire up and away from the board).
-3. Tin the bare wire along its length in three or four places, about 5 mm apart.
-4. Solder the display's GND wire onto the first spot on the bus.
-5. Solder button UP's ground wire onto the second spot.
-6. Solder button DOWN's ground wire onto the third spot.
-7. Leave the fourth spot free for the reed ground in stage B.
-8. Look at the whole bus: no blob joins two spots, and the bus touches nothing else.
-9. Slide heat-shrink over the bus and its joints only after the checks below, and after stage B if you prefer
-   (you can also cover it with a layer of tape for now).
+## A6. First light and the Watch
 
-An alternative without a bare wire: twist the stripped ends of all the ground wires together, tin the twist as
-one joint, and run one more wire from that joint to the GND pad. Insulate the joint with heat-shrink.
-
-**A5 comes next. Do not plug in USB yet.**
-
----
-
-## A5. Checks before the first power-up
-
-USB is still **unplugged**. Multimeter on continuity (the speaker symbol). Do each check and write down the result.
-
-| # | Probes | Expected |
-|---|---|---|
-| 1 | **3V3 pad ↔ GND pad** | **no beep** (a beep means a short circuit: stop and find the blob) |
-| 2 | **5V pad ↔ GND pad** | no beep |
-| 3 | Button UP: **D1 ↔ GND pad** | beeps **only while pressed** |
-| 4 | Button DOWN: **D2 ↔ GND pad** | beeps **only while pressed** |
-| 5 | **D4 (SDA) ↔ D5 (SCL)** | no beep |
-| 6 | **D4 (SDA) ↔ GND pad** | no beep |
-| 7 | **D5 (SCL) ↔ GND pad** | no beep |
-| 8 | **D4 or D5 ↔ 3V3 pad** | no beep |
-| 9 | display VCC wire end ↔ 3V3 pad; display GND wire end ↔ GND pad | beeps |
-
-**If any check fails, stop.** Do not plug in USB. Look at the joints under a bright light and compare with the
-diagram.
-
----
-
-## A6. First light with the bench firmware
-
-1. Flash the bench build (A1). It contains the display and the button program (all current builds do). If the
-   display stays dark, see the troubleshooting table at the end: wiring first. The LED still flashes green once
-   at boot (red blinks instead if the battery is below 3.50 V; no battery is fitted yet).
-2. Connect USB-C to the Mac, with the display and buttons soldered and checks A5 passed.
-
-What you should see with the finished bench firmware (specification in [`tasks/plan.md`](../tasks/plan.md),
-section 5):
+What you should see with the bench build:
 
 - **The display lights up** and shows the **ride screen**: the **level** in large digits, **cadence** (rpm) and
   **power** (W) in smaller digits, a battery symbol and a Bluetooth symbol (connected or not). No flicker.
-- At the start of simulated pedalling the level is shown inverted with the word **LEVEL?** for 15 seconds, or until
-  you press a button.
-- **Button UP:** level +1. **Button DOWN:** level −1. Always between 1 and 16. **Holding** a button repeats the
-  step four times a second after about 0.6 s.
-- If the display is **off**, the first press only **wakes** it and does not change the level.
+- At the start of pedalling the level is shown inverted with the word **LEVEL?** for 15 seconds, or until you
+  press a button.
 - **Both buttons held for 2 seconds:** the information screen.
 - **Both buttons held for 10 seconds:** the board restarts into the update mode and the drive appears on the Mac.
-- Full brightness for 30 seconds after a press, then dimmed; it goes off 60 seconds after the simulated pedalling
-  stops, and a button wakes it again.
-- The Apple Watch still lists "Xbike" and shows cadence while you press buttons quickly.
+- Full brightness for 30 seconds after a press, then dimmed; it goes off 60 seconds after pedalling stops, and a
+  button wakes it again.
 
-**Check:** press each button 50 times (the acceptance of stage FW3.8 in [`tasks/todo.md`](../tasks/todo.md)): the
-level changes by exactly one per press, never twice.
+**Pairing with the Apple Watch (once).** The device advertises **only while you pedal** (or while the bench build
+pedals by itself).
+
+1. Pedal (or wait for the bench build). On the Watch open **Settings → Bluetooth**, and under **Health Devices**
+   tap **Xbike**.
+2. To see power during a workout: in the **Workout** app open **Indoor Cycle → ⋯ → Workout Views**, and enable a
+   view that shows **power**.
+
+**Check:** in an Indoor Cycle workout the Watch shows cadence and power, and power follows the level you set with
+the buttons. Press each button 50 times: the level changes by exactly one per press, never twice.
 
 **Faking a pedal turn with a wire (optional, only for starting a ride without pedalling, for example on the
-release build where nothing pedals).** Touch a wire, bare at both ends, between pad **D0** and the **GND pad**
-(or the ground bus) for about half a second, release, and do it again within 10 seconds. Safe: D0 is an input
-that the firmware holds high with its own pull-up (`CONFIG_XBIKE_REED_PULLUP=y`, the default); touching it to
-GND is exactly what the reed switch does, and draws about 0.23 mA only while the wire touches. Never touch D0 to
-3V3 or 5V, do not do it while the Y adapter is connected to the bike, and keep the other end of the wire away from
-D1 and D2 (the buttons). What happens: each touch is one accepted pulse (the firmware ignores a second closing
-within 100 ms and needs the line to open between pulses, so contact chatter counts once, and a touch longer than
-5 s parks the input until it opens). Two accepted pulses within 10 s make the device ACTIVE: it starts
-advertising, and the display wakes for the ride. The cadence this gives is meaningless (two pulses seconds apart); it
-is a way to wake the device, not to measure anything.
-
-**What to report if it does not work:**
-- what you see on the display (nothing, a faint glow, garbage, a frozen picture), with a photo;
-- the results of checks A5 (which number failed);
-- whether the board's LED is on and whether the Mac sees the board;
-- a photo of both sides of the board before power was applied.
+release build where nothing pedals).** Touch a wire, bare at both ends, between pin **D0** and **GND** for about
+half a second, release, and do it again within 10 seconds. Safe: D0 is an input that the firmware holds high with
+its own pull-up (`CONFIG_XBIKE_REED_PULLUP=y`, the default); touching it to GND is exactly what the reed switch
+does, and draws about 0.23 mA only while the wire touches. Never touch D0 to 3V3 or 5V, do not do it while the reed
+switch is connected, and keep the other end of the wire away from D1 and D2 (the buttons). What happens: each touch
+is one accepted pulse (the firmware ignores a second closing within 100 ms and needs the line to open between
+pulses, so contact chatter counts once, and a touch longer than 5 s parks the input until it opens). Two accepted
+pulses within 10 s make the device ACTIVE: it starts advertising, and the display wakes for the ride. The cadence
+this gives is meaningless; it is a way to wake the device, not to measure anything.
 
 ---
 
-# Stage B. On the bike (still powered from USB)
+# Stage B. The perfboard (soldered, still on the desk)
 
-Do stage B only after the checkpoint of stage A: level from buttons, screens, cadence on the Watch, all from USB.
+Do stage B only after everything in stage A works. Keep [`perfboard.svg`](perfboard.svg) open. USB is unplugged
+for the whole stage, except for the last check.
 
-## B1. Measuring the bike's plug (10 minutes, no soldering)
+## The layout
 
-This decides whether an extra 1 MΩ resistor is needed.
+Columns are letters from the left (A, B, C … Z, AA, AB …), rows are numbers from the top. Component side up.
 
-**What we measured on this bike** (inSPORTline Xbike Max, 2026-11-29): the line holds about **3.05 V even while
-the console sleeps** (this is called **Variant A**), so the extra resistor is **not needed**; and the reed switch
-gives **1 pulse per pedal revolution**. If you build this on the same bike, you can repeat the measurement as a
-check. **For another bike, do the measurement below and decide from the table.**
+| Part | Where |
+|---|---|
+| XIAO | in two 1×7 female sockets, **row 3** (5V … D7) and **row 9** (D0 … D6), starting at the **leftmost column** (A … G), USB to the left |
+| Display socket | **row 2**, columns **N, M, L, K = GND, VCC, SCL, SDA** |
+| Buttons | below the display, "−" on the left, "+" on the right, legs on a diagonal |
+| R1 1 kΩ | standing in **column AA, rows 12–16** |
+| Header pins | **row 21**: 2 pins for the reed plug, 4 pins for the grip board (**+ E O −**) |
+| Ground bus | a bare wire along **row 19**, on the back |
+
+So the XIAO's GND is at B3, 3V3 at C3, and 5V at A3 (nothing goes there).
+
+## The ten insulated wires
+
+| # | Colour | From | To |
+|---|---|---|---|
+| 1 | black | XIAO GND | ground bus |
+| 2 | black | display GND | ground bus |
+| 3 | red | 3V3 | display VCC |
+| 4 | red | 3V3 | grip header + |
+| 5 | yellow | D4 | display SDA |
+| 6 | green | D5 | display SCL |
+| 7 | blue | D1 | button "+" |
+| 8 | white | D2 | button "−" |
+| 9 | orange | D6 | grip header O |
+| 10 | purple | D7 | grip header E |
+
+On the back: D0 to the top of R1, the bottom of R1 to one reed pin, the other reed pin to the bus, the grip
+header − to the bus, and the other leg of each button to the bus.
+
+## B1. Sockets
+
+Solder the two 1×7 XIAO sockets (rows 3 and 9) and the 1×4 display socket (row 2). The XIAO is **not** in its
+sockets while you solder.
+
+**Check (continuity):** no two neighbouring socket pins beep, in all three sockets.
+
+## B2. Ground bus
+
+Lay the bare wire along row 19 on the back and solder it every few holes. Solder wires 1 (XIAO GND) and 2
+(display GND) to it.
+
+**Check (continuity):** XIAO GND socket pin ↔ display GND socket pin **beeps**. GND ↔ 3V3 and GND ↔ 5V **do not
+beep**.
+
+## B3. 3V3, SDA, SCL
+
+Solder wire 3 (red, 3V3 → display VCC), wire 5 (yellow, D4 → SDA) and wire 6 (green, D5 → SCL).
+
+**Check (continuity):** each wire beeps end to end. **3V3 ↔ GND must NOT beep.** D4 ↔ D5 must not beep.
+
+## B4. Buttons
+
+Solder the two buttons below the display, on their diagonal legs. Wire 7 (blue, D1 → "+"), wire 8 (white,
+D2 → "−"); the other leg of each button goes to the bus.
+
+**Check (continuity):** D1 ↔ GND beeps **only while "+" is pressed**; D2 ↔ GND only while "−" is pressed;
+D1 ↔ D2 never.
+
+## B5. R1, reed header, grip header
+
+Solder R1 standing in column AA, rows 12–16, and the six header pins in row 21. On the back: D0 → top of R1, bottom
+of R1 → one reed pin, the other reed pin → bus, grip − → bus. Then wire 4 (red, 3V3 → grip +), wire 9 (orange,
+D6 → O) and wire 10 (purple, D7 → E).
+
+**Check (multimeter):** D0 ↔ the reed pin joined to R1 reads **about 1 kΩ**; D6 ↔ O **beeps**; D7 ↔ E **beeps**;
+the other reed pin ↔ GND beeps; 3V3 ↔ GND still does not beep.
+
+**Last check (USB plugged in):** put the XIAO and the display in their sockets, plug in USB, and repeat A6 with the
+bench build. Then plug the grip board into its header and repeat A4.
+
+---
+
+# Stage C. On the bike (still powered from USB)
+
+## C1. Unplug the console and store it
 
 1. Find the **red 2-pin plug** between the console and the frame. Unplug it.
-2. Set the multimeter to **DC voltage**. On a meter with a dial choose the 20 V range. An auto-ranging meter (such
-   as the ZL128B) has no ranges to choose: when the **V** symbol is lit and the screen says **DC**, it is ready.
-3. Press any button on the console to wake it.
-4. Put the probes on the **two pins of the half that goes to the console**. Write down the number (for example
-   "3.01 V").
-   - If the number is negative, swap the probes. The pin where the **black probe** sits when the number is
-     positive is **GROUND (GND)**. The other pin is **SIGNAL**.
-   - **If the meter shows no minus sign either way** (some auto-ranging meters hide it), find ground another way:
-     take the batteries out of the console, switch the meter to continuity (speaker symbol) and touch one probe
-     to the **"−" contact of the battery compartment** (the spring) and the other to each plug pin in turn. The
-     pin that beeps is **GND**.
-5. Leave the console for **5 minutes** (it goes to sleep) and measure again.
-6. Photograph the plug and record both numbers.
+2. Take the grip board out of the console with the handlebar grip cable still plugged into it (already done on
+   this bike), and take the console off.
+3. Put the console and its boards in a bag and keep them: the bike can go back to stock at any time.
 
-| Result | What it is | What to do |
-|---|---|---|
-| Both awake and asleep ≈ 3 V | **Variant A** | the 1 MΩ resistor is **not needed** (this bike) |
-| Awake ≈ 3 V, asleep ≈ 0 V | **Variant B** | a 1 MΩ resistor from D0 to 3V3 is needed (step B4) |
-| Number above 3.4 V | stop | solder nothing, ask for help |
+From now on only one half of the red plug matters: **the half that comes from the flywheel** (the reed switch).
 
-## B2. Mark the ground pin
+**Check (continuity, device not connected):** across the two pins of the flywheel half, **no beep with the pedals
+still** (or a steady beep if the magnet happens to rest on the reed: turn the pedals a little); turn the pedals
+slowly: **one beep per pedal turn** on this bike.
 
-On the console half of the plug, put a dot of permanent marker (or a strip of tape) on the plastic right next to
-the **GND** pin you just found. From now on: **black wire = GND = the marked pin; red wire = SIGNAL = the other
-pin.**
+## C2. Connect the reed and the grips
 
-Try the jumper wires: the male pin must sit firmly in the half with sockets, and the female end firmly on the half
-with pins. If an end wobbles, squeeze the female contact slightly or use another wire.
+1. USB unplugged. Push the flywheel half of the red plug onto the two **reed header pins** (row 21). Either way
+   round: the reed switch has no polarity.
+2. Push the grip board's header **+ E O −** onto the grip header, matching the names (+ to +, E to E, O to O,
+   − to −). The grip cable stays plugged into the grip board.
+3. Wrap the connections with tape so vibration cannot pull a pin out. Jumper and header pins have no latch; the
+   tape is the latch.
 
-## B3. The Y adapter from two jumper wires (the bike cable is not cut)
+**Check (continuity, USB unplugged):** D0 ↔ GND reads about 1 kΩ **only while the magnet closes the reed**
+(turn the pedals slowly), and is open otherwise.
 
-Look at the "B Y adapter" part of [`wiring.svg`](wiring.svg).
+## C3. First ride from USB power
 
-Idea: the bike's red plug stays unplugged, and two jumper wires bridge its two halves. In the middle of each
-jumper a branch wire is soldered on and goes to our board. The console still sees the reed switch as before.
-
-```
- console half                                   reed-switch half
-  GND pin (marked) ───── black jumper ──┬────────── one pin
-  SIGNAL pin ─────────── red jumper ────│──┬─────── the other pin
-                                        │  │
-                              black branch  white/yellow branch (~15–20 cm)
-                                        ▼  ▼
-                                      to the board: GND and SIGNAL
-```
-
-**Does polarity matter?**
-- **On the console half: yes.** The black jumper must be on the pin you marked as GND, the red one on the other
-  pin. If they are swapped, nothing burns, but the board will not see the pulses.
-- **On the reed-switch half: no.** The reed switch is a plain contact with no plus or minus. The two jumpers can go
-  on its two pins either way round. Just make sure each jumper sits on its own pin and the two do not touch.
-
-Steps:
-
-1. Take one **black** and one **red** male-to-female jumper wire.
-2. In the middle of the black jumper, remove about 5 mm of insulation **without cutting the copper** (score the
-   insulation all the way round in two places with a knife and peel the ring off).
-3. Cut a black branch wire of about 20 cm. Strip 5 mm at one end, wrap it around the bare spot, solder it, and
-   cover the joint with heat-shrink or tape. Put a flag of tape on the far end and write **GND** on it.
-4. Do the same with the red jumper and a white or yellow branch wire. Flag the far end **SIGNAL**.
-5. Plug in: black jumper onto the **marked GND pin** of the console half, its other end onto either pin of the
-   reed-switch half. Red jumper onto the two remaining pins.
-6. Wrap the whole joint (both halves and the jumper ends) with tape so vibration cannot pull a pin out and bare
-   metal cannot touch. Jumper pins have no latch; the tape is the latch.
-
-**Check (multimeter, continuity, board not connected yet):**
-- Black branch end ↔ the marked GND pin of the console half: it beeps.
-- White/yellow branch end ↔ the other pin of the console half: it beeps.
-- Black branch ↔ white/yellow branch with the pedals still: **no beep**. Turn the pedals slowly: it beeps once per
-  pass of the magnet (that is the reed switch closing; on this bike it is once per pedal turn).
-- The console shows speed when you turn the pedals, as before.
-
-## B4. Branch to the board
-
-USB unplugged. Look at the main drawing in [`wiring.svg`](wiring.svg), the left side.
-
-1. Put the **1 kΩ resistor** in the break of the white/yellow (SIGNAL) wire: wire → resistor → short wire →
-   board pad **D0**. Insulate the resistor with heat-shrink.
-2. Solder the black (GND) branch to the **fourth spot of the ground bus** (step A4). Not to a second pad: the board
-   has only one GND pin.
-3. Solder nothing to **5V** or to any other pin.
-4. **Variant B only:** a 1 MΩ resistor between **D0** and **3V3**. This bike does not need it.
-
-**Check (continuity, USB unplugged):**
-- **D0 ↔ GND pad: no beep** (with the pedals still).
-- **3V3 ↔ GND pad: no beep.**
-
-## B5. First ride from USB power
-
-1. Plug the Y adapter into the bike's plug as in B3. Connect USB-C from the Mac to the board.
-2. Pedal slowly: with the bench build you would see simulated pedalling, so flash the **debug build** (real reed,
-   display and buttons, USB console) for the bike:
+1. Flash the **debug build** (real reed, display and buttons, USB console):
    `firmware/scripts/build.sh ble_only debug`, then `firmware/scripts/flash.sh firmware/out/ble_only-debug.uf2`.
-3. The display wakes on the first pedal turn (from firmware stage FW4.2).
+2. Pedal. The display wakes on the second pedal turn.
+3. Start an Indoor Cycle workout on the Watch (pairing: A6).
 
 **Check:** one pedal turn is one count: 100 slow turns counted by hand give 100 on the device (stage FW4.2). The
-cadence on the device and on the Watch matches the console within about 2 rpm.
+Watch shows cadence and power; taking hold of the grips plays the celebration.
 
 ---
 
-# Stage C. Battery, last ⚠️
+# Stage D. Battery (optional, NOT VERIFIED YET) ⚠️
 
-Only when stages A and B work, with the Watch and the bike. Look at the "C LAST step" panel of
-[`wiring.svg`](wiring.svg). The **BAT+** and **BAT−** pads are on the **back** of the board (small gold squares
-with labels).
+This stage has **not been verified yet** (stage FW5 of [`tasks/todo.md`](../tasks/todo.md)). Until then, run the
+device from USB. Do it only when stages A to C work. Look at the battery panel of [`wiring.svg`](wiring.svg). The
+**BAT+** and **BAT−** pads are on the **back** of the XIAO (small gold squares with labels).
 
 1. **Disconnect USB.**
 2. If the battery wires end in a plug, cut **one wire at a time** (red first, tape it, then black). Never cut both
    wires at once: the scissors would short the battery.
-3. Multimeter on 20 V DC: red probe on the red wire, black probe on the black wire. It must read **+3.3 … +4.2 V**
-   (with a plus sign). If it reads negative, the wire colours are swapped: stop and ask for help.
+3. Multimeter on DC voltage: red probe on the red wire, black probe on the black wire. It must read
+   **+3.3 … +4.2 V** (with a plus sign). If it reads negative, the wire colours are swapped: stop and ask for help.
 4. Strip 2 mm of each wire, apply flux, tin them.
 5. Tin the BAT+ and BAT− pads.
-6. Slide heat-shrink onto the wires beforehand (if it slips onto the pad that is not a disaster, but tape the joint).
+6. Slide heat-shrink onto the wires beforehand.
 7. **Red → BAT+.** Check the label once more. Solder.
 8. **Black → BAT−.** Solder.
 9. Check that there is no solder blob between the pads.
@@ -436,14 +387,17 @@ Charge indoors only.
 
 | Symptom | Check in this order |
 |---|---|
-| **Display dark** | 1. Is a current bench, debug or release build flashed (all contain the display program)? 2. VCC wire end ↔ 3V3 pad beeps, GND wire end ↔ GND pad beeps (USB unplugged). 3. SDA is on **D4** and SCL on **D5**, not swapped. 4. Display pins in the right order: GND, VCC, SCL, SDA seen from the front. 5. Wires from female ends pushed fully onto the header pins. 6. Measure 3.3 V between the 3V3 pad and the GND pad with USB connected. |
-| **Display shows garbage or a frozen picture** | Almost always SDA and SCL swapped, or a loose wire; re-check A2. A long wire (over about 15 cm) can also disturb it: shorten. Report with a photo. |
-| **A button does nothing** | USB unplugged: does the pin ↔ GND pad beep **only while pressed**? If it beeps always, you used legs of the same side (A3). If it never beeps, a joint is cold: re-solder. Is the right button on D1 (UP) and D2 (DOWN)? The first press with the display off only wakes it. |
-| **A button acts twice** | Contact bounce is handled by the firmware (20 ms debounce, implemented in FW3.1). Report it with how fast you pressed; check the joint is firm and the leg pair is correct. |
-| **The Watch does not list "Xbike"** | Is the board running (display or LED)? Open Health Devices on the Watch and look again. Is another phone or Mac connected to it? Reflash the bench build (A1). |
-| **No cadence on the bike** | USB connected and the debug build flashed? Black jumper on the **marked GND pin**? D0 ↔ GND must not beep with the pedals still, and must beep once per turn when the magnet passes (B3 check). Repeat the B3 and B4 checks. Is the 1 kΩ resistor in the SIGNAL wire? |
+| **Display dark** | 1. Is a current bench, debug or release build flashed (all contain the display program)? 2. VCC ↔ 3V3 beeps, display GND ↔ GND beeps (USB unplugged). 3. SDA is on **D4** and SCL on **D5**, not swapped. 4. Display pins in the right order: GND, VCC, SCL, SDA seen from the front. 5. The display fully pushed into its socket. 6. Measure 3.3 V between 3V3 and GND with USB connected. |
+| **Display shows garbage or a frozen picture** | Almost always SDA and SCL swapped, or a loose wire; re-check B3. A long wire (over about 15 cm) can also disturb it: shorten. Report with a photo. |
+| **A button does nothing** | USB unplugged: does the pin ↔ GND beep **only while pressed**? If it beeps always, you used legs of the same side (A3). If it never beeps, a joint is cold: re-solder. Is "+" on D1 and "−" on D2? The first press with the display off only wakes it. |
+| **A button acts twice** | Contact bounce is handled by the firmware (20 ms debounce). Report it with how fast you pressed; check the joint is firm and the leg pair is correct. |
+| **No celebration on the grips** | Only during a ride, and at most once per 10 minutes. Grip header matched by name (+ 3V3, − GND, O D6, E D7)? D6 ↔ O and D7 ↔ E beep (B5)? Grip cable fully plugged into the grip board? |
+| **The Watch does not list "Xbike"** | The device advertises only while you pedal: pedal (or wait for the bench build), then open Health Devices again. Is another phone or Mac connected to it? Reflash the bench build (A1). |
+| **No cadence on the bike** | Debug or release build flashed (not bench)? The flywheel half of the red plug pushed fully onto the reed header? D0 ↔ GND reads about 1 kΩ only while the magnet passes (C2)? On a breadboard: tinned wire ends, no loose strands (A5). |
 
-## What to report after stage B1
-- The two voltages (awake / asleep) and a photo of the plug with the GND marking.
-- Whether the jumper wires sit firmly in both halves of the plug.
-- How many beeps you count for one full turn of the pedals.
+## What to report
+
+- Which check failed (stage and step), with what the meter showed.
+- What you see on the display (nothing, a faint glow, garbage, a frozen picture), with a photo.
+- Whether the board's LED is on and whether the Mac sees the board.
+- Photos of both sides of the perfboard, and of the connection at the bike.

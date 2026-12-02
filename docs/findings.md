@@ -213,8 +213,11 @@ reading compared with a multimeter, storage surviving a power cycle, the watchdo
 
 Measured across the two pins of the console half of the red plug, plug open, auto-ranging multimeter:
 **3.055 V DC with the console asleep.** The console therefore keeps its pull-up on the reed line while it
-sleeps: wiring **Variant A**. The bridge needs no pull-up of its own (`CONFIG_XBIKE_REED_PULLUP=n`, no 1 MΩ
-resistor), and the level is safely below the 3.4 V limit for a direct connection through 1 kΩ.
+sleeps: wiring **Variant A**. With the console connected (the earlier Y-adapter design) the bridge would need no
+pull-up of its own, and the level is safely below the 3.4 V limit for a direct connection through 1 kΩ.
+**Superseded (2026-12-02):** the console is now unplugged and stored, the reed plug goes straight to the device
+(one wire through 1 kΩ to D0, the other to GND), and the device provides the pull-up
+(`CONFIG_XBIKE_REED_PULLUP=y`, the default). See [build-guide.md](build-guide.md).
 The ground pin is the one under the black probe when the reading is positive. A second reading a few minutes later was 3.038 V; swapping the probes shows the same value with a minus sign.
 
 **Pulses per pedal revolution: 1** (5 continuity beeps in 5 slow revolutions on the reed-switch half).
