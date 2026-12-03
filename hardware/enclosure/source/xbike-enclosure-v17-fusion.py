@@ -8,9 +8,10 @@ P = dict(
     xiao_l=21.0, xiao_w=17.5, xiao_h=4.4, xiao_top=8.0, xiao_air=2.1, chan_w=6.0,
     oled_w=27.3, oled_h=27.8, oled_lift=2.7, oled_pcb=1.2, oled_glass=1.6,
     win_w=24.0, win_h=13.5, glass_w=25.0, glass_h=15.0, glass_from_top=6.0,
-    btn=12.0, btn_body=3.0, btn_total=7.3, btn_hole=14.0, cap_d=13.0, cap_top=8.5, dish_d=17.0, dish_depth=1.5,
+    btn=12.0, btn_body=3.0, btn_total=7.3, btn_hole=14.0, cap_d=13.0, cap_top=8.5, dish_d=18.0, dish_depth=2.0,  # 45 deg cone ends exactly at btn_hole: no ledge, no support
     grip_w=19.3, grip_y0=-3.0, grip_y1=27.4, grip_z=2.0, grip_t=1.6, hdr_l=10.2, hdr_y0=24.9, hdr_y1=27.4, hdr_h=5.5,
-    above=6.1, usb_w=13.0, usb_h=7.5, usb_z=2.6, glass=5.5,
+    above=8.1,  # v17.4: lid 2 mm thicker so the XIAO sits under the roof (was 6.1 plus a 4 mm XIAO cap)
+    usb_w=13.0, usb_h=7.5, usb_z=2.6, glass=5.5,
     reed_x=9.84, reed_w=8.0, reed_h=5.0, grip_slot_w=12.0, grip_slot_h=6.0,
     batwire_y=42.0, batwire_w=10.0,
     boss_d=5.2, screw_clear=3.4, screw_pilot=2.6, cbore_d=6.2, cbore_h=2.0, post_d=9.0, head_bore=6.4, lid_screw=16.0, lid_thread=5.4, back_screw=8.0, back_boss_d=7.0,
@@ -219,29 +220,22 @@ def run(_context: str):
         cyl(lid, hx, hy, p['boss_d'], bt, z_ceil - bt, JOIN, [lb])
         cyl(lid, hx, hy, p['screw_pilot'], bt, z_ceil - bt + p['roof'] - 0.8, CUT, [lb])
     box(lid, ox - p['win_w'] / 2, wy - p['win_h'] / 2, ox + p['win_w'] / 2, wy + p['win_h'] / 2, z_ceil, p['roof'], CUT, [lb])
-    taper_cut(lid, z_top, rect(ox - p['win_w'] / 2 - 1.0, wy - p['win_h'] / 2 - 1.0, ox + p['win_w'] / 2 + 1.0, wy + p['win_h'] / 2 + 1.0), -1.0, -45, [lb])  # 45 deg bezel
+    taper_cut(lid, z_top, rect(ox - p['win_w'] / 2 - 2.0, wy - p['win_h'] / 2 - 2.0, ox + p['win_w'] / 2 + 2.0, wy + p['win_h'] / 2 + 2.0), -2.0, -45, [lb])  # 45 deg bezel, 2 mm: the glass sits deeper now
     for bx, by in btns:
         cyl(lid, bx, by, p['dish_d'], z_ceil - p['dish_depth'], p['dish_depth'], JOIN, [lb])
         cyl(lid, bx, by, p['btn_hole'], z_ceil - p['dish_depth'], p['roof'] + p['dish_depth'], CUT, [lb])
         taper_cut(lid, z_top, circ(bx, by, p['dish_d']), -p['dish_depth'], -45, [lb])           # 45 deg countersink
     box(lid, p['reed_x'] - p['reed_w'] / 2, Y0 - 1, p['reed_x'] + p['reed_w'] / 2, J0 + 0.01, z_lid0, p['reed_h'] - z_lid0, CUT, [lb])
     box(lid, gx - GRIP_W / 2, Y0 - 1, gx + GRIP_W / 2, J0 + 0.01, z_lid0, z_ceil - z_lid0, CUT, [lb])
-    # XIAO pocket: opening in the roof, closed by a separate cap with a locating lip
-    px0, px1, py0, py1 = I0, xc + p['xiao_l'] / 2 + 0.5, yc - p['xiao_w'] / 2 - 0.5, yc + p['xiao_w'] / 2 + 0.5
-    LIP, LCLR = 1.0, 0.15
-    box(lid, px0 - LIP - LCLR, py0 - LIP - LCLR, px1 + LIP + LCLR, py1 + LIP + LCLR, z_ceil, p['roof'], CUT, [lb])
+    # v17.4: no XIAO cap. The XIAO sits under a closed roof, thinned from inside to 1.4 mm over it;
+    # the USB-C plug enters through a notch in the wall on the column-A side.
+    px0, px1, py0, py1 = I0, xc + p['xiao_l'] / 2 + 1.0, yc - p['xiao_w'] / 2 - 1.0, yc + p['xiao_w'] / 2 + 1.0
+    XIAO_ROOF = 1.4
+    box(lid, px0, py0, px1, py1, z_ceil, p['roof'] - XIAO_ROOF, CUT, [lb])
     uz = bt + p['xiao_top'] - 1.6
     box(lid, X0 - 1, yc - 6.25, I0 + 0.01, yc + 6.25, uz - 3.75, z_top - (uz - 3.75), CUT, [lb])
 
-    cap = comp('XIAO cap')
-    cap_top = bt + p['xiao_top'] + p['xiao_air'] + p['roof']
-    cb = box(cap, X0, py0 - LIP - LCLR - p['roof'], px1 + LIP + LCLR + p['roof'], Y1, z_top, cap_top - z_top, name='XIAO cap').bodies.item(0)
-    fillet_vertical(cap, cb, p['corner_r'])
-    box(cap, px0 - LIP, py0 - LIP, px1 + LIP, py1 + LIP, z_top - p['roof'] + 0.5, p['roof'] - 0.5, JOIN, [cb])   # lip
-    box(cap, px0, py0, px1, py1, z_top - p['roof'] + 0.5, cap_top - p['roof'] - (z_top - p['roof'] + 0.5), CUT, [cb])
-    box(cap, X0 - 1, yc - 6.25, I0 + 0.01, yc + 6.25, z_top - p['roof'], (uz + 3.75) - (z_top - p['roof']), CUT, [cb])
-
-    off = {'Front lid': 6.0, 'XIAO cap': 12.0, 'Back cover': -12.0}
+    off = {'Front lid': 6.0, 'Back cover': -12.0}
     for o in root.occurrences:
         dz = off.get(o.component.name)
         if dz is not None:
@@ -252,10 +246,15 @@ def run(_context: str):
     def inside(b, x, y, z):
         return b.pointContainment(adsk.core.Point3D.create(mm(x), mm(y), mm(z))) == adsk.fusion.PointContainment.PointInsidePointContainment
     bx, by = btns[0]
-    print('countersink ok', not inside(lb, bx + 8.2, by, z_top - 0.1) and inside(lb, bx + 7.4, by, z_top - 1.3))
+    rd = p['dish_d'] / 2
+    print('countersink ok', not inside(lb, bx + rd - 0.3, by, z_top - 0.1) and inside(lb, bx + rd - 0.3, by, z_top - 0.6) and not inside(lb, bx + p['btn_hole'] / 2 - 0.2, by, z_ceil + 0.5))
     print('lead-in ok', not inside(mb, -PCLR - 0.6, 30, RING - 0.1) and inside(mb, -PCLR - 0.6, 30, RING - LEAD - 0.1))
     print('wedge ok', inside(mb, 40, J0 + 1.0, -0.5) and not inside(mb, 40, -PCLR - 0.2, -2.9))
-    print('z: frame %.1f..%.1f lid %.1f..%.1f cap top %.1f' % (z_bay_bot, RING, z_lid0, z_top, cap_top))
+    print('z: frame %.1f..%.1f lid %.1f..%.1f' % (z_bay_bot, RING, z_lid0, z_top))
+    xiao_top_z = bt + p['xiao_top']
+    print('XIAO top z %.1f, roof underside over it %.1f: air %.1f mm, roof %.1f mm; XIAO %.1f mm below the face' % (xiao_top_z, z_top - XIAO_ROOF, z_top - XIAO_ROOF - xiao_top_z, XIAO_ROOF, z_top - xiao_top_z))
+    print('XIAO covered', inside(lb, xc, yc, z_top - 0.7) and not inside(lb, xc, yc, z_top - XIAO_ROOF - 0.1))
+    print('button cap top %.1f mm below the face, countersink %.0f mm' % (z_top - bt - p['cap_top'], p['dish_d']))
     zb = (z_bay_bot + z_boss_top) / 2
     for hx, hy in bbx:  # v17.2: web between boss and wall is solid, pilot hole is still open
         wx = I0 + 0.3 if abs(hx - I0) < 4 else I1 - 0.3 if abs(hx - I1) < 4 else hx
@@ -264,4 +263,4 @@ def run(_context: str):
         print('boss web ok', (hx, hy), inside(mb, mx_, my_, zb) and not inside(mb, hx, hy, zb))
     print('screws: M3x16 head seat z %.1f, head bore %.1f mm deep from frame bottom %.1f; M3x8 thread in boss %.1f mm (pilot %.1f, boss top z %.1f); battery top z %.1f, wire space above it %.1f mm' % (
         seat, seat - z_bay_bot, z_bay_bot, p['back_screw'] - (p['back'] - p['cbore_h']), pilot_h, z_boss_top, z_bay_bot + 0.2 + p['bat_t'], -(z_bay_bot + 0.2 + p['bat_t'])))
-    print('total height %.1f mm (lid top), %.1f with XIAO cap' % (z_top - z_bottom, cap_top - z_bottom))
+    print('total height %.1f mm' % (z_top - z_bottom))
