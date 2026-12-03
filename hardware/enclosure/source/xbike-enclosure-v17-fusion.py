@@ -4,7 +4,7 @@ import adsk.core, adsk.fusion
 P = dict(
     board_w=80.0, board_h=60.0, board_t=1.6, x0=7.3, y0=3.2, pitch=2.54, hole_inset=2.5,
     wall=2.0, roof=2.0, back=4.0, part=1.6, clr=0.5, corner_r=4.0,
-    pins_under=20.0, bat_l=50.0, bat_w=42.0, bat_t=7.0,
+    under=15.0, bat_l=50.0, bat_w=42.0, bat_t=7.0,
     xiao_l=21.0, xiao_w=17.5, xiao_h=4.4, xiao_top=8.0, xiao_air=2.1, chan_w=6.0,
     oled_w=27.3, oled_h=27.8, oled_lift=2.7, oled_pcb=1.2, oled_glass=1.6,
     win_w=24.0, win_h=13.5, glass_w=25.0, glass_h=15.0, glass_from_top=6.0,
@@ -108,9 +108,10 @@ def run(_context: str):
     box(ref, p['hdr_x0'], p['hdr_y0'], p['hdr_x1'], p['hdr_y1'], bt, p['hdr_h'], name='Grip header')
     for i, (bx, by) in enumerate(btns):
         cyl(ref, bx, by, p['cap_d'], bt + p['btn_total'], p['cap_top'] - p['btn_total'], name='Cap ' + '-+'[i])
-    z_part_top = -p['pins_under'] - 0.5
-    z_part_bot = z_part_top - p['part']
-    z_bay_bot = z_part_bot - p['bat_t'] - 1.0
+    # v17.3: no battery divider; battery and the wires under the board share one 15 mm space (owner's choice)
+    z_bay_bot = -p['under']
+    pilot_h = p['back_screw'] - (p['back'] - p['cbore_h']) + 1.0
+    z_boss_top = z_bay_bot + pilot_h + 1.0       # back-screw boss: blind pilot hole + 1 mm roof
     z_bottom = z_bay_bot - p['back']
     bcx, bcy = p['board_w'] / 2, p['board_h'] / 2
     box(ref, bcx - p['bat_l'] / 2, bcy - p['bat_w'] / 2, bcx + p['bat_l'] / 2, bcy + p['bat_w'] / 2, z_bay_bot + 0.2, p['bat_t'], name='LiPo')
@@ -196,21 +197,18 @@ def run(_context: str):
         cyl(mid, hx, hy, p['screw_clear'], seat, -seat, CUT, [mb])
         bridge_trick(mid, hx, hy, p['head_bore'], p['screw_clear'], seat, [mb])
     for hx, hy in bbx:
-        cyl(mid, hx, hy, p['back_boss_d'], z_bay_bot, z_part_bot - z_bay_bot, JOIN, [mb])
-        cyl(mid, hx, hy, p['screw_pilot'], z_bay_bot, p['back_screw'] - (p['back'] - p['cbore_h']) + 1.0, CUT, [mb])
+        cyl(mid, hx, hy, p['back_boss_d'], z_bay_bot, z_boss_top - z_bay_bot, JOIN, [mb])
+        # v17.2: the boss only touched the wall along a line; a full-width web ties it into the wall (D-shaped boss)
+        r = p['back_boss_d'] / 2; wd = {I0: abs(hx - I0), I1: abs(hx - I1), J0: abs(hy - J0), J1: abs(hy - J1)}
+        wall = min(wd, key=wd.get)
+        if wall in (I0, I1):
+            box(mid, min(hx, wall) - 0.5, hy - r, max(hx, wall) + 0.5, hy + r, z_bay_bot, z_boss_top - z_bay_bot, JOIN, [mb])
+        else:
+            box(mid, hx - r, min(hy, wall) - 0.5, hx + r, max(hy, wall) + 0.5, z_bay_bot, z_boss_top - z_bay_bot, JOIN, [mb])
+        cyl(mid, hx, hy, p['screw_pilot'], z_bay_bot, pilot_h, CUT, [mb])
     # cable exits through the rim: reed and grip (open upwards)
     box(mid, p['reed_x'] - p['reed_w'] / 2, Y0 - 1, p['reed_x'] + p['reed_w'] / 2, -PCLR + 0.01, 0, RING, CUT, [mb])
     box(mid, gx - GRIP_W / 2, Y0 - 1, gx + GRIP_W / 2, -PCLR + 0.01, bt, RING - bt, CUT, [mb])
-
-    # ---- Battery divider: separate flat plate, drops in from the top onto the four bosses
-    dv = comp('Battery divider')
-    DX0, DY0, DX1, DY1 = 0.2, 0.0, p['board_w'] - 0.2, p['board_h'] + PCLR - 0.4
-    db = box(dv, DX0, DY0, DX1, DY1, z_part_bot, p['part'], name='Battery divider').bodies.item(0)
-    for hx, hy in holes:
-        cyl(dv, hx, hy, p['post_d'] + 0.8, z_part_bot, p['part'], CUT, [db])
-    WN = 10.0  # open-edge notch for the soldered battery wires: slide the plate around them
-    box(dv, DX0 - 1, yc - WN / 2, xc + 3, yc + WN / 2, z_part_bot, p['part'], CUT, [db])
-    cyl(dv, xc + 3, yc, WN, z_part_bot, p['part'], CUT, [db])
 
     # ---- Front lid (print face down: flat top, no plateau)
     lid = comp('Front lid')
@@ -243,7 +241,7 @@ def run(_context: str):
     box(cap, px0, py0, px1, py1, z_top - p['roof'] + 0.5, cap_top - p['roof'] - (z_top - p['roof'] + 0.5), CUT, [cb])
     box(cap, X0 - 1, yc - 6.25, I0 + 0.01, yc + 6.25, z_top - p['roof'], (uz + 3.75) - (z_top - p['roof']), CUT, [cb])
 
-    off = {'Front lid': 6.0, 'XIAO cap': 12.0, 'Battery divider': -6.0, 'Back cover': -12.0}
+    off = {'Front lid': 6.0, 'XIAO cap': 12.0, 'Back cover': -12.0}
     for o in root.occurrences:
         dz = off.get(o.component.name)
         if dz is not None:
@@ -258,3 +256,12 @@ def run(_context: str):
     print('lead-in ok', not inside(mb, -PCLR - 0.6, 30, RING - 0.1) and inside(mb, -PCLR - 0.6, 30, RING - LEAD - 0.1))
     print('wedge ok', inside(mb, 40, J0 + 1.0, -0.5) and not inside(mb, 40, -PCLR - 0.2, -2.9))
     print('z: frame %.1f..%.1f lid %.1f..%.1f cap top %.1f' % (z_bay_bot, RING, z_lid0, z_top, cap_top))
+    zb = (z_bay_bot + z_boss_top) / 2
+    for hx, hy in bbx:  # v17.2: web between boss and wall is solid, pilot hole is still open
+        wx = I0 + 0.3 if abs(hx - I0) < 4 else I1 - 0.3 if abs(hx - I1) < 4 else hx
+        wy = J0 + 0.3 if abs(hy - J0) < 4 else J1 - 0.3 if abs(hy - J1) < 4 else hy
+        mx_, my_ = (hx + wx) / 2 + (2.6 if wx == hx else 0), (hy + wy) / 2 + (2.6 if wy == hy else 0)
+        print('boss web ok', (hx, hy), inside(mb, mx_, my_, zb) and not inside(mb, hx, hy, zb))
+    print('screws: M3x16 head seat z %.1f, head bore %.1f mm deep from frame bottom %.1f; M3x8 thread in boss %.1f mm (pilot %.1f, boss top z %.1f); battery top z %.1f, wire space above it %.1f mm' % (
+        seat, seat - z_bay_bot, z_bay_bot, p['back_screw'] - (p['back'] - p['cbore_h']), pilot_h, z_boss_top, z_bay_bot + 0.2 + p['bat_t'], -(z_bay_bot + 0.2 + p['bat_t'])))
+    print('total height %.1f mm (lid top), %.1f with XIAO cap' % (z_top - z_bottom, cap_top - z_bottom))
