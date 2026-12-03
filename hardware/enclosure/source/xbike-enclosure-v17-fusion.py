@@ -15,6 +15,7 @@ P = dict(
     batwire_y=42.0, batwire_w=10.0,
     boss_d=5.2, screw_clear=3.4, screw_pilot=2.6, cbore_d=6.2, cbore_h=2.0, post_d=9.0, head_bore=6.4, lid_screw=16.0, lid_thread=5.4, back_screw=8.0, back_boss_d=7.0,
     m4_dx=58.0, m4_dy=40.0, m4_hole=4.5, m4_nut_af=7.2, m4_nut_h=3.4,
+    btn_gap=11.0,  # v17.1: lower edge of the display glass to the top edge of the switch body, measured
 )
 
 def mm(v): return v / 10.0
@@ -93,7 +94,10 @@ def run(_context: str):
     box(ref, ox - p['oled_w'] / 2, otop - p['oled_h'], ox + p['oled_w'] / 2, otop, oz, p['oled_pcb'], name='OLED pcb')
     wy = otop - p['glass_from_top'] - p['glass_h'] / 2
     box(ref, ox - p['glass_w'] / 2, wy - p['glass_h'] / 2, ox + p['glass_w'] / 2, wy + p['glass_h'] / 2, oz + p['oled_pcb'], p['oled_glass'], name='OLED glass')
-    btns = [(col(9), row(8.5)), (col(21), row(8.5))]  # legs i5,i12,k5,k12 and u5,u12,w5,w12 (a=0)
+    # v17.1: measured by the owner on the real device: the display glass sits exactly in the window, and the top edge
+    # of each 12 mm switch body is 11 mm below the lower edge of the glass (window). x stays on the grid (columns 9, 21).
+    by = wy - p['win_h'] / 2 - p['btn_gap'] - p['btn'] / 2
+    btns = [(col(9), by), (col(21), by)]
     gcx = (btns[0][0] + btns[1][0]) / 2; gw = min(p['grip_w'], btns[1][0] - btns[0][0] - 12 - 0.6)
     p['grip_x0'], p['grip_x1'] = gcx - gw / 2, gcx + gw / 2
     p['hdr_x0'], p['hdr_x1'] = ox - p['hdr_l'] / 2, ox + p['hdr_l'] / 2
