@@ -6,6 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Docs: project history added; README, plan, build guide, bench checklist and todo brought up to date with v1.0.0.
+
 ## [1.0.0] - 2026-12-02
 
 First stable release. Since 1.0.0-rc.1 the device has been built on a perfboard (XIAO soldered directly, 1500 mAh

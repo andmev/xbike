@@ -17,7 +17,7 @@ The order of work matters, and it is deliberate:
    multimeter check after each step.
 3. **Stage C, on the bike.** Unplug the console, plug the reed switch and the grip board into the device. Still
    powered from USB.
-4. **Stage D, battery, optional and last.** Not verified yet. The battery is the dangerous part, so it comes last.
+4. **Stage D, battery, optional and last.** Verified 2026-12-03. The battery is the dangerous part, so it comes last.
 
 Drawings (open them and keep them next to you):
 
@@ -30,7 +30,8 @@ Bringing up the firmware at the desk, test by test: [`bench-checklist.md`](bench
 
 State today: the console-free wiring in this guide was **verified on the real bike on 2026-12-02**, powered from
 USB: display, buttons, the grip celebration, cadence from the reed switch, cadence and power on the Watch. The
-battery (stage D) is **not verified yet** (stage FW5 of [`tasks/todo.md`](../tasks/todo.md)). If a check does not
+battery (stage D) was verified on 2026-12-03 (charges to full, runs without USB); the battery reading against a
+multimeter is not verified yet (stage FW5 of [`tasks/todo.md`](../tasks/todo.md)). If a check does not
 behave as written, report it (see "What to report" at the end).
 
 ---
@@ -52,7 +53,7 @@ behave as written, report it (see "What to report" at the end).
 | Soldering iron, solder, flux, heat-shrink tubing, masking tape | soldering |
 | Multimeter ZL128B (auto-ranging) | checks |
 | USB-C data cable to the Mac | flashing and power |
-| Optional, stage D: LiPo battery 1S 3.7 V 1500 mAh with a protection circuit (2 wires: red, black) | power without USB, **not verified yet** |
+| Optional, stage D: LiPo battery 1S 3.7 V 1500 mAh with a protection circuit (2 wires: red, black) | power without USB, verified 2026-12-03 |
 
 ### The XIAO pins
 
@@ -355,10 +356,11 @@ Watch shows cadence and power; taking hold of the grips plays the celebration.
 
 ---
 
-# Stage D. Battery (optional, NOT VERIFIED YET) ⚠️
+# Stage D. Battery (optional, verified 2026-12-03) ⚠️
 
-This stage has **not been verified yet** (stage FW5 of [`tasks/todo.md`](../tasks/todo.md)). Until then, run the
-device from USB. Do it only when stages A to C work. Look at the battery panel of [`wiring.svg`](wiring.svg). The
+This stage was **verified on 2026-12-03**: the battery charges to full (4177 mV after rest) and runs the board
+without USB. Not verified yet: the battery reading against a multimeter (stage FW5 of
+[`tasks/todo.md`](../tasks/todo.md)). Do it only when stages A to C work. Look at the battery panel of [`wiring.svg`](wiring.svg). The
 **BAT+** and **BAT−** pads are on the **back** of the XIAO (small gold squares with labels).
 
 1. **Disconnect USB.**

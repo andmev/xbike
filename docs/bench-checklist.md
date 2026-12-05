@@ -532,8 +532,9 @@ connection parameters (both are the point of FW3.9 and H4); how long a full buil
 `tasks/plan.md` section 5 (the specification) and the firmware differ in these places. The plan was **not**
 edited; the owner decides for each whether the plan or the firmware changes.
 
-1. **No stored level:** the plan says the screen shows "LEVEL -"; the firmware shows `--` as the level (with
-   the caption `LEVEL`), and `--` for power.
+1. **No stored level:** resolved 2026-12-02. The owner decided that level 1 is **assumed** (marked ASSUMED) and
+   power is sent from it; the plan section 5 now says so. The older behaviour (`--` as the level and `--` for
+   power until a press) is no longer current.
 2. **Boot mark:** the plan has none; the firmware shows the wordmark "xbike" for 1.5 s at power-on (R5), and a
    press during it only wakes the display.
 3. **Connection banner:** the plan has only a Bluetooth symbol; the firmware shows a check mark and the word

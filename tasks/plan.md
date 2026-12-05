@@ -161,8 +161,13 @@ to each other**; that pair is always the switch, whichever way the button is tur
 6. **Common ground.** The board's GND is connected to the console's GND only through the ground pin of the reed
    plug (the pin under the black probe when the multimeter shows a positive value). The display and the buttons
    share the board's GND.
-7. **Reed input pull-up.** Measured: the console holds about 3 V on the line even while asleep (Variant A). The
-   board therefore enables **no pull-up of its own** on D0 and adds no current.
+7. **Reed input pull-up.** ~~Measured: the console holds about 3 V on the line even while asleep (Variant A). The
+   board therefore enables **no pull-up of its own** on D0 and adds no current.~~
+   **Superseded (2026-11-29, built 2026-12-02):** the stock console is removed, so Variant A no longer exists. The
+   device reads the reed switch directly through the 1 kΩ resistor and enables the **internal pull-up** on D0. To
+   avoid a standing current (about 230 µA) while the magnet rests on the reed, the pull-up park policy applies: the
+   pull-up is switched off while the reed is closed and the line is checked once per second, and the pin is
+   disconnected in System OFF (see section 5). The text above is kept as history.
 8. **Display.** VCC only to **3V3**, never to 5V or to the battery pad. The module's bus pull-ups go to its own
    3.3 V rail, which is safe for the chip's pins.
 9. **Buttons** connect a pin to GND and nothing else. Never connect a button to 3V3 or 5V.
@@ -215,14 +220,16 @@ RESET button. On the real board: boots, advertises as "Xbike", an Apple Watch sh
   firmware-update mode. Two presses within 150 ms of each other count as "both".
 - **Confirming without changing.** While a prompt is on the screen ("LEVEL?" or "CHECK LEVEL"), the first press of
   either button only confirms the level shown and closes the prompt; further presses change the level.
-- **No stored level** (first start, or after the settings were reset): the screen shows "LEVEL –"; the first press
-  selects level 1 and further presses change it. No power is sent until then.
+- **No stored level** (first start, or after the settings were reset): level 1 is **assumed** and marked ASSUMED on
+  the screen; power is sent from it, and the first press confirms or changes it (decided 2026-12-02). Earlier text:
+  the screen showed "LEVEL –" and no power was sent until the first press.
 - **Ride screen.** The level in large digits; cadence (rpm) and power (W) in smaller digits; a battery symbol and a
   Bluetooth symbol (connected or not). **Grips:** when the rider takes hold of them, the screen shows a ~2 s "raised hands" animation instead of the
   ride screen, at most once per 10 minutes (decided 2026-11-30). No pulse field.
 - **Start of a ride.** When pedalling starts, the level is shown inverted with the word "LEVEL?" for 15 s or until a
   button is pressed. Power is sent from the first second with the remembered level (state "assumed").
-  After a firmware reset with no stored level, no power is sent until the rider presses a button.
+  After a firmware reset with no stored level, level 1 is assumed and power is sent from it (2026-12-02); earlier
+  text: no power until the rider presses a button.
 - **Brightness and sleep.** Full brightness for 30 s after a button press, then dimmed. While riding the display
   stays on, dimmed (default; can be changed to "off after 30 s"). 60 s after pedalling stops, or 60 s after the last
   press when nobody is pedalling, it turns off. A pedal turn or a button press wakes it. The picture shifts by a pixel every minute to avoid burn-in.
@@ -262,7 +269,7 @@ Full tasks with acceptance criteria are in [`todo.md`](todo.md).
 | ✅ Checkpoint FW3 | the rider's whole interaction works on the desk | |
 | **FW4 On the bike** | Y adapter, real reed switch, comparison with the console, real rides, enclosure | the bike; USB power first |
 | ✅ Checkpoint FW4 | cadence matches the console within ±2 rpm; a week of real use | |
-| **FW5 Battery and first release** | battery soldered, sleep current measured, a month-per-charge estimate from data, release v0.1.0 | battery |
+| **FW5 Battery and first release** | battery soldered, sleep current measured, a month-per-charge estimate from data, release v1.0.0 (done 2026-12-02; the month-per-charge estimate is still open) | battery |
 | ✅ Final | all goals of section 1 are met | |
 | Optional: Apple Home | the level also settable from Home / Siri | separate track, section 11 |
 

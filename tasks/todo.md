@@ -541,6 +541,7 @@ before every first power-up.
 **Acceptance:**
 - [ ] The device's reading differs from the multimeter by ≤ 0.05 V at three voltages (not verified: the pads were closed
       in before a simultaneous reading; known gap); the charging state is correct (`charging 1` confirmed).
+- [x] Charges to full (4177 mV after rest) and runs the board without USB, confirmed 2026-12-03.
 - [x] Charge current decided (Q14: 100 mA, default y) and applied; the battery symbol and "LOW BATTERY" checked at
       least once (LOW BATTERY shown on hardware with the `batdemo` variant).
 **Dependencies:** FW5.1 · **Size:** S
@@ -593,10 +594,10 @@ battery without USB, charging at 100 mA, display, buttons, reed, grips, Watch ca
 `batdemo`. Open: battery reading against the multimeter (not verified, known gap) and sleep current (not measured, a known gap).
 Also in this release: `flash.sh` waits for the drive and retries the copy.
 
-#### FW5.6 🤖 Release v0.1.0
+#### FW5.6 🤖 Release v1.0.0 (released 2026-12-02)
 **Acceptance:**
-- [ ] The hardware checklist in `docs/releasing.md` is done; `CHANGELOG.md` updated; tag pushed; the release workflow
-      publishes the checked UF2 with checksums.
+- [x] The hardware checklist in `docs/releasing.md` is done; `CHANGELOG.md` updated; tags `v1.0.0-rc.1` and `v1.0.0`
+      pushed; the release workflow publishes the checked UF2 with checksums.
 **Dependencies:** FW5.5 · **Size:** S
 
 #### ✅ Final
